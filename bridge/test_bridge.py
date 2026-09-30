@@ -1,0 +1,92 @@
+"""Тесты моста (фальшивый исполнитель, ничего в Windows не запускается). Запуск: ../dispatcher/.venv/bin/python -m unittest test_bridge -v"""
+import json, os, subprocess, sys, tempfile, threading, time, unittest
+
+import httpx
+
+H = os.path.dirname(os.path.abspath(__file__))
+PY = os.path.join(H, "..", "dispatcher", ".venv", "bin", "python")
+P = 17010
+U = f"http://127.0.0.1:{P}"
+
+
+class Bridge(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        env = dict(os.environ, BRIDGE_FAKE_EXEC="1", BRIDGE_PORT=str(P), BRIDGE_DB=os.path.join(cls.tmp, "b.db"))
+        cls.p = subprocess.Popen([PY, os.path.join(H, "server.py")], env=env)
+        for _ in range(100):
+            try:
+                httpx.get(U + "/pending", timeout=1); break
+            except Exception:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p.terminate(); cls.p.wait()
+
+    def req(self, kind, command, session="s1"):
+        return httpx.post(U + "/request", json={"kind": kind, "command": command, "cwd": self.tmp, "agent": "opencode", "session": session}).json()
+
+    def decide_soon(self, d, delay=0.3):
+        def f():
+            time.sleep(delay)
+            for it in httpx.get(U + "/pending").json():
+                httpx.post(U + f"/decide/{it['id']}", json={"decision": d})
+        threading.Thread(target=f).start()
+
+    def test_allow(self):
+        r = self.req("win_cmd", "dir C:\\"); self.decide_soon("allow")
+        w = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()
+        self.assertEqual((w["state"], w["code"]), ("done", 0)); self.assertIn("dir C:", w["output"])
+
+    def test_deny(self):
+        r = self.req("win_cmd", "del /q *"); self.decide_soon("deny")
+        w = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()
+        self.assertEqual(w["state"], "denied")
+
+    def test_timeout_is_refusal(self):
+        r = self.req("win_cmd", "echo nobody")
+        w = httpx.get(U + f"/wait/{r['id']}?timeout=0.5", timeout=10).json()
+        self.assertEqual((w["state"], w["decision"]), ("denied", "timeout"))
+
+    def test_allow_session(self):
+        r = self.req("win_cmd", "echo 1", session="ss"); self.decide_soon("allow_session")
+        httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
+        r2 = self.req("win_cmd", "echo 2", session="ss")
+        self.assertEqual(r2["state"], "done")                  # вторая — без человека
+        r3 = self.req("win_cmd", "echo 3", session="other")
+        self.assertEqual(r3["state"], "pending")               # другая сессия — снова спрашивать
+        self.decide_soon("deny", 0.1); httpx.get(U + f"/wait/{r3['id']}?timeout=10", timeout=20)
+
+    def test_job_lifecycle(self):
+        r = self.req("job_start", "run_sim.bat"); self.decide_soon("allow")
+        w = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()
+        job = w["job"]
+        s = httpx.get(U + f"/job/{job}").json(); self.assertTrue(s["running"]); self.assertIn("run_sim.bat", s["log_tail"])
+        r = self.req("job_stop", job); self.decide_soon("allow")
+        httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
+        self.assertFalse(httpx.get(U + f"/job/{job}").json()["running"])
+
+    def test_history_logged(self):
+        h = httpx.get(U + "/history").json()
+        self.assertTrue(len(h) >= 1)
+
+    def test_mcp_stdio(self):
+        env = dict(os.environ, FUJION_BRIDGE=U, FUJION_AGENT="claude", FUJION_SESSION="mcp1", FUJION_BRIDGE_WAIT="10")
+        p = subprocess.Popen([sys.executable, os.path.join(H, "mcp_bridge.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+        send = lambda o: (p.stdin.write(json.dumps(o) + "\n"), p.stdin.flush())
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual(json.loads(p.stdout.readline())["result"]["serverInfo"]["name"], "fujion-bridge")
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        self.assertEqual([t["name"] for t in json.loads(p.stdout.readline())["result"]["tools"]], ["win_cmd", "job_start", "job_status", "job_stop"])
+        self.decide_soon("allow", 0.5)
+        send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "win_cmd", "arguments": {"command": "ver"}}})
+        res = json.loads(p.stdout.readline())["result"]
+        self.assertFalse(res["isError"]); self.assertIn("ver", res["content"][0]["text"])
+        p.stdin.close(); p.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,197 @@
+"""Мост к Windows (фаза II; правило Алексея: Windows — мостом win_cmd + job_* С ПОДТВЕРЖДЕНИЕМ В ЦУП, всё в журнал).
+Служба 127.0.0.1:7010, вне песочницы. Агент (через mcp_bridge.py) кладёт запрос → он ждёт решения человека в ЦУП
+(«разрешить» / «запретить» / «разрешить на сессию» — только для win_cmd) → выполнение через cmd.exe / PowerShell → вывод агенту.
+job_status — без подтверждения (только чтение). Журнал — sqlite bridge.db (команда, решение, код, вывод до 20 КБ).
+BRIDGE_FAKE_EXEC=1 — тестовый исполнитель (ничего в Windows не запускает)."""
+import asyncio, json, os, sqlite3, subprocess, threading, time, uuid
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DB = os.environ.get("BRIDGE_DB", os.path.join(HERE, "bridge.db"))
+FAKE = os.environ.get("BRIDGE_FAKE_EXEC") == "1"
+CMD_TIMEOUT = int(os.environ.get("BRIDGE_CMD_TIMEOUT", 120))
+OUT_MAX = 20000
+WIN = "/mnt/c/Windows/System32"
+app = FastAPI(title="FUJION bridge", docs_url=None, redoc_url=None)
+LOCK = threading.Lock()
+ITEMS = {}                 # id -> запрос
+SESSION_OK = set()         # (агент, сессия) с разрешением «на сессию» для win_cmd
+JOBS = {}                  # id задачи -> {pid, log, command}
+db = sqlite3.connect(DB, check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS log (id TEXT, ts REAL, kind TEXT, agent TEXT, session TEXT, command TEXT, cwd TEXT, decision TEXT, decided_by TEXT, code INTEGER, output TEXT)")
+db.commit()
+
+
+def journal(it):
+    with LOCK:
+        db.execute("INSERT INTO log VALUES (?,?,?,?,?,?,?,?,?,?,?)", (it["id"], it["ts"], it["kind"], it["agent"], it["session"], it["command"], it["cwd"],
+                                                                       it.get("decision"), it.get("decided_by"), it.get("code"), (it.get("output") or "")[:OUT_MAX]))
+        db.commit()
+
+
+def winpath(p):
+    if not p:
+        return None
+    try:
+        return subprocess.run(["wslpath", "-w", p], capture_output=True, text=True, timeout=5).stdout.strip() or None
+    except Exception:
+        return None
+
+
+def run_cmd(command, cwd):
+    if FAKE:
+        return 0, f"[FAKE] {command} (в {cwd})"
+    try:
+        r = subprocess.run([f"{WIN}/cmd.exe", "/d", "/c", command], cwd=cwd or "/mnt/c", capture_output=True, timeout=CMD_TIMEOUT)
+        out = (r.stdout + r.stderr).decode("cp866", "replace")
+        return r.returncode, out[-OUT_MAX:]
+    except subprocess.TimeoutExpired:
+        return -1, f"таймаут {CMD_TIMEOUT} с — для долгого используй job_start"
+
+
+def start_job(jid, command, cwd):
+    logdir = os.path.join(cwd or "/mnt/e/Documents/Agents/scratch", ".jobs")
+    os.makedirs(logdir, exist_ok=True)
+    log = os.path.join(logdir, f"{jid}.log")
+    if FAKE:
+        JOBS[jid] = {"pid": 424242, "log": log, "command": command, "fake_alive": True}
+        open(log, "w").write(f"[FAKE] {command}\n")
+        return 0, f"задача {jid} запущена (FAKE), журнал {log}"
+    q = lambda s: "'" + s.replace("'", "''") + "'"                     # строка PowerShell в одинарных кавычках
+    args = f'/d /c {command} > "{winpath(log)}" 2>&1'
+    ps = f"$p = Start-Process -FilePath cmd.exe -ArgumentList {q(args)} -WorkingDirectory {q(winpath(cwd) or 'C:' + chr(92))} -WindowStyle Hidden -PassThru; $p.Id"
+    r = subprocess.run([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+    out, err = r.stdout.decode("cp866", "replace"), r.stderr.decode("cp866", "replace")
+    try:
+        pid = int(out.strip().splitlines()[-1])
+    except Exception:
+        return 1, f"не запустилось: {err[-500:]}"
+    JOBS[jid] = {"pid": pid, "log": log, "command": command}
+    return 0, f"задача {jid} запущена, PID {pid}, журнал {log}"
+
+
+def job_alive(j):
+    if FAKE:
+        return j.get("fake_alive", False)
+    r = subprocess.run([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", f"[bool](Get-Process -Id {j['pid']} -ErrorAction SilentlyContinue)"],
+                       capture_output=True, timeout=20)
+    return r.stdout.decode("cp866", "replace").strip() == "True"
+
+
+def stop_job(jid):
+    j = JOBS.get(jid)
+    if not j:
+        return 1, f"нет задачи {jid}"
+    if FAKE:
+        j["fake_alive"] = False; return 0, f"задача {jid} остановлена (FAKE)"
+    r = subprocess.run([f"{WIN}/taskkill.exe", "/PID", str(j["pid"]), "/T", "/F"], capture_output=True, timeout=30)
+    return r.returncode, (r.stdout + r.stderr).decode("cp866", "replace")[-2000:]
+
+
+def execute(it):
+    k = it["kind"]
+    if k == "win_cmd":
+        return run_cmd(it["command"], it["cwd"])
+    if k == "job_start":
+        return start_job(it["job"], it["command"], it["cwd"])
+    if k == "job_stop":
+        return stop_job(it["command"])
+    return 1, f"неизвестный вид {k}"
+
+
+@app.post("/request")
+async def request_(request: Request):
+    b = await request.json()
+    kind = b.get("kind")
+    if kind not in ("win_cmd", "job_start", "job_stop"):
+        return JSONResponse({"error": "kind: win_cmd | job_start | job_stop"}, status_code=400)
+    it = {"id": uuid.uuid4().hex[:10], "ts": time.time(), "kind": kind, "agent": b.get("agent", "?"), "session": b.get("session", "?"),
+          "command": str(b.get("command", ""))[:4000], "cwd": b.get("cwd"), "state": "pending", "event": asyncio.Event()}
+    if kind == "job_start":
+        it["job"] = "job_" + it["id"]
+    ITEMS[it["id"]] = it
+    if kind == "win_cmd" and (it["agent"], it["session"]) in SESSION_OK:
+        await decide_(it, "allow", "разрешено на сессию")
+    return {"id": it["id"], "state": it["state"]}
+
+
+async def decide_(it, decision, by):
+    it["decision"], it["decided_by"] = decision, by
+    if decision in ("allow", "allow_session"):
+        if decision == "allow_session" and it["kind"] == "win_cmd":
+            SESSION_OK.add((it["agent"], it["session"]))
+        it["state"] = "running"
+        try:
+            code, out = await asyncio.to_thread(execute, it)
+        except Exception as e:                        # исполнитель упал — агент всё равно получает ответ, а не вечное ожидание
+            code, out = -1, f"ошибка моста: {e}"
+        it.update(code=code, output=out, state="done")
+    else:
+        it.update(state="denied", code=None, output="Человек запретил эту команду." if decision == "deny" else "Не дождались решения человека.")
+    journal(it)
+    it["event"].set()
+
+
+@app.post("/decide/{iid}")
+async def decide(iid: str, request: Request):
+    it = ITEMS.get(iid)
+    if not it or it["state"] != "pending":
+        return JSONResponse({"error": "нет такого ожидающего запроса"}, status_code=404)
+    d = (await request.json()).get("decision")
+    if d not in ("allow", "allow_session", "deny"):
+        return JSONResponse({"error": "decision: allow | allow_session | deny"}, status_code=400)
+    if d == "allow_session" and it["kind"] != "win_cmd":
+        d = "allow"                                  # «на сессию» — только для win_cmd, задачи всегда по одной
+    asyncio.create_task(decide_(it, d, "человек (ЦУП)"))
+    return {"ok": True}
+
+
+@app.get("/wait/{iid}")
+async def wait(iid: str, timeout: float = 600):
+    it = ITEMS.get(iid)
+    if not it:
+        return JSONResponse({"error": "нет запроса"}, status_code=404)
+    try:
+        await asyncio.wait_for(it["event"].wait(), timeout)
+    except asyncio.TimeoutError:
+        if it["state"] == "pending":
+            await decide_(it, "timeout", "таймаут")
+    return {k: it.get(k) for k in ("id", "kind", "state", "decision", "code", "output", "job")}
+
+
+@app.get("/pending")
+async def pending():
+    return [{k: v for k, v in it.items() if k != "event"} for it in ITEMS.values() if it["state"] == "pending"]
+
+
+@app.get("/history")
+async def history(n: int = 30):
+    with LOCK:
+        cur = db.execute("SELECT id, ts, kind, agent, session, command, decision, decided_by, code FROM log ORDER BY ts DESC LIMIT ?", (n,))
+        cols = ["id", "ts", "kind", "agent", "session", "command", "decision", "decided_by", "code"]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+@app.get("/job/{jid}")
+async def job_status(jid: str, tail: int = 40):
+    j = JOBS.get(jid)
+    if not j:
+        return JSONResponse({"error": f"нет задачи {jid}"}, status_code=404)
+    alive = await asyncio.to_thread(job_alive, j)
+    try:
+        raw = open(j["log"], "rb").read()
+        try:
+            txt = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            txt = raw.decode("cp866", "replace")       # вывод cmd.exe в файл — OEM-кодировка
+        lines = txt.splitlines()[-tail:]
+    except OSError:
+        lines = []
+    return {"job": jid, "pid": j["pid"], "running": alive, "command": j["command"], "log_tail": "\n".join(lines)}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("BRIDGE_PORT", 7010)), log_level="warning")
