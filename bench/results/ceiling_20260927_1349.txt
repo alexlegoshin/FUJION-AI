@@ -1,0 +1,11 @@
+общая память GPU в покое:  МБ
+q6 ctx=81920   поднялся  VRAM  9794 MiB  в RAM (shared)  МБ
+q6 ctx=98304   поднялся  VRAM 10319 MiB  в RAM (shared)  МБ
+q6 ctx=114688  поднялся  VRAM 10847 MiB  в RAM (shared)  МБ
+q6 ctx=131072  поднялся  VRAM 11375 MiB  в RAM (shared)  МБ
+q4 ctx=147456  поднялся  VRAM 10605 MiB  в RAM (shared)  МБ
+q4 ctx=163840  поднялся  VRAM 11133 MiB  в RAM (shared)  МБ
+q4 ctx=196608  поднялся  VRAM 11901 MiB  в RAM (shared)  МБ
+q4 ctx=229376  поднялся  VRAM 11823 MiB  в RAM (shared)  МБ
+q4 ctx=262144  поднялся  VRAM 11849 MiB  в RAM (shared)  МБ
+ЧИСТЫЙ ПОТОЛОК: q6=131072 q4=262144

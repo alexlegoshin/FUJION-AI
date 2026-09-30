@@ -1,0 +1,13 @@
+[Unit]
+Description=FUJION llama-swap (127.0.0.1:8080)
+After=network.target
+
+[Service]
+User=phoenix
+ExecStartPre=/usr/bin/mountpoint -q /mnt/models
+ExecStart=/usr/local/bin/llama-swap --config /home/phoenix/fujion/models/llama-swap.yaml --listen 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

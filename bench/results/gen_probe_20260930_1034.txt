@@ -1,0 +1,2 @@
+VRAM в покое: 573 MiB; RAM Linux: 0/25 ГБ
+n-cpu-moe=18  VRAM 12024 MiB | RAM Linux 1 ГБ | ввод 2 ток/с (332 ток), вывод 0.7 ток/с

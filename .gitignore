@@ -1,0 +1,11 @@
+# сборки и окружения агентов
+agents/*/node_modules/
+agents/**/node_modules/
+agents/*/.venv/
+agents/*/target/
+agents/*/dist/
+agents/**/dist/
+**/__pycache__/
+*.log
+# сырые промпты агентов из ловушки (могут содержать личное)
+bench/results/prompts/

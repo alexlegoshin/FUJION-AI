@@ -1,0 +1,15 @@
+q6 think06   t1_script  скрытые  3/5  ~ 382 с  шагов~ 10
+q6 think06   t2_oop     скрытые 10/11 ~ 298 с  шагов~  5
+q6 think06   t3_bugfix  скрытые  7/10 ~ 261 с  шагов~  7
+q6 think035  t1_script  скрытые  5/5  ~ 512 с  шагов~ 26
+q6 think035  t2_oop     скрытые 10/11 ~ 308 с  шагов~  5
+q6 think035  t3_bugfix  скрытые  7/10 ~ 225 с  шагов~  7
+q6 nothink   t1_script  скрытые  5/5  ~  41 с  шагов~  3
+q6 nothink   t2_oop     скрытые 10/11 ~ 149 с  шагов~ 17
+q6 nothink   t3_bugfix  скрытые  7/10 ~  58 с  шагов~  7
+q4 think06   t1_script  скрытые  3/5  ~ 172 с  шагов~  3
+q4 think06   t2_oop     скрытые 11/11 ~ 159 с  шагов~  5
+q4 think06   t3_bugfix  скрытые 10/10 ~ 209 с  шагов~  7
+q4 nothink   t1_script  скрытые  5/5  ~  44 с  шагов~  3
+q4 nothink   t2_oop     скрытые 11/11 ~  79 с  шагов~  3
+q4 nothink   t3_bugfix  скрытые  7/10 ~  44 с  шагов~  7

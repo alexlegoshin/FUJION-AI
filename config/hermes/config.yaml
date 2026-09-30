@@ -1,0 +1,6 @@
+# hermes-agent -> llama-swap (FUJION). Модели: omni-q6 | omni-q4 | omni-q4x2 | gen
+model:
+  provider: "custom"
+  base_url: "http://127.0.0.1:8080/v1"
+  default: "omni-q6"
+  api_key: "local"

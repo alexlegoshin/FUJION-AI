@@ -1,0 +1,1 @@
+{"model": "gen", "mode": "nothink", "task": "t1_script", "rc": 0, "timeout": false, "sec": 436, "requests": 5, "gen_tokens": 560, "gen_tps": 1.6, "prompt_tokens": 8472, "hidden_passed": 5, "hidden_total": 5, "vram_peak_mib": 10204, "gpu_peak_c": 63, "budget_hits": 0, "workspace": "/home/phoenix/workspaces/bench-runs/105945_gen_nothink_t1_script"}

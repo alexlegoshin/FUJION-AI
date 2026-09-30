@@ -1,0 +1,7 @@
+VRAM в покое: 539 MiB; RAM Linux: 0/25 ГБ
+n-cpu-moe=40  VRAM  4441 MiB | в RAM(shared) 186 МБ | RAM Linux 1 ГБ | ввод 3 ток/с (140 ток), вывод 3.6 ток/с
+n-cpu-moe=34  VRAM  7295 MiB | в RAM(shared) 187 МБ | RAM Linux 1 ГБ | ввод 26 ток/с (140 ток), вывод 5.8 ток/с
+n-cpu-moe=30  VRAM  9151 MiB | в RAM(shared) 187 МБ | RAM Linux 1 ГБ | ввод 31 ток/с (140 ток), вывод 6.2 ток/с
+n-cpu-moe=27  VRAM 10543 MiB | в RAM(shared) 186 МБ | RAM Linux 1 ГБ | ввод 34 ток/с (140 ток), вывод 6.0 ток/с
+n-cpu-moe=24  VRAM 11935 MiB | в RAM(shared) 186 МБ | RAM Linux 1 ГБ | ввод 39 ток/с (140 ток), вывод 6.4 ток/с
+готово: /home/phoenix/fujion/bench/results/gen_probe_20260930_1044.txt

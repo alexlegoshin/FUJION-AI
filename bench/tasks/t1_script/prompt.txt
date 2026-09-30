@@ -1,0 +1,6 @@
+Write a Python script csv_summary.py (standard library only). Usage: python3 csv_summary.py <path.csv>
+The CSV has a header row. Consider only columns in which every non-empty value is a number (int or float); skip other columns and columns that have no non-empty values.
+For each such column, in header order, print exactly one line:
+<column>: count=<n> mean=<mean> min=<min> max=<max>
+where count is the number of non-empty values, and mean, min and max are formatted with exactly 2 digits after the decimal point (for example 3.50).
+Run it on data.csv to check that it works.

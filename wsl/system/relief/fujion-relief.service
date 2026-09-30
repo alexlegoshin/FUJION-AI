@@ -1,0 +1,11 @@
+[Unit]
+Description=FUJION relief: guard stage 1 -> stop LLM/ComfyUI
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/sbin/fujion-relief.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+{"model": "gen", "mode": "think06", "task": "t3_bugfix", "rc": 0, "timeout": false, "sec": 600, "requests": 8, "gen_tokens": 1603, "gen_tps": 3.0, "prompt_tokens": 8836, "hidden_passed": 10, "hidden_total": 10, "vram_peak_mib": 10173, "gpu_peak_c": 61, "budget_hits": 0, "workspace": "/home/phoenix/bench_ws/114104_gen_think06_t3_bugfix"}

@@ -1,0 +1,9 @@
+Create inventory.py (standard library only) with two classes:
+- Item(name: str, price: float, qty: int). Raise ValueError if name is empty, price < 0, or qty is not an int or is < 0. Read-only property total = price * qty.
+- Inventory with methods:
+  add(item): if an item with the same name exists and the price is equal, increase its qty; if the price differs, raise ValueError; otherwise store the item.
+  remove(name, qty): decrease the qty of that item; raise KeyError if the name is not present; raise ValueError if qty is greater than available; delete the item when its qty becomes 0.
+  total_value() -> float: sum of totals.
+  most_valuable() -> the Item with the largest total, or None if the inventory is empty.
+  __len__: number of distinct items. __contains__(name) -> bool.
+Also write test_inventory.py with unittest tests and run them with python3 -m unittest.
