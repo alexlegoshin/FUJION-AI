@@ -12,3 +12,18 @@
 {"t": 1790784363.4609497, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.002}
 {"t": 1790784372.9720213, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
 {"t": 1790784384.2659752, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784393.7837503, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784403.0897195, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784412.6314032, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784310.5486498, "path": "/v1/chat/completions", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 24, "req_bytes": 55470, "tool_calls_out": 1, "prompt_n": 13101, "cache_n": 0, "gen_n": 2066, "prompt_ms": 18811.546, "gen_ms": 76640.91, "usage": {"completion_tokens": 2066, "prompt_tokens": 13101, "total_tokens": 15167}, "status": 200, "sec": 103.805}
+{"t": 1790784414.366642, "path": "/v1/models", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 200, "sec": 0.05}
+{"t": 1790784423.945057, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784433.1971085, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784442.7286458, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784455.4192886, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784465.9783444, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.002}
+{"t": 1790784475.4796147, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784486.6261823, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790784414.8938768, "path": "/v1/chat/completions", "model": "omni-q6", "stream": true, "n_msgs": 4, "n_tools": 24, "req_bytes": 65134, "tool_calls_out": 1, "prompt_n": 2220, "cache_n": 13097, "gen_n": 1736, "prompt_ms": 3985.909, "gen_ms": 64586.205, "usage": {"completion_tokens": 1736, "prompt_tokens": 15317, "total_tokens": 17053}, "status": 200, "sec": 73.999}
+{"t": 1790784489.1963265, "path": "/v1/chat/completions", "model": "omni-q6", "stream": true, "n_msgs": 6, "n_tools": 24, "req_bytes": 72831, "tool_calls_out": 1, "prompt_n": 152, "cache_n": 17052, "gen_n": 151, "prompt_ms": 453.219, "gen_ms": 5627.852, "usage": {"completion_tokens": 151, "prompt_tokens": 17204, "total_tokens": 17355}, "status": 200, "sec": 6.211}
+{"t": 1790784496.096642, "path": "/admin/state", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}

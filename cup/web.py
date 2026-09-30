@@ -1,6 +1,6 @@
 """ЦУП FUJION — веб v0 (фаза II). 127.0.0.1:7000, из Windows — http://localhost:7000 (проброс localhost WSL).
 Данные — те же функции, что у cup (CLI). Запуск: ~/fujion/dispatcher/.venv/bin/python ~/fujion/cup/web.py"""
-import asyncio, os, sys, time
+import asyncio, json, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cup  # noqa: E402
@@ -50,6 +50,30 @@ async def load(request: Request):
     t0 = time.time()
     await asyncio.to_thread(cup.load, m)
     return {"ok": True, "model": m, "sec": round(time.time() - t0)}
+
+
+BRIDGE = "http://127.0.0.1:7010"
+
+
+@app.get("/api/bridge")
+async def bridge_state():
+    p = await asyncio.to_thread(cup.get, BRIDGE + "/pending", 2)
+    h = await asyncio.to_thread(cup.get, BRIDGE + "/history?n=15", 2)
+    return {"up": p is not None, "pending": p or [], "history": h or []}
+
+
+@app.post("/api/bridge/decide/{iid}")
+async def bridge_decide(iid: str, request: Request):
+    d = (await request.json()).get("decision")
+    if d not in ("allow", "allow_session", "deny"):
+        return JSONResponse({"error": "decision"}, status_code=400)
+    import urllib.request
+    req = urllib.request.Request(f"{BRIDGE}/decide/{iid}", json.dumps({"decision": d}).encode(), {"Content-Type": "application/json"}, method="POST")
+    try:
+        await asyncio.to_thread(lambda: urllib.request.urlopen(req, timeout=5).read())
+        return {"ok": True}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
 
 
 @app.post("/api/unload")

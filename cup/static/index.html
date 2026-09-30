@@ -56,6 +56,11 @@ th{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;text-transform:
 td.why{white-space:normal;color:var(--muted);min-width:180px}
 .pill{font-family:var(--mono);font-size:.7rem;padding:1px 7px;border-radius:999px;align-self:flex-start}
 .empty{color:var(--muted);font-size:.88rem;padding:10px 12px}
+.req{padding:10px 12px;display:flex;flex-direction:column;gap:6px;border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
+.req-h{display:flex;gap:10px;align-items:center;font-size:.85rem;color:var(--muted)}
+.req pre{margin:0;font-family:var(--mono);font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card2);padding:8px 10px;border-radius:3px}
+.req-cwd{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+.req-b{display:flex;gap:8px;flex-wrap:wrap}
 .toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:4px;font-size:.85rem}
 @media (max-width:860px){.grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion: reduce){.bar div{transition:none}}
@@ -74,6 +79,10 @@ td.why{white-space:normal;color:var(--muted);min-width:180px}
       <div class="lamps" id="lamps"><div class="empty">Опрашиваю WSL, модели и сторожа…</div></div>
     </section>
     <div style="display:flex;flex-direction:column;gap:22px;min-width:0">
+      <section id="bridge-sec">
+        <h2>Подтверждения Windows</h2>
+        <div id="bridge"><div class="empty">Мост к Windows не запущен — агенты не могут выполнять команды Windows.</div></div>
+      </section>
       <section>
         <div style="display:flex;align-items:baseline;gap:12px"><h2>Модели</h2><button id="unload">Выгрузить всё</button></div>
         <div class="models" id="models"></div>
@@ -134,9 +143,28 @@ async function log(){
     l.map(r => `<tr><td>${new Date(r.ts*1000).toLocaleTimeString("ru")}</td><td>${esc(r.agent)}</td><td>${r.turn ?? ""}</td><td>${esc(r.model)}</td>
     <td>${r.prompt_n ?? ""}+${r.cache_n ?? ""}</td><td>${r.gen_n ?? ""}</td><td>${(r.sec ?? 0).toFixed(1)}</td><td class="why">${esc(r.esc_why || r.note || r.rule || "")}</td></tr>`).join("")}</tbody></table>`;
 }
+const KIND = {win_cmd:"команда", job_start:"запустить задачу", job_stop:"остановить задачу"};
+async function bridge(){
+  const b = await j("/api/bridge"); if(!b) return;
+  if(!b.up){ $("bridge").innerHTML = '<div class="empty">Мост к Windows не запущен — агенты не могут выполнять команды Windows.</div>'; return; }
+  const pend = b.pending.map(p => `<div class="card req"><div class="req-h"><span class="pill p-warn">${esc(KIND[p.kind]||p.kind)}</span>
+      <span>${esc(p.agent)} · сессия ${esc(p.session)}</span></div><pre>${esc(p.command)}</pre><div class="req-cwd">${esc(p.cwd||"")}</div>
+      <div class="req-b"><button data-d="allow" data-i="${p.id}">Разрешить</button>${p.kind==="win_cmd"?`<button data-d="allow_session" data-i="${p.id}">На эту сессию</button>`:""}
+      <button data-d="deny" data-i="${p.id}">Запретить</button></div></div>`).join("");
+  const hist = b.history.slice(0,6).map(h => `<tr><td>${new Date(h.ts*1000).toLocaleTimeString("ru")}</td><td>${esc(h.agent)}</td><td>${esc(KIND[h.kind]||h.kind)}</td>
+      <td class="why">${esc(h.command)}</td><td>${esc(h.decision)}</td><td>${h.code ?? ""}</td></tr>`).join("");
+  $("bridge").innerHTML = (pend || '<div class="empty">Ждущих подтверждения команд нет.</div>')
+    + (hist ? `<div class="card tbl" style="margin-top:8px"><table><thead><tr><th>Время</th><th>Агент</th><th>Что</th><th>Команда</th><th>Решение</th><th>Код</th></tr></thead><tbody>${hist}</tbody></table></div>` : "");
+  document.querySelectorAll("[data-d]").forEach(x => x.onclick = async () => {
+    x.disabled = true;
+    await j(`/api/bridge/decide/${x.dataset.i}`, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({decision:x.dataset.d})});
+    toast(x.dataset.d==="deny" ? "Запрещено" : "Разрешено"); bridge();
+  });
+  document.title = b.pending.length ? `(${b.pending.length}) ЦУП FUJION` : "ЦУП FUJION";
+}
 setInterval(()=>$("clock").textContent=new Date().toLocaleString("ru",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}),1000);
-status(); models(); bench(); log();
-setInterval(status,10000); setInterval(models,10000); setInterval(bench,15000); setInterval(log,10000);
+status(); models(); bench(); log(); bridge();
+setInterval(bridge,3000); setInterval(status,10000); setInterval(models,10000); setInterval(bench,15000); setInterval(log,10000);
 </script>
 </body>
 </html>
