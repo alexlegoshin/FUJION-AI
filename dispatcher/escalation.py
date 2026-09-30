@@ -1,0 +1,196 @@
+"""B5 (ТЗ §9, §9а): эскалация.
+- Инструмент `escalate` ВСЕГДА в списке (кэш промпта цел). Вызов до того, как право заработано, перехватывается:
+  модели отвечаем «рано, попробуй иначе: вот что уже не сработало», агент этого вызова не видит.
+- Сигналы застревания (не зависят от честности модели): один и тот же вызов инструмента N_rep раз подряд;
+  ≥ K неудач среди последних W попыток (как LiteLLM stall-escalation); бюджет хода (запросов).
+  Сработал → ступень вверх без согласия модели. Заработанный `escalate` (неудач ≥ N_earn) — тоже вверх.
+- Лестница по модели хода; вершина → «нужна помощь человека». Вниз посреди хода не спускаемся.
+- Память провала (§4): новый ход той же сессии в течение memory_s не ниже достигнутой ступени."""
+import hashlib, json, time
+
+ESC_NAME = "escalate"
+ESC_DESC = ("Use ONLY when you are genuinely stuck after several real attempts. Hands the task to a stronger setup. "
+            "Arguments: what you tried and where exactly you are stuck.")
+ESC_PARAMS = {"type": "object", "properties": {"tried": {"type": "string"}, "stuck": {"type": "string"}}, "required": ["tried", "stuck"]}
+
+
+def inject_tool(body, anthropic):
+    tools = body.get("tools")
+    if not tools:
+        return False
+    if any((t.get("name") or (t.get("function") or {}).get("name")) == ESC_NAME for t in tools):
+        return True
+    if anthropic:
+        tools.append({"name": ESC_NAME, "description": ESC_DESC, "input_schema": ESC_PARAMS})
+    else:
+        tools.append({"type": "function", "function": {"name": ESC_NAME, "description": ESC_DESC, "parameters": ESC_PARAMS}})
+    return True
+
+
+def calls_in_response(obj, anthropic):
+    """вызовы инструментов в НЕпотоковом ответе: [(имя, аргументы-строкой, id)]"""
+    out = []
+    if anthropic:
+        for b in obj.get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                out.append((b.get("name"), json.dumps(b.get("input"), ensure_ascii=False), b.get("id")))
+    else:
+        for ch in obj.get("choices") or []:
+            for tc in (ch.get("message") or {}).get("tool_calls") or []:
+                f = tc.get("function") or {}
+                out.append((f.get("name"), f.get("arguments", ""), tc.get("id")))
+    return out
+
+
+def calls_in_sse(raw, anthropic):
+    """вызовы инструментов в буферизованном потоке SSE (OpenAI: дельты tool_calls; Anthropic: content_block_start tool_use)"""
+    names, out = {}, []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.startswith("data:"):
+            continue
+        try:
+            o = json.loads(line[5:])
+        except Exception:
+            continue
+        if anthropic:
+            cb = o.get("content_block") or {}
+            if o.get("type") == "content_block_start" and cb.get("type") == "tool_use":
+                out.append((cb.get("name"), "", cb.get("id")))
+        else:
+            for ch in o.get("choices") or []:
+                for tc in (ch.get("delta") or {}).get("tool_calls") or []:
+                    i = tc.get("index", 0)
+                    f = tc.get("function") or {}
+                    if f.get("name"):
+                        names[i] = [f["name"], "", tc.get("id")]
+                    if i in names and f.get("arguments"):
+                        names[i][1] += f["arguments"]
+    return out + [tuple(v) for v in names.values()]
+
+
+def early_hop(body, anthropic, call_id, args, tried):
+    """добавить в историю вызов escalate и ответ Диспетчера «рано» — модель продолжит сама"""
+    note = ("Рано: сначала сделай ещё несколько настоящих попыток другим способом. "
+            + (f"Уже не сработало: {tried}. " if tried else "") + "Прочитай ошибку внимательно и измени подход.")
+    b = json.loads(json.dumps(body))
+    if anthropic:
+        b["messages"] += [{"role": "assistant", "content": [{"type": "tool_use", "id": call_id or "esc", "name": ESC_NAME, "input": json.loads(args or "{}") if args else {}}]},
+                          {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call_id or "esc", "content": note}]}]
+    else:
+        b["messages"] += [{"role": "assistant", "content": "", "tool_calls": [{"id": call_id or "esc", "type": "function", "function": {"name": ESC_NAME, "arguments": args or "{}"}}]},
+                          {"role": "tool", "tool_call_id": call_id or "esc", "content": note}]
+    return b
+
+
+def add_note(body, anthropic, note):
+    """системная заметка «что пробовали и где застряли» для новой ступени"""
+    b = json.loads(json.dumps(body))
+    if anthropic:
+        b["system"] = ((b.get("system") or "") + "\n\n" + note).strip()
+    else:
+        msgs = b.get("messages") or []
+        if msgs and msgs[0].get("role") == "system" and isinstance(msgs[0].get("content"), str):
+            msgs[0]["content"] += "\n\n" + note
+        else:
+            b["messages"] = [{"role": "system", "content": note}] + msgs
+    return b
+
+
+def last_call_hash(body):
+    """хэш последнего вызова инструмента ассистентом в истории (OpenAI и Anthropic) — для детектора повторов"""
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") != "assistant":
+            continue
+        tc = m.get("tool_calls")
+        if tc:
+            f = tc[-1].get("function", {})
+            return hashlib.md5((f.get("name", "") + str(f.get("arguments", ""))).encode()).hexdigest()
+        c = m.get("content")
+        if isinstance(c, list):
+            for p in reversed(c):
+                if isinstance(p, dict) and p.get("type") == "tool_use":
+                    return hashlib.md5((p.get("name", "") + json.dumps(p.get("input"), sort_keys=True)).encode()).hexdigest()
+        return None
+    return None
+
+
+def apply_spec(body, spec, think_params, tried):
+    """ступень -> модель, рассуждение, заметка «что пробовали»"""
+    b = json.loads(json.dumps(body))
+    b["model"] = spec["model"]
+    if spec.get("think"):
+        b["chat_template_kwargs"] = dict(b.get("chat_template_kwargs") or {}, enable_thinking=True)
+        b.update(think_params or {})
+    return b
+
+
+def sse_stop(text, anthropic, model):
+    """ответ «СТОП» потоком SSE — для клиентов, просивших stream"""
+    ev = lambda o: ("data: " + json.dumps(o, ensure_ascii=False) + "\n\n").encode()
+    if anthropic:
+        return (b"event: message_start\n" + ev({"type": "message_start", "message": {"id": "fujion-stop", "type": "message", "role": "assistant", "model": model, "content": [], "usage": {"input_tokens": 0, "output_tokens": 0}}})
+                + b"event: content_block_start\n" + ev({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+                + b"event: content_block_delta\n" + ev({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})
+                + b"event: content_block_stop\n" + ev({"type": "content_block_stop", "index": 0})
+                + b"event: message_delta\n" + ev({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 0}})
+                + b"event: message_stop\n" + ev({"type": "message_stop"}))
+    return (ev({"id": "fujion-stop", "object": "chat.completion.chunk", "model": model, "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]})
+            + ev({"id": "fujion-stop", "object": "chat.completion.chunk", "model": model, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            + b"data: [DONE]\n\n")
+
+
+class Escalation:
+    def __init__(self, cfg):
+        self.cfg = cfg or {}
+        self.st = {}          # сессия -> состояние
+
+    def state(self, session):
+        return self.st.setdefault(session, dict(turn=None, base=None, rung=0, attempts=[], last_call=None, rep=0, requests=0,
+                                               tried=[], floor=(0, 0), esc_early=0))
+
+    def ladder(self, base):
+        return [{"model": base, "think": False}] + [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
+
+    def step(self, session, turn, turn_new, base_model, tool_errors, delta_calls, last_call_hash):
+        """учесть запрос хода; вернуть (ступень, причина подъёма или None)"""
+        s = self.state(session)
+        now = time.time()
+        if s["turn"] != turn:                                  # новый ход
+            floor_rung, floor_ts = s["floor"]
+            keep = floor_rung if now - floor_ts <= self.cfg.get("memory_s", 1800) else 0
+            s.update(turn=turn, base=s["base"] if keep and s["base"] else base_model, rung=keep, attempts=[], rep=0, requests=0, tried=[], esc_early=0)
+        s["requests"] += 1
+        s["attempts"] += [1] * tool_errors + [0] * max(0, delta_calls - tool_errors)
+        s["attempts"] = s["attempts"][-self.cfg.get("window", 6):]
+        if last_call_hash and last_call_hash == s["last_call"]:
+            s["rep"] += 1
+        else:
+            s["rep"] = 1 if last_call_hash else 0
+        s["last_call"] = last_call_hash
+        why = None
+        if s["rep"] >= self.cfg.get("repeat_n", 3):
+            why = f"один и тот же вызов {s['rep']} раз подряд"
+        elif sum(s["attempts"]) >= self.cfg.get("fail_k", 3):
+            why = f"{sum(s['attempts'])} неудач из последних {len(s['attempts'])}"
+        elif s["requests"] > self.cfg.get("turn_budget_requests", 40):
+            why = f"бюджет хода: {s['requests']} запросов"
+        if why:
+            self.up(session, why)
+        return s["rung"], why
+
+    def earned(self, session):
+        s = self.state(session)
+        return sum(s["attempts"]) >= self.cfg.get("earn_n", 3)
+
+    def up(self, session, why):
+        s = self.state(session)
+        s["rung"] += 1
+        s["attempts"], s["rep"], s["requests"] = [], 0, 0      # новая ступень — новый счёт
+        s["floor"] = (s["rung"], time.time())
+        s["tried"].append(why)
+        return s["rung"]
+
+    def rung_spec(self, session):
+        s = self.state(session)
+        lad = self.ladder(s["base"])
+        return (lad[s["rung"]] if s["rung"] < len(lad) else None), len(lad)

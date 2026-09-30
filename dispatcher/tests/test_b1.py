@@ -23,11 +23,15 @@ class B1(unittest.TestCase):
     procs = []
 
     @classmethod
-    def start(cls, running=""):
+    def start(cls, running="", config=None):
         for p in cls.procs:
             p.terminate(); p.wait()
         cls.procs = []
         cls.jdb = tempfile.mktemp(suffix=".db")
+        if config:
+            os.environ["DISPATCHER_CONFIG"] = config
+        else:
+            os.environ.pop("DISPATCHER_CONFIG", None)
         env = dict(os.environ, FAKE_PORT=str(FP), FAKE_RUNNING=running, DISPATCHER_UPSTREAM=f"http://127.0.0.1:{FP}",
                    DISPATCHER_PORT=str(DP), DISPATCHER_JOURNAL=cls.jdb, DISPATCHER_KEEPALIVE="0.5", DISPATCHER_TEST="1",
                    DISPATCHER_RELIEF_FLAG=cls.relief if hasattr(cls, "relief") else "/nonexistent/flag")

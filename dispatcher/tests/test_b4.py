@@ -75,7 +75,7 @@ class B4(unittest.TestCase):
         b = threading.Thread(target=self.ask, args=("omni-q4", 0, out)); b.start()
         a.join(); b.join()
         ev = [e for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json() if e[0] in ("start", "end")][-4:]
-        order = [(k, m) for k, m, _ in ev]
+        order = [(e[0], e[1]) for e in ev]
         self.assertEqual(order, [("start", "omni-q6"), ("end", "omni-q6"), ("start", "omni-q4"), ("end", "omni-q4")])
 
     def test_same_model_parallel(self):

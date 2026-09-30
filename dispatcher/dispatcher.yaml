@@ -37,6 +37,23 @@ guard:
     free-gemma: 10400
   queue_timeout_s: 600
 
+# Эскалация (ТЗ §9, §9а; B5). N-ки — стартовые, калибровать по журналу (аренда лыж: N ≈ C_переключения / c_попытки)
+escalation:
+  repeat_n: 3                 # один и тот же вызов инструмента подряд
+  window: 6                   # последние попытки (вызовы инструментов)
+  fail_k: 3                   # неудач среди них
+  earn_n: 3                   # с этого числа неудач вызов escalate от модели принимается
+  turn_budget_requests: 40
+  memory_s: 1800              # память провала: новый ход сессии не ниже достигнутой ступени
+  max_hops: 2                 # внутренних повторов на один запрос агента («рано» / подъём)
+  ladder:                     # ступени ПОСЛЕ базовой (база = модель, выбранная маршрутом)
+    omni-q6:   [{model: omni-q6, think: true}, {model: gen, think: false}, {model: gen, think: true}]
+    omni-q6x2: [{model: omni-q6x2, think: true}, {model: gen, think: false}, {model: gen, think: true}]
+    omni-q4:   [{model: omni-q4, think: true}, {model: gen, think: false}, {model: gen, think: true}]
+    omni-q4x2: [{model: omni-q4x2, think: true}, {model: gen, think: false}, {model: gen, think: true}]
+    gen:       [{model: gen, think: true}]
+  think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
+
 # Адаптеры агентов (ТЗ §4а, B2). default — для всех; поля агента дополняют/заменяют.
 adapters:
   default:

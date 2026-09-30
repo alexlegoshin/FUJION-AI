@@ -25,7 +25,9 @@ class Journal:
     COLS = ["ts", "client", "agent", "sid", "path", "model_req", "model", "rule", "stream", "n_msgs", "n_tools", "est_tokens",
             "prompt_n", "cache_n", "gen_n", "prompt_ms", "gen_ms", "sec", "status", "keepalives", "note", "user_hash", "user_preview",
             # B2: сессия / ход / запрос
-            "session", "session_how", "parent", "service", "turn", "turn_new", "retry", "compaction", "delta_msgs", "tool_errors"]
+            "session", "session_how", "parent", "service", "turn", "turn_new", "retry", "compaction", "delta_msgs", "tool_errors",
+            # B5: эскалация
+            "delta_tools", "rung", "esc_why", "esc_early", "hops"]
 
     def __init__(self, path):
         self.lock = threading.Lock()
@@ -58,6 +60,9 @@ if os.environ.get("DISPATCHER_RELIEF_FLAG"):
     _gcfg["relief_flag"] = os.environ["DISPATCHER_RELIEF_FLAG"]
 GUARD = Guard(_gcfg, CFG["profiles"])
 TEST = os.environ.get("DISPATCHER_TEST") == "1"
+import escalation as E          # noqa: E402  (B5)
+ECFG = CFG.get("escalation") or {}
+ESC = E.Escalation(ECFG)
 
 
 app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
@@ -259,10 +264,34 @@ async def proxy(full: str, request: Request):
     except Refuse as e:
         rec.update(status=200, note=str(e), sec=0, rule="отказ"); JOURNAL.write(rec)
         return JSONResponse(stop_reply(str(e), anthropic, body.get("model")))
-    # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
+    # ---- ответ «СТОП» (не 503 — агенты повторяют в цикле; ТЗ §10)
     def stop(text, note):
         rec.update(status=200, note=note, sec=0, model=model, rule=rule); JOURNAL.write(rec)
+        if body.get("stream"):
+            return StreamingResponse(iter([E.sse_stop(text, anthropic, model)]), media_type="text/event-stream")
         return JSONResponse(stop_reply(text, anthropic, model))
+
+    # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница
+    esc_on = client == "agent" and not rec.get("service") and bool(body.get("tools"))
+    orig = body
+    if esc_on:
+        E.inject_tool(body, anthropic)
+        why = None
+        if not rec.get("retry"):
+            _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0), E.last_call_hash(body))
+        spec, _n = ESC.rung_spec(rec["session"])
+        st = ESC.state(rec["session"])
+        rec.update(rung=st["rung"], esc_why=why)
+        if spec is None:
+            return stop("СТОП: задача не поддаётся ни одной ступени (модели и рассуждение перепробованы). Нужна помощь человека. "
+                        f"Что было: {'; '.join(st['tried'])}.", "вершина лестницы")
+        if st["rung"] > 0:
+            body = E.apply_spec(body, spec, ECFG.get("think_params"), st["tried"])
+            body = E.add_note(body, anthropic, f"[FUJION] Предыдущая попытка застряла ({'; '.join(st['tried'])}). Подойди к задаче иначе.")
+            model, rule = spec["model"], rule + f" · эскалация: ступень {st['rung']}"
+        orig = body
+
+    # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
     age = GUARD.relief()
     if age is not None:
         return stop("СТОП: аварийная разгрузка — сторож Windows сообщил о перегреве или просадке питания. Продолжим позже.", f"relief {age:.0f} с назад")
@@ -282,9 +311,128 @@ async def proxy(full: str, request: Request):
     body["model"] = model
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
-    data = json.dumps(body).encode()
     t0 = time.monotonic()   # грабля §17.16: только монотонные часы
     url = UP + up_path + q
+    held = [model]          # модель, под которую сейчас взята очередь (при эскалации меняется)
+
+    async def switch_model(new):
+        if new != held[0]:
+            await GUARD.release(held[0]); await GUARD.acquire(new, _gcfg.get("queue_timeout_s", 600)); held[0] = new
+
+    def absorb_sse(raw):
+        for line in raw.split(b"\n"):
+            if line.startswith(b"data:") and line[5:].strip() not in (b"", b"[DONE]"):
+                try:
+                    absorb(json.loads(line[5:]), rec)
+                except Exception:
+                    pass
+
+    def decide(raw, is_stream, cur):
+        """после ответа модели: есть ли escalate? -> (финальные байты | None, следующий запрос | None)"""
+        try:
+            calls = E.calls_in_sse(raw, anthropic) if is_stream else E.calls_in_response(json.loads(raw), anthropic)
+        except Exception:
+            calls = []
+        esc = [c for c in calls if c[0] == E.ESC_NAME]
+        if not esc:
+            return raw, None
+        s = ESC.state(rec["session"])
+        if ESC.earned(rec["session"]):
+            ESC.up(rec["session"], "модель попросила помощи (право заработано)")
+            spec, _ = ESC.rung_spec(rec["session"])
+            rec.update(rung=s["rung"], esc_why="escalate от модели (заработано)")
+            if spec is None:
+                return None, None
+            nb = E.add_note(E.apply_spec(orig, spec, ECFG.get("think_params"), s["tried"]), anthropic,
+                            f"[FUJION] Предыдущая попытка застряла ({'; '.join(s['tried'])}). Подойди к задаче иначе.")
+            clamp_tokens(nb)
+            return None, nb
+        s["esc_early"] += 1; rec["esc_early"] = (rec.get("esc_early") or 0) + 1
+        return None, E.early_hop(cur, anthropic, esc[0][2], esc[0][1], "; ".join(s["tried"]))
+
+    top_text = "СТОП: модель просит помощи, а выше ступеней нет (или лимит внутренних повторов). Нужна помощь человека."
+
+    # ---- эскалация включена: ответ модели буферизуется целиком (иначе escalate не вырезать), keep-alive идёт
+    if esc_on:
+        if not body.get("stream"):
+            cur, hops = body, 0
+            try:
+                while True:
+                    await switch_model(cur["model"])
+                    try:
+                        r = await CLIENT.post(url, content=json.dumps(cur).encode(), headers=hdrs)
+                    except Exception as e:
+                        rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
+                        return JSONResponse(stop_reply(f"СТОП: модели недоступны ({e}).", anthropic, model))
+                    try:
+                        absorb(r.json(), rec)
+                    except Exception:
+                        pass
+                    final, nxt = (r.content, None) if r.status_code >= 400 else decide(r.content, False, cur)
+                    if final is not None or nxt is None or hops >= ECFG.get("max_hops", 2):
+                        rec.update(status=r.status_code, sec=round(time.monotonic() - t0, 3), hops=hops, model=cur["model"]); JOURNAL.write(rec)
+                        if final is None:
+                            return JSONResponse(stop_reply(top_text, anthropic, cur["model"]))
+                        return Response(final, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))
+                    cur, hops = nxt, hops + 1
+            finally:
+                await GUARD.release(held[0])
+
+        async def gen_esc():
+            cur, hops, status = body, 0, None
+            try:
+                while True:
+                    await switch_model(cur["model"])
+                    qu: asyncio.Queue = asyncio.Queue()
+
+                    async def pump(b=cur):
+                        try:
+                            async with CLIENT.stream("POST", url, content=json.dumps(b).encode(), headers=hdrs) as r:
+                                await qu.put(("status", r.status_code))
+                                async for chunk in r.aiter_raw():
+                                    await qu.put(("data", chunk))
+                        except Exception as e:
+                            await qu.put(("error", str(e)))
+                        finally:
+                            await qu.put(("end", None))
+                    task = asyncio.create_task(pump())
+                    raw, err = b"", None
+                    while True:
+                        try:
+                            kind, val = await asyncio.wait_for(qu.get(), timeout=KA)
+                        except asyncio.TimeoutError:
+                            rec["keepalives"] += 1
+                            yield b": keep-alive (FUJION: model working)\n\n"
+                            continue
+                        if kind == "status":
+                            status = val
+                        elif kind == "data":
+                            raw += val
+                        elif kind == "error":
+                            err = val
+                        elif kind == "end":
+                            break
+                    task.cancel()
+                    if err:
+                        status = 502; rec["note"] = f"upstream: {err}"[:300]
+                        yield E.sse_stop(f"СТОП: модели недоступны ({err}).", anthropic, cur["model"]); break
+                    if status and status >= 400:
+                        rec["note"] = raw.decode("utf-8", "replace")[:300]
+                        yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode(); break
+                    absorb_sse(raw)
+                    final, nxt = decide(raw, True, cur)
+                    if final is not None:
+                        rec["model"] = cur["model"]; yield final; break
+                    if nxt is None or hops >= ECFG.get("max_hops", 2):
+                        yield E.sse_stop(top_text, anthropic, cur["model"]); break
+                    cur, hops = nxt, hops + 1
+            finally:
+                await GUARD.release(held[0])
+                rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
+
+        return StreamingResponse(gen_esc(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    data = json.dumps(body).encode()
 
     if not body.get("stream"):
         try:

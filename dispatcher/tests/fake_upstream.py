@@ -9,9 +9,24 @@ LAST = {}
 STATE = {"running": os.environ.get("FAKE_RUNNING", ""), "events": []}   # как llama-swap: загружена та, что спросили последней
 
 
-def ev(kind, model):
+def ev(kind, model, extra=None):
     import time
-    STATE["events"].append([kind, model, time.monotonic()])
+    STATE["events"].append([kind, model, time.monotonic(), extra or {}])
+
+
+def fake_reply(body):
+    """поведение «модели» для тестов эскалации: FAKE_ESCALATE в последнем user → вызов escalate; после «Рано» → нормальный ответ"""
+    msgs = body.get("messages") or []
+    last = msgs[-1] if msgs else {}
+    txt = lambda c: c if isinstance(c, str) else " ".join(b.get("text", "") or str(b.get("content", "")) for b in (c or []) if isinstance(b, dict))
+    last_user = next((txt(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
+    if last.get("role") == "tool" and str(last.get("content", "")).startswith("Рано"):
+        return {"content": "ok после рано"}
+    if body.get("model") == "gen":
+        return {"content": "ok-gen"}
+    if "FAKE_ESCALATE" in last_user and body.get("tools"):
+        return {"tool": ("escalate", '{"tried":"всё","stuck":"тут"}')}
+    return {"content": "ok"}
 
 
 @app.get("/unload")
@@ -49,17 +64,29 @@ async def chat(request: Request):
     delay = float(request.headers.get("x-fake-delay", 0))
     if body.get("model") == "boom":
         return JSONResponse({"error": {"message": "fake upstream failure"}}, status_code=500)
-    STATE["running"] = body.get("model", ""); ev("start", body.get("model"))
+    think = (body.get("chat_template_kwargs") or {}).get("enable_thinking") is True
+    note = any("[FUJION]" in str(m.get("content", "")) for m in body.get("messages") or [] if m.get("role") == "system")
+    STATE["running"] = body.get("model", ""); ev("start", body.get("model"), {"think": think, "note": note, "tools": [((t.get("function") or {}).get("name")) for t in body.get("tools") or []]})
+    rep = fake_reply(body)
     if not body.get("stream"):
         await asyncio.sleep(delay)
         ev("end", body.get("model"))
+        msg = {"role": "assistant", "content": rep.get("content", "")}
+        if "tool" in rep:
+            msg["tool_calls"] = [{"id": "call_esc", "type": "function", "function": {"name": rep["tool"][0], "arguments": rep["tool"][1]}}]
         return {"object": "chat.completion", "model": body["model"], "timings": TIMINGS,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+                "choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls" if "tool" in rep else "stop"}]}
 
     async def gen():
         await asyncio.sleep(delay)
-        for w in ("раз", "два", "три"):
-            yield f'data: {json.dumps({"choices": [{"delta": {"content": w}}]}, ensure_ascii=False)}\n\n'.encode()
+        if "tool" in rep:
+            yield f'data: {json.dumps({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_esc", "function": {"name": rep["tool"][0], "arguments": ""}}]}}]})}\n\n'.encode()
+            yield f'data: {json.dumps({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": rep["tool"][1]}}]}}]}, ensure_ascii=False)}\n\n'.encode()
+        elif rep["content"] != "ok":
+            yield f'data: {json.dumps({"choices": [{"delta": {"content": rep["content"]}}]}, ensure_ascii=False)}\n\n'.encode()
+        else:
+            for w in ("раз", "два", "три"):
+                yield f'data: {json.dumps({"choices": [{"delta": {"content": w}}]}, ensure_ascii=False)}\n\n'.encode()
         yield f'data: {json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": TIMINGS})}\n\n'.encode()
         yield b"data: [DONE]\n\n"
         ev("end", body.get("model"))

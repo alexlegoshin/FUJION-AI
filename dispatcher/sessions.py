@@ -107,7 +107,7 @@ class Sessions:
         now = time.time()
         with self.lock:
             st = self.s.setdefault(sid, dict(turn=0, last_user=None, n_msgs=0, last_body=None, last_body_ts=0, requests=0, agent=agent, how=how, parent=parent))
-            r = dict(session=sid, session_how=how, parent=parent, service=service, turn=st["turn"], turn_new=0, retry=0, compaction=0, delta_msgs=0, tool_errors=0)
+            r = dict(session=sid, session_how=how, parent=parent, service=service, turn=st["turn"], turn_new=0, retry=0, compaction=0, delta_msgs=0, tool_errors=0, delta_tools=0)
             if bh == st["last_body"] and now - st["last_body_ts"] <= 60:
                 r["retry"] = 1                         # повтор после сбоя — не попытка, не оценка
             elif service:
@@ -124,7 +124,9 @@ class Sessions:
                 if not r["compaction"]:
                     new = msgs[st["n_msgs"]:] if n > st["n_msgs"] else []
                     r["delta_msgs"] = len(new)
-                    r["tool_errors"] = sum(1 for t, is_err in tool_results(new) if is_err or ERR.search(t or ""))
+                    tr = tool_results(new)
+                    r["delta_tools"] = len(tr)
+                    r["tool_errors"] = sum(1 for t, is_err in tr if is_err or ERR.search(t or ""))
                 st["n_msgs"] = n
                 r["turn"] = st["turn"]
             st["last_body"], st["last_body_ts"] = bh, now
