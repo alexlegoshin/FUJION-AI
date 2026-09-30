@@ -25,6 +25,10 @@ guard:
   poll_s: 10
   win_free_min_gb: 4          # Windows свободно меньше -> выгружаем модель, «уступил Windows»
   win_free_resume_gb: 6       # гистерезис: вернёмся, когда свободно ≥ 6
+  # ДО выгрузки — сбросить кэш страниц WSL (узкое sudo-правило, wsl/system/fujion-dropcache): кэш модели с D:
+  # съедает RAM Windows (30.09 при сетке свободно 4.7 ГБ; после сброса 6.6)
+  drop_cache_cmd: sudo -n /usr/local/sbin/fujion-dropcache
+  drop_cache_settle_s: 8
   vram_total_mib: 12288
   vram_mib:                   # VRAM профиля целиком (замер sanity 30.09, МиБ, с рабочим столом ~0.5 ГБ сверху)
     omni-q6: 10700

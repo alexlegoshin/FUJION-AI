@@ -57,6 +57,16 @@ class Guard:
         if f is None:
             return
         if not self.yielding and f < lo:
+            # сначала отдать Windows кэш страниц WSL (30.09: 4.7 -> 6.6 ГБ свободно), и только если мало — выгружать модель
+            cmd = self.cfg.get("drop_cache_cmd")
+            if cmd and self.fake is None:
+                await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=60)
+                await asyncio.sleep(self.cfg.get("drop_cache_settle_s", 8))
+                self.mem = await asyncio.to_thread(self.read_mem)
+                f = self.mem.get("win_free_gb") or 0
+                if f >= lo:
+                    self.mem["note"] = "кэш WSL сброшен — Windows хватило"
+                    return
             self.yielding = True
             if sum(self.active.values()) == 0:   # выгружаем после текущих ответов, не посреди
                 await unload_cb()

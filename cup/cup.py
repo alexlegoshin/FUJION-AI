@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""cup — ЦУП FUJION в командной строке (фаза II, шаг «сначала CLI»).
+  cup status            всё сразу: WSL, диск моделей, llama-swap, Диспетчер, GPU, память, сторож, закрытая папка
+  cup models            профили llama-swap и что загружено
+  cup load <профиль>    загрузить модель (короткий запрос)      cup unload   выгрузить всё
+  cup bench [набор]     ход стенда: сколько сделано, решено, последние прогоны, когда закончится
+  cup log [N]           журнал Диспетчера (последние N запросов)
+  cup chat [gemma]      чат без сети с моделью без цензуры"""
+import datetime, json, os, re, sqlite3, subprocess, sys, time, urllib.request
+
+HOME = os.path.expanduser("~")
+SWAP, DISP = "http://127.0.0.1:8080", "http://127.0.0.1:8090"
+PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+C = {"ok": "\033[32m", "warn": "\033[33m", "bad": "\033[31m", "dim": "\033[2m", "b": "\033[1m", "0": "\033[0m"}
+if not sys.stdout.isatty():
+    C = {k: "" for k in C}
+
+
+def get(url, timeout=3):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.load(r)
+    except Exception:
+        return None
+
+
+def sh(cmd, timeout=15):
+    try:
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except Exception:
+        return ""
+
+
+def line(state, name, text):
+    mark = {"ok": "●", "warn": "▲", "bad": "✖", "dim": "·"}[state]
+    print(f"  {C[state]}{mark}{C['0']} {name:<16} {text}")
+
+
+def running():
+    j = get(SWAP + "/running")
+    return [m.get("model") for m in (j or {}).get("running", []) if m.get("state", "ready") == "ready"] if j else None
+
+
+def status():
+    print(f"{C['b']}ЦУП FUJION{C['0']}  {datetime.datetime.now():%d.%m %H:%M}")
+    up = sh("cut -d. -f1 /proc/uptime")
+    line("ok", "WSL", f"работает {int(up) // 3600} ч {int(up) % 3600 // 60} мин" if up else "?")
+    mnt = sh("findmnt -n -o SIZE,USED /mnt/models")
+    line("ok" if mnt else "bad", "диск моделей", f"/mnt/models {mnt}" if mnt else "НЕ подключён → models-up")
+    act = sh("systemctl is-active llama-swap")
+    r = running()
+    line("ok" if act == "active" else "bad", "llama-swap", f"{act}, загружена: {', '.join(r) if r else '—'}" if act == "active" else act)
+    d = get(DISP + "/admin/state")
+    if d:
+        line("warn" if d.get("yielding_to_windows") else "ok", "Диспетчер", ":8090" + (" — УСТУПИЛ WINDOWS" if d.get("yielding_to_windows") else "")
+             + f", сессий {len(d.get('sessions', {}))}")
+    else:
+        meter = get(DISP + "/_stats")
+        line("dim", "Диспетчер", "не запущен" + (" (на :8090 сейчас счётчик стенда)" if meter else ""))
+    g = sh("nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv,noheader,nounits -i 0")
+    if g:
+        u, t, util, temp, pw = [x.strip() for x in g.split(",")]
+        line("warn" if int(temp) >= 80 else "ok", "TITAN X", f"VRAM {int(u) / 1024:.1f}/{int(t) / 1024:.0f} ГБ, загрузка {util} %, {temp} °C, {float(pw):.0f} Вт")
+    mem = sh("free -g | awk '/Mem:/{print $3\"/\"$2\" ГБ, кэш \"$6\" ГБ\"}'")
+    line("ok", "RAM WSL", mem)
+    try:   # без оболочки: иначе $o съедается
+        w = subprocess.run([PS, "-NoProfile", "-Command", "$o=Get-CimInstance Win32_OperatingSystem; \"$($o.FreePhysicalMemory) $($o.TotalVisibleMemorySize)\""],
+                           capture_output=True, text=True, timeout=25).stdout.strip()
+    except Exception:
+        w = ""
+    if w:
+        free, tot = [int(x) / 1048576 for x in w.split()]
+        line("bad" if free < 4 else "warn" if free < 6 else "ok", "RAM Windows", f"свободно {free:.1f} из {tot:.0f} ГБ" + (" — мало, Диспетчер уступит" if free < 4 else ""))
+    gl = sh("tail -1 /mnt/c/ProgramData/FUJION/guard.log")
+    m = re.match(r"(\S+)\s+пульс: (.*)", gl)
+    if m:
+        age = time.time() - datetime.datetime.fromisoformat(m.group(1)).timestamp()
+        line("ok" if age < 180 else "bad", "сторож", f"{m.group(2)} ({age:.0f} с назад)")
+    else:
+        line("warn", "сторож", gl[:90] or "лог не найден")
+    try:
+        fa = time.time() - os.path.getmtime("/mnt/c/ProgramData/FUJION/guard_relief.flag")
+        if fa < 300:
+            line("bad", "АВАРИЯ", f"флаг разгрузки {fa:.0f} с назад — модели гасятся")
+    except OSError:
+        pass
+    ro = sh("findmnt -n -o OPTIONS /mnt/offline")
+    line("ok" if ro.startswith("ro") else "warn", "Offline-папка", "только чтение" if ro.startswith("ro") else "не подключена")
+    runs = sorted(__import__("glob").glob(f"{HOME}/fujion/bench/results/*/runs.jsonl"), key=os.path.getmtime)
+    if runs and time.time() - os.path.getmtime(runs[-1]) < 3600:
+        name = runs[-1].split("/")[-2]
+        n = sum(1 for _ in open(runs[-1]))
+        grid = f"{HOME}/fujion/bench/results/{name}/grid.json"
+        tot = len(json.load(open(grid))) if os.path.exists(grid) else "?"
+        line("ok", "стенд", f"{name}: {n}/{tot} прогонов (cup bench)")
+
+
+def models():
+    import yaml
+    cfg = yaml.safe_load(open(f"{HOME}/fujion/models/llama-swap.yaml"))
+    r = running() or []
+    for k, v in cfg["models"].items():
+        mark = f"{C['ok']}● загружена{C['0']}" if k in r else ""
+        print(f"  {k:<11} {v.get('name', '')[:70]:<70} {mark}")
+
+
+def load(p):
+    t = time.time()
+    body = json.dumps({"model": p, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(SWAP + "/v1/chat/completions", body, {"Content-Type": "application/json"}), timeout=900).read()
+        print(f"{p} загружена за {time.time() - t:.0f} с")
+    except Exception as e:
+        print(f"не вышло: {e}")
+
+
+def bench(name=None):
+    import glob, statistics
+    runs = sorted(glob.glob(f"{HOME}/fujion/bench/results/*/runs.jsonl"), key=os.path.getmtime)
+    if name:
+        runs = [f"{HOME}/fujion/bench/results/{name}/runs.jsonl"]
+    if not runs:
+        print("прогонов нет"); return
+    f = runs[-1]; name = f.split("/")[-2]
+    rows = [json.loads(l) for l in open(f)]
+    grid = f"{HOME}/fujion/bench/results/{name}/grid.json"
+    tot = len(json.load(open(grid))) if os.path.exists(grid) else len(rows)
+    done = {r["cell"] for r in rows}
+    left = tot - len(done)
+    med = statistics.median([r["wall"] for r in rows]) if rows else 0
+    print(f"{C['b']}{name}{C['0']}: {len(done)}/{tot}, решено {sum(r['solved'] for r in rows)}, застреваний {sum('застрял' in r['why'] for r in rows)}, "
+          f"медиана {med:.0f} с → осталось ~{left * (med + 10) / 3600:.1f} ч (генералист дольше)")
+    for r in rows[-8:]:
+        s = f"{C['ok']}РЕШИЛ{C['0']}" if r["solved"] else f"{C['warn']}нет  {C['0']}"
+        print(f"  {r['cell']:44} {s} {r['passed']}/{r['total']}  {r['wall']:5.0f} с  запросов {r['requests']:2}  {r['why']}")
+
+
+def log(n=20):
+    db = f"{HOME}/fujion/dispatcher/journal.db"
+    if not os.path.exists(db):
+        print("журнала Диспетчера ещё нет"); return
+    con = sqlite3.connect(db)
+    for row in con.execute("SELECT ts, agent, session, turn, model, rule, prompt_n, cache_n, gen_n, sec, status, esc_why, note FROM requests ORDER BY id DESC LIMIT ?", (n,)):
+        ts, ag, ses, turn, model, rule, pn, cn, gn, sec, st, esc, note = row
+        print(f"  {datetime.datetime.fromtimestamp(ts):%H:%M:%S} {str(ag):9} ход {turn} {str(model):10} {str(pn):>6}+{str(cn):<6} → {str(gn):>5} ток {sec or 0:6.1f} с {st} {esc or ''} {note or ''}"[:200])
+
+
+def main():
+    a = sys.argv[1:] or ["status"]
+    cmd = a[0]
+    if cmd == "status":
+        status()
+    elif cmd == "models":
+        models()
+    elif cmd == "load" and len(a) > 1:
+        load(a[1])
+    elif cmd == "unload":
+        get(SWAP + "/unload", 30); print("выгружено")
+    elif cmd == "bench":
+        bench(a[1] if len(a) > 1 else None)
+    elif cmd == "log":
+        log(int(a[1]) if len(a) > 1 else 20)
+    elif cmd == "chat":
+        os.execvp("python3", ["python3", f"{HOME}/fujion/tools/offline_chat.py", "-m", "free-gemma" if a[1:2] == ["gemma"] else "free-qwen"])
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()

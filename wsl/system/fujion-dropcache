@@ -1,0 +1,3 @@
+#!/bin/bash
+# FUJION: сбросить кэш страниц WSL, чтобы вернуть память Windows (Диспетчер B4, перед тем как выгружать модель)
+sync; echo 1 > /proc/sys/vm/drop_caches
