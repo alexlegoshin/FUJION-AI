@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ЦУП FUJION</title>
+<style>
+/* Пульт: одна колонка состояния слева, работа справа; палитра «картон» как у страницы ЦУП */
+:root{
+  --paper:#CBC7BE; --card:#D8D4CB; --card2:#C2BEB4; --ink:#262420; --muted:#5B574F; --line:#A39E93;
+  --signal:#A86C12; --signal-bg:#E3CFA6;
+  --ok:#3F6B3A; --ok-bg:#C9D6BF; --warn:#8A5A12; --warn-bg:#E6D2A8; --bad:#7A3B33; --bad-bg:#DDC3BC;
+  --display:"Stolzl","Segoe UI",system-ui,sans-serif; --body:"Stolzl","Segoe UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root{color-scheme:dark;
+  --paper:#2E2C28; --card:#393732; --card2:#34322D; --ink:#E8E2D6; --muted:#A8A195; --line:#57534B;
+  --signal:#D9A443; --signal-bg:#4A3C22;
+  --ok:#9CC28F; --ok-bg:#2F3A2B; --warn:#E0B465; --warn-bg:#443822; --bad:#D99084; --bad-bg:#43302C;}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5;padding:22px 20px 40px}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+header{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
+h1{font-family:var(--display);font-weight:100;font-size:2.6rem;letter-spacing:-.02em;margin:0;line-height:1}
+h1 b{font-weight:500}
+.clock{font-family:var(--mono);color:var(--muted);font-size:.85rem}
+.overall{margin-left:auto;font-family:var(--mono);font-size:.8rem;padding:4px 10px;border-radius:999px}
+.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:22px;align-items:start}
+section{display:flex;flex-direction:column;gap:10px;min-width:0}
+h2{font-family:var(--display);font-weight:300;font-size:1.25rem;margin:0}
+.label{font-family:var(--mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.lamps{display:flex;flex-direction:column;gap:6px}
+.lamp{display:grid;grid-template-columns:12px 108px minmax(0,1fr);gap:10px;align-items:start;padding:9px 11px;background:var(--card);border:1px solid var(--line);border-radius:4px;font-size:.88rem}
+.lamp i{width:10px;height:10px;border-radius:50%;margin-top:5px;background:var(--line)}
+.lamp.ok i{background:var(--ok);box-shadow:0 0 0 3px var(--ok-bg)} .lamp.warn i{background:var(--warn);box-shadow:0 0 0 3px var(--warn-bg)}
+.lamp.bad i{background:var(--bad);box-shadow:0 0 0 3px var(--bad-bg)} .lamp.bad{border-color:var(--bad)}
+.lamp b{font-weight:500} .lamp span{color:var(--muted);overflow-wrap:anywhere}
+.p-ok{background:var(--ok-bg);color:var(--ok)} .p-warn{background:var(--warn-bg);color:var(--warn)} .p-bad{background:var(--bad-bg);color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px}
+.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.model{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.model.on{border-color:var(--signal);box-shadow:inset 3px 0 0 var(--signal)}
+.model .id{font-family:var(--mono);font-size:.85rem;font-weight:500}
+.model .nm{font-size:.8rem;color:var(--muted)}
+button{font:inherit;font-size:.8rem;padding:5px 12px;border-radius:3px;border:1px solid var(--line);background:var(--card2);color:var(--ink);cursor:pointer;align-self:flex-start}
+button:hover{border-color:var(--signal)} button:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+button:disabled{opacity:.55;cursor:progress}
+.bar{height:12px;border-radius:3px;background:var(--card2);border:1px solid var(--line);overflow:hidden}
+.bar div{height:100%;background:var(--signal);transition:width .6s}
+.nums{display:flex;gap:18px;flex-wrap:wrap;font-size:.88rem;color:var(--muted)} .nums b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.8rem;font-variant-numeric:tabular-nums}
+th,td{padding:6px 9px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:400}
+td.why{white-space:normal;color:var(--muted);min-width:180px}
+.pill{font-family:var(--mono);font-size:.7rem;padding:1px 7px;border-radius:999px;align-self:flex-start}
+.empty{color:var(--muted);font-size:.88rem;padding:10px 12px}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:4px;font-size:.85rem}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+@media (prefers-reduced-motion: reduce){.bar div{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ЦУП <b>FUJION</b></h1>
+    <span class="clock" id="clock">—</span>
+    <span class="overall p-ok" id="overall">проверка…</span>
+  </header>
+  <div class="grid">
+    <section>
+      <div class="label">Состояние</div>
+      <div class="lamps" id="lamps"><div class="empty">Опрашиваю WSL, модели и сторожа…</div></div>
+    </section>
+    <div style="display:flex;flex-direction:column;gap:22px;min-width:0">
+      <section>
+        <div style="display:flex;align-items:baseline;gap:12px"><h2>Модели</h2><button id="unload">Выгрузить всё</button></div>
+        <div class="models" id="models"></div>
+      </section>
+      <section>
+        <h2 id="bench-title">Стенд</h2>
+        <div class="bar"><div id="bench-bar" style="width:0"></div></div>
+        <div class="nums" id="bench-nums"></div>
+        <div class="card tbl"><table><thead><tr><th>Прогон</th><th>Итог</th><th>Тесты</th><th>Время</th><th>Запросов</th><th>Промпт-1</th><th>Причина</th></tr></thead><tbody id="bench-rows"></tbody></table></div>
+      </section>
+      <section>
+        <h2>Журнал Диспетчера</h2>
+        <div class="card tbl" id="log"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const j = async (u, o) => { try { const r = await fetch(u, o); return await r.json(); } catch (e) { return null; } };
+function toast(t){ const el=$("toast"); el.textContent=t; el.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(()=>el.hidden=true,4000); }
+
+async function status(){
+  const s = await j("/api/status"); if(!s) return;
+  $("lamps").innerHTML = s.items.map(i => `<div class="lamp ${i.state}"><i></i><b>${esc(i.name)}</b><span>${esc(i.text)}</span></div>`).join("");
+  const bad = s.items.filter(i=>i.state==="bad").length, warn = s.items.filter(i=>i.state==="warn").length;
+  const o = $("overall"); o.className = "overall " + (bad ? "p-bad" : warn ? "p-warn" : "p-ok");
+  o.textContent = bad ? `внимание: ${bad}` : warn ? `предупреждений: ${warn}` : "всё в порядке";
+}
+async function models(){
+  const m = await j("/api/models"); if(!m) return;
+  $("models").innerHTML = m.map(x => `<div class="card model ${x.loaded?"on":""}"><span class="id">${esc(x.id)}</span><span class="nm">${esc(x.name)}</span>
+    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : `<button data-m="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
+  document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
+    if (b.dataset.m === "monster" && !b.dataset.sure){ b.dataset.sure=1; b.textContent="Точно? Windows останется ~4 ГБ"; return; }
+    b.disabled = true; b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.m} — до 4 минут`);
+    const r = await j("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({model:b.dataset.m})});
+    toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : "Не вышло загрузить"); models(); status();
+  });
+}
+$("unload").onclick = async () => { await j("/api/unload", {method:"POST"}); toast("Модели выгружены"); models(); };
+async function bench(){
+  const b = await j("/api/bench");
+  if(!b){ $("bench-nums").innerHTML = '<span>Прогонов стенда пока нет</span>'; return; }
+  $("bench-title").textContent = `Стенд · ${b.name}`;
+  $("bench-bar").style.width = (100*b.done/Math.max(1,b.total)).toFixed(1)+"%";
+  $("bench-nums").innerHTML = `<span>сделано <b>${b.done}/${b.total}</b></span><span>решено <b>${b.solved}</b></span><span>застреваний <b>${b.stuck}</b></span><span>медиана <b>${Math.round(b.median_s)} с</b></span><span>осталось <b>~${b.eta_h} ч</b></span>`;
+  $("bench-rows").innerHTML = b.rows.slice(-12).reverse().map(r => `<tr><td>${esc(r.agent)} · ${esc(r.model)}${r.mode==="think"?" · думает":""} · ${esc(r.task)}</td>
+    <td><span class="pill ${r.solved?"p-ok":"p-warn"}">${r.solved?"решил":"нет"}</span></td><td>${r.passed}/${r.total}</td><td>${Math.round(r.wall)} с</td>
+    <td>${r.requests}</td><td>${r.first_prompt ?? "—"}</td><td class="why">${esc(r.why)}</td></tr>`).join("");
+}
+async function log(){
+  const l = await j("/api/log?n=30");
+  $("log").innerHTML = !l || !l.length ? '<div class="empty">Диспетчер ещё не включён: пока идёт стенд, порт 8090 занят счётчиком.</div>' :
+    `<table><thead><tr><th>Время</th><th>Агент</th><th>Ход</th><th>Модель</th><th>Ввод+кэш</th><th>Вывод</th><th>Сек</th><th>Заметка</th></tr></thead><tbody>${
+    l.map(r => `<tr><td>${new Date(r.ts*1000).toLocaleTimeString("ru")}</td><td>${esc(r.agent)}</td><td>${r.turn ?? ""}</td><td>${esc(r.model)}</td>
+    <td>${r.prompt_n ?? ""}+${r.cache_n ?? ""}</td><td>${r.gen_n ?? ""}</td><td>${(r.sec ?? 0).toFixed(1)}</td><td class="why">${esc(r.esc_why || r.note || r.rule || "")}</td></tr>`).join("")}</tbody></table>`;
+}
+setInterval(()=>$("clock").textContent=new Date().toLocaleString("ru",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}),1000);
+status(); models(); bench(); log();
+setInterval(status,10000); setInterval(models,10000); setInterval(bench,15000); setInterval(log,10000);
+</script>
+</body>
+</html>

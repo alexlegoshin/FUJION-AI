@@ -31,7 +31,12 @@ def sh(cmd, timeout=15):
         return ""
 
 
+SINK = None   # веб: собирать строки вместо печати
+
+
 def line(state, name, text):
+    if SINK is not None:
+        SINK.append({"state": state, "name": name, "text": text}); return
     mark = {"ok": "●", "warn": "▲", "bad": "✖", "dim": "·"}[state]
     print(f"  {C[state]}{mark}{C['0']} {name:<16} {text}")
 
@@ -41,8 +46,54 @@ def running():
     return [m.get("model") for m in (j or {}).get("running", []) if m.get("state", "ready") == "ready"] if j else None
 
 
-def status():
-    print(f"{C['b']}ЦУП FUJION{C['0']}  {datetime.datetime.now():%d.%m %H:%M}")
+def collect_status():
+    """для веба: те же проверки, что cup status, списком словарей"""
+    global SINK
+    SINK = []
+    try:
+        status(header=False)
+        return SINK
+    finally:
+        SINK = None
+
+
+def models_data():
+    import yaml
+    cfg = yaml.safe_load(open(f"{HOME}/fujion/models/llama-swap.yaml"))
+    r = running() or []
+    return [{"id": k, "name": v.get("name", ""), "loaded": k in r, "ttl": v.get("ttl")} for k, v in cfg["models"].items()]
+
+
+def bench_data(name=None):
+    import glob, statistics
+    runs = sorted(glob.glob(f"{HOME}/fujion/bench/results/*/runs.jsonl"), key=os.path.getmtime)
+    if name:
+        runs = [f"{HOME}/fujion/bench/results/{name}/runs.jsonl"]
+    if not runs or not os.path.exists(runs[-1]):
+        return None
+    f = runs[-1]; name = f.split("/")[-2]
+    rows = [json.loads(l) for l in open(f)]
+    grid = f"{HOME}/fujion/bench/results/{name}/grid.json"
+    tot = len(json.load(open(grid))) if os.path.exists(grid) else len(rows)
+    med = statistics.median([r["wall"] for r in rows]) if rows else 0
+    keep = ("cell", "agent", "model", "mode", "task", "solved", "passed", "total", "wall", "requests", "why", "first_prompt", "prefill_s", "gen_s", "agent_s")
+    return {"name": name, "done": len({r["cell"] for r in rows}), "total": tot, "solved": sum(r["solved"] for r in rows),
+            "stuck": sum("застрял" in r["why"] for r in rows), "median_s": med, "eta_h": round((tot - len(rows)) * (med + 10) / 3600, 1),
+            "rows": [{k: r.get(k) for k in keep} for r in rows]}
+
+
+def log_data(n=50):
+    db = f"{HOME}/fujion/dispatcher/journal.db"
+    if not os.path.exists(db):
+        return []
+    con = sqlite3.connect(db)
+    cols = ["ts", "agent", "session", "turn", "model", "rule", "prompt_n", "cache_n", "gen_n", "sec", "status", "esc_why", "note"]
+    return [dict(zip(cols, r)) for r in con.execute(f"SELECT {', '.join(cols)} FROM requests ORDER BY id DESC LIMIT ?", (n,))]
+
+
+def status(header=True):
+    if header:
+        print(f"{C['b']}ЦУП FUJION{C['0']}  {datetime.datetime.now():%d.%m %H:%M}")
     up = sh("cut -d. -f1 /proc/uptime")
     line("ok", "WSL", f"работает {int(up) // 3600} ч {int(up) % 3600 // 60} мин" if up else "?")
     mnt = sh("findmnt -n -o SIZE,USED /mnt/models")
