@@ -63,6 +63,17 @@ def run(name, wf, dest, timeout=3600):
     ok = st.get("status_str") == "success" and bool(files)
     msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
     rec = dict(test=name, ok=ok, sec=sec, vram_peak_mib=peak[0], files=files, error=(msgs[0][1].get("exception_message", "")[:400] if msgs else None))
+    if "layerdiffuse" in name and files:          # файл есть — ещё не значит, что есть прозрачность (30.09 так и было)
+        try:
+            from PIL import Image
+            a = Image.open(files[0]).convert("RGBA").getchannel("A")
+            tr = sum(1 for v in a.getdata() if v < 10) / (a.size[0] * a.size[1]) * 100
+            rec["transparent_pct"] = round(tr, 1)
+            rec["ok"] = ok and tr > 5
+            if tr <= 5:
+                rec["error"] = f"прозрачности нет ({tr:.1f} % прозрачных пикселей)"
+        except Exception as e:
+            rec["error"] = f"проверка альфы не удалась: {e}"
     open(LOG, "a").write(json.dumps(rec, ensure_ascii=False) + "\n")
     print(f"{name}: {'ОК' if ok else 'НЕТ'} {sec} с, пик VRAM {peak[0]} МиБ, {files or rec['error']}", flush=True)
     return rec

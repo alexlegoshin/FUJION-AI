@@ -1,0 +1,1 @@
+{"test": "layerdiffuse_rgba", "ok": false, "sec": 123.7, "vram_peak_mib": 10326, "files": ["/mnt/f/Pictures/FUJION-tests/fujion_layer_00001_.png"], "transparent_pct": 0.0, "error": "прозрачности нет (0.0 % прозрачных пикселей) — перепроверка по файлу"}

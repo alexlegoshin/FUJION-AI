@@ -1,0 +1,1 @@
+{"test": "birefnet_cut_1024", "ok": true, "sec": 2.4, "vram_peak_mib": 3199, "files": ["/mnt/f/Pictures/FUJION-tests/birefnet_cut.png"], "error": null, "note": "загрузка 5.7 с (из logs_n5b.log)"}
