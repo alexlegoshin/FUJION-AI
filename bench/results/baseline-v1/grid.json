@@ -1,0 +1,1087 @@
+[
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t4_refactor",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t5_parser",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t6_twobugs",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q4",
+"mode": "think",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "omni-q4",
+"mode": "think",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "omni-q4",
+"mode": "think",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "omni-q4",
+"mode": "think",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "omni-q4",
+"mode": "think",
+"task": "t7_navigate",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "gen",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "gen",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "gen",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "gen",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "gen",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "gen",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "gen",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "gen",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "gen",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "gen",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "gen",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "hermes",
+"model": "gen",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "kimi",
+"model": "gen",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "prime",
+"model": "gen",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "claude",
+"model": "gen",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 1
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t1_script",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t2_oop",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t3_bugfix",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t4_refactor",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t5_parser",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t6_twobugs",
+"rep": 2
+},
+{
+"agent": "opencode",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 2
+},
+{
+"agent": "hermes",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 2
+},
+{
+"agent": "kimi",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 2
+},
+{
+"agent": "prime",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 2
+},
+{
+"agent": "claude",
+"model": "omni-q6",
+"mode": "nothink",
+"task": "t7_navigate",
+"rep": 2
+}
+]

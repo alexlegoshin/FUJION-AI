@@ -1,0 +1,1 @@
+{"t": 1790780798.6170738, "path": "/v1/chat/completions", "model": "omni-q6", "stream": true, "n_msgs": 3, "n_tools": 0, "req_bytes": 3518, "prompt_n": 228, "cache_n": 539, "gen_n": 8, "prompt_ms": 516.184, "gen_ms": 263.97, "usage": {"completion_tokens": 8, "prompt_tokens": 767, "total_tokens": 775}, "status": 200, "sec": 1.715}

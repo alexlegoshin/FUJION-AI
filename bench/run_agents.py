@@ -52,7 +52,7 @@ def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
         cmd = [f"{HOME}/.kimi-code/bin/kimi", "-p", prompt, "-m", model]   # -p уже без подтверждений; с --auto не сочетается
     elif agent == "prime":
         rw = [f"{HOME}/.prime"]; over = [(f"{cfgdir}/prime.json", f"{HOME}/.prime/agent/models.json")]
-        cmd = ["prime-agent", "-p", "--offline", "--no-session", "--provider", "fujion", "--model", model, prompt]
+        cmd = ["prime-agent", "-p", "--offline", "--no-session", "--daemon-socket", f"/tmp/prime-{os.getpid()}-{int(time.time())}.sock", "--provider", "fujion", "--model", model, prompt]   # свой сокет на прогон
     elif agent == "claude":
         env.update(ANTHROPIC_BASE_URL=METER, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=model, ANTHROPIC_SMALL_FAST_MODEL=model,
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=model, ANTHROPIC_DEFAULT_SONNET_MODEL=model, ANTHROPIC_DEFAULT_OPUS_MODEL=model,
@@ -62,7 +62,7 @@ def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
         cmd = ["claude", "-p", prompt, "--dangerously-skip-permissions", "--model", model]
     else:
         raise ValueError(agent)
-    bw = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", W, W, "--die-with-parent", "--new-session"]
+    bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", W, W, "--die-with-parent", "--new-session"]   # unshare-pid: всё, что агент запустил (демоны), умирает вместе с песочницей
     for p in rw:
         if os.path.exists(p):
             bw += ["--bind", p, p]
