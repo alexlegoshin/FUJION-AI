@@ -1,0 +1,11 @@
+{"t": 1790778137.6373904, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.015}
+{"t": 1790778138.2470982, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.016}
+{"t": 1790778139.3302803, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.015}
+{"t": 1790778141.6203234, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.015}
+{"t": 1790778146.1923397, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.014}
+{"t": 1790778157.6048799, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.013}
+{"t": 1790778173.8418455, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.014}
+{"t": 1790778212.0089397, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.014}
+{"t": 1790778246.937472, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.015}
+{"t": 1790778286.2989273, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.017}
+{"t": 1790778330.225087, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 2, "n_tools": 20, "req_bytes": 61777, "status": 500, "sec": 0.016}

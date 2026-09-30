@@ -1,0 +1,1 @@
+meter :8090 -> 127.0.0.1:8080, журнал /home/phoenix/fujion/bench/results/smoke2/meter

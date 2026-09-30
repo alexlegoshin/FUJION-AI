@@ -49,14 +49,15 @@ def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
                "--max-turns", "40", "--run-budget", str(tmo)]
     elif agent == "kimi":
         rw = [f"{HOME}/.kimi-code"]; over = [(f"{cfgdir}/kimi.toml", f"{HOME}/.kimi-code/config.toml")]
-        cmd = [f"{HOME}/.kimi-code/bin/kimi", "-p", prompt, "--auto", "-m", model]
+        cmd = [f"{HOME}/.kimi-code/bin/kimi", "-p", prompt, "-m", model]   # -p уже без подтверждений; с --auto не сочетается
     elif agent == "prime":
         rw = [f"{HOME}/.prime"]; over = [(f"{cfgdir}/prime.json", f"{HOME}/.prime/agent/models.json")]
         cmd = ["prime-agent", "-p", "--offline", "--no-session", "--provider", "fujion", "--model", model, prompt]
     elif agent == "claude":
         env.update(ANTHROPIC_BASE_URL=METER, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=model, ANTHROPIC_SMALL_FAST_MODEL=model,
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=model, ANTHROPIC_DEFAULT_SONNET_MODEL=model, ANTHROPIC_DEFAULT_OPUS_MODEL=model,
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_OUTPUT_TOKENS="8192")
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_OUTPUT_TOKENS="8192",
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(CTX.get(model, 65536)))   # модель ему неизвестна — иначе считает окно 200K
         rw = [f"{HOME}/.claude", f"{HOME}/.claude.json"]
         cmd = ["claude", "-p", prompt, "--dangerously-skip-permissions", "--model", model]
     else:
@@ -65,8 +66,8 @@ def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
     for p in rw:
         if os.path.exists(p):
             bw += ["--bind", p, p]
-    for src, dst in over:
-        bw += ["--ro-bind", src, dst]
+    for src, dst in over:   # конфиги агентов — ссылки в ~/fujion/config: накрываем НАСТОЯЩИЙ файл (bwrap не кладёт файл поверх ссылки)
+        bw += ["--ro-bind", src, os.path.realpath(dst)]
     bw += ["--chdir", W, "--clearenv"]
     for k, v in env.items():
         bw += ["--setenv", k, v]

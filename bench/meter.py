@@ -21,7 +21,20 @@ STATS = {}
 def new_stats(rid):
     return dict(id=rid, t0=time.time(), requests=0, prompt_tokens=0, cached_tokens=0, gen_tokens=0, prompt_ms=0.0, gen_ms=0.0,
                 wall_in_llm=0.0, first_prompt_tokens=None, max_prompt_tokens=0, tools_count=None, tool_calls=0,
-                last_call=None, repeat=0, max_repeat=0, errors=0, stuck=None, t_last=None)
+                last_call=None, repeat=0, max_repeat=0, errors=0, stuck=None, t_last=None, iv=[])
+
+
+def union_len(iv):
+    """длина объединения интервалов: агенты шлют запросы параллельно (opencode — заголовок сессии), сумма > стенового времени"""
+    tot, cur = 0.0, None
+    for a, b in sorted(iv):
+        if cur is None or a > cur[1]:
+            if cur:
+                tot += cur[1] - cur[0]
+            cur = [a, b]
+        else:
+            cur[1] = max(cur[1], b)
+    return tot + (cur[1] - cur[0] if cur else 0.0)
 
 
 def last_tool_call(body):
@@ -98,19 +111,39 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except json.JSONDecodeError:
             body = {}
+        # Anthropic-путь: system списком блоков llama-server раскладывает в несколько system-сообщений, а шаблон Qwen требует одно
+        # в начале («System message must be at the beginning», claude-code 30.09) -> склеиваем в одну строку
+        if body and self.path.split("?")[0].endswith("/messages") and isinstance(body.get("system"), list):
+            body["system"] = "\n\n".join(b.get("text", "") for b in body["system"] if isinstance(b, dict))
+            raw = json.dumps(body).encode()
+        # claude-code 2.1.285 кладёт role=system ВНУТРЬ messages (описание окружения) -> переносим в общий system (шаблон Qwen: один system в начале)
+        if body and self.path.split("?")[0].endswith("/messages") and any(m.get("role") == "system" for m in body.get("messages") or []):
+            extra = []
+            for m in body["messages"]:
+                if m.get("role") == "system":
+                    c = m.get("content")
+                    extra.append(c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict)))
+            body["messages"] = [m for m in body["messages"] if m.get("role") != "system"]
+            body["system"] = "\n\n".join([body.get("system") or ""] + extra).strip()
+            raw = json.dumps(body).encode()
         # режим прогона одинаково для всех агентов: убрать их собственные поля рассуждения и подставить свои (force)
-        if body and self.path.endswith(("/chat/completions", "/messages")) and (RUN.get("force") or RUN.get("strip")):
+        if body and self.path.split("?")[0].endswith(("/chat/completions", "/messages")) and (RUN.get("force") or RUN.get("strip")):
             rec_strip = [k for k in RUN.get("strip", []) if k in body]
             for k in rec_strip:
                 body.pop(k, None)
             for k, v in RUN.get("force", {}).items():
                 body[k] = v
             raw = json.dumps(body).encode()
+        # первое тело запроса каждого прогона (после правок) — для разбора промптов агентов; results/<набор>/meter/<id>.first.json
+        if body and self.path.split("?")[0].endswith(("/chat/completions", "/messages")):
+            fp = os.path.join(LOGDIR, f"{rid}.first.json")
+            if not os.path.exists(fp):
+                os.makedirs(LOGDIR, exist_ok=True); open(fp, "w").write(json.dumps(body, ensure_ascii=False, indent=1))
         rec = dict(t=time.time(), path=self.path, model=body.get("model"), stream=bool(body.get("stream")),
                    n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), req_bytes=len(raw))
         with LOCK:
             st = STATS.setdefault(rid, new_stats(rid))
-            if self.path.endswith(("/chat/completions", "/messages")):
+            if self.path.split("?")[0].endswith(("/chat/completions", "/messages")):
                 st["requests"] += 1
                 call = last_tool_call(body)
                 if call and call == st["last_call"]:
@@ -174,7 +207,7 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
         rec["sec"] = round(time.time() - t0, 3)
-        if self.path.endswith(("/chat/completions", "/messages")):
+        if self.path.split("?")[0].endswith(("/chat/completions", "/messages")):
             u = rec.get("usage", {})
             p = rec.get("prompt_n")
             if p is None:   # Anthropic-путь без timings
@@ -187,7 +220,8 @@ class H(BaseHTTPRequestHandler):
                 st = STATS[rid]
                 full = (p or 0) + (rec.get("cache_n") or 0)   # prompt_n llama-server — только непрочитанное из кэша; полный промпт = + cache_n
                 st["prompt_tokens"] += p or 0; st["cached_tokens"] += rec.get("cache_n") or 0; st["gen_tokens"] += rec.get("gen_n") or 0
-                st["prompt_ms"] += rec.get("prompt_ms") or 0; st["gen_ms"] += rec.get("gen_ms") or 0; st["wall_in_llm"] += rec["sec"]
+                st["prompt_ms"] += rec.get("prompt_ms") or 0; st["gen_ms"] += rec.get("gen_ms") or 0
+                st["iv"].append((t0, t0 + rec["sec"])); st["wall_in_llm"] = round(union_len(st["iv"]), 2)
                 st["max_prompt_tokens"] = max(st["max_prompt_tokens"], full)
                 if st["first_prompt_tokens"] is None and rec["n_tools"]:
                     st["first_prompt_tokens"] = full
