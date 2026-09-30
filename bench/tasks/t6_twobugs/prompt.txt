@@ -1,0 +1,4 @@
+Users of inventory.py report two problems:
+1) after tagging one item, the same tags show up on OTHER items that were never tagged;
+2) paging loses items: some names never appear on any page.
+Find and fix both bugs in inventory.py without changing its public behaviour otherwise. Add regression tests for both bugs to test_inventory.py and run python3 -m unittest to confirm everything passes.

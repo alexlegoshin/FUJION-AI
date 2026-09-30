@@ -1,0 +1,17 @@
+Create kv.py — a small persistent key-value store with expiry.
+
+class KVStore:
+    KVStore(path, now=time.time)   # `now` is a clock function (tests inject a fake clock)
+    set(key: str, value, ttl: float | None = None)   # value is any JSON-serialisable object; ttl in seconds from now; None = forever
+    get(key, default=None)          # expired or missing -> default
+    delete(key) -> bool             # True if a live key was removed
+    keys() -> list[str]             # live keys, sorted
+    purge() -> int                  # remove expired entries, return how many were removed
+
+Requirements:
+- Every change is saved to `path` immediately as JSON, ATOMICALLY: write to a temporary file in the same directory, then os.replace it over `path`. A crash must never leave a half-written file.
+- A new KVStore on an existing file loads it; expired entries are not visible (and are dropped on load).
+- If the file does not exist, start empty. If it contains invalid JSON, raise ValueError (do not overwrite it).
+- Command line: python3 kv.py --db FILE set KEY VALUE [--ttl SECONDS]; python3 kv.py --db FILE get KEY (prints the value, exit code 1 if missing); python3 kv.py --db FILE keys (one key per line); python3 kv.py --db FILE del KEY (exit code 1 if missing). VALUE on the command line is stored as a string.
+
+Write unittest tests in test_kv.py and run python3 -m unittest to confirm they pass.

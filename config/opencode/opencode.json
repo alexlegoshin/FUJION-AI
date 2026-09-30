@@ -10,7 +10,8 @@
       "name": "FUJION local (llama-swap :8080)",
       "options": { "baseURL": "http://127.0.0.1:8080/v1" },
       "models": {
-        "omni-q6":   { "name": "OmniCoder 9B Q6 (64K)",       "limit": { "context": 65536,  "output": 8192 } },
+        "omni-q6":   { "name": "OmniCoder 9B Q6 (128K)",      "limit": { "context": 131072, "output": 8192 } },
+        "omni-q6x2": { "name": "OmniCoder 9B Q6 (2 x 64K)",   "limit": { "context": 65536,  "output": 8192 } },
         "omni-q4":   { "name": "OmniCoder 9B Q4 (160K)",      "limit": { "context": 163840, "output": 8192 } },
         "omni-q4x2": { "name": "OmniCoder 9B Q4 (2 x 80K)",   "limit": { "context": 81920,  "output": 8192 } },
         "gen":       { "name": "Генералист Qwen3.6-35B-A3B (64K)", "limit": { "context": 65536, "output": 8192 } }

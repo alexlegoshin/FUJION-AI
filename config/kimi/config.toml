@@ -7,11 +7,19 @@ api_key = "local"
 [models."omni-q6"]
 provider = "fujion"
 model = "omni-q6"
+max_context_size = 131072
+[models."omni-q6x2"]
+provider = "fujion"
+model = "omni-q6x2"
 max_context_size = 65536
 [models."omni-q4"]
 provider = "fujion"
 model = "omni-q4"
 max_context_size = 163840
+[models."omni-q4x2"]
+provider = "fujion"
+model = "omni-q4x2"
+max_context_size = 81920
 [models."gen"]
 provider = "fujion"
 model = "gen"

@@ -1,0 +1,13 @@
+Create calc.py with a function evaluate(expr: str) -> float that evaluates arithmetic expressions WITHOUT using eval, exec, compile or ast.literal_eval.
+
+Supported:
+- numbers: integers and decimals like 3, 0.5, 12.25 (no exponent notation);
+- binary operators + - * / and ^ (power). Precedence: ^ highest, then * and /, then + and -. ^ is right-associative (2^3^2 = 512); the others are left-associative (8-3-2 = 3, 16/4/2 = 2);
+- unary minus, with LOWER precedence than ^ : -2^2 = -4, 2^-1 = 0.5, --3 = 3;
+- parentheses and arbitrary spaces.
+
+Errors:
+- division by zero -> raise ZeroDivisionError;
+- any malformed input (empty string, unknown characters, unbalanced parentheses, two numbers in a row like "3 4", dangling operators like "2+") -> raise ValueError.
+
+Also add a few unittest tests in test_calc.py and run them with python3 -m unittest to confirm everything passes.

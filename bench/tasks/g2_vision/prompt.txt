@@ -1,0 +1,1 @@
+The image table.png in the current directory contains a table. Look at the image and create table.csv with exactly the same content: comma-separated, UTF-8, the header row first, rows in the same order, numbers written exactly as shown (keep minus signs and decimal points). Do not invent or skip anything. Then print the file to verify it.

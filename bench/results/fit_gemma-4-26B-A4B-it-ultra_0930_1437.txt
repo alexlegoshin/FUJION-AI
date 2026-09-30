@@ -1,0 +1,9 @@
+== gemma-4-26B-A4B-it-ultra-uncensored-heretic.i1-Q4_K_M.gguf, контекст 32768, флаги: --temp 1.0 --top-p 0.95 --top-k 64
+n-cpu-moe | старт с | VRAM МиБ | shared МиБ | ввод ток/с | вывод ток/с
+  10 | 50 | 11990 | 2290 | 6 | 1.48
+     ВНИМАНИЕ: 0.02.013.073 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+  13 | 11 | 11980 | 894 | 30 | 8.39
+     ВНИМАНИЕ: 0.01.832.077 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+  16 | 9 | 11172 | 293 | 348 | 9.27
+     ВНИМАНИЕ: 0.01.964.257 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+(базовый shared в покое ~40–140 МиБ — Windows; рост на сотни МиБ = вылезание)

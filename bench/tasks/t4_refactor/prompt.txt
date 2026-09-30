@@ -1,0 +1,7 @@
+The package shop/ formats money amounts in three different places (cart.py, invoice.py, report.py), and the copies have drifted apart: they round differently in edge cases.
+
+Refactor: create shop/money.py with a single function format_rub(amount) -> str and make cart.py, invoice.py and report.py all use it. No money-formatting code may remain in those three files.
+
+The behaviour of format_rub must be exactly the CURRENT formatting of cart.py: round half-up to 2 decimals (Decimal ROUND_HALF_UP), thousands separated by a normal space, minus sign in front, suffix " руб." — for example 1234567.005 -> "1 234 567.01 руб.", -0.5 -> "-0.50 руб.", 0 -> "0.00 руб.". It must accept int, float, str and Decimal (convert floats via str()).
+
+Existing tests (python3 -m unittest discover -s tests -t .) must still pass. Add tests for format_rub.

@@ -11,6 +11,9 @@ OnomaAIResearch/Illustrious-XL-v2.0 Illustrious-XL-v2.0.safetensors image/sdxl
 LayerDiffusion/layerdiffusion-v1 layer_xl_transparent_attn.safetensors image/sdxl
 LayerDiffusion/layerdiffusion-v1 vae_transparent_decoder.safetensors image/sdxl
 ZhengPeng7/BiRefNet model.safetensors image/birefnet
+ZhengPeng7/BiRefNet birefnet.py image/birefnet
+ZhengPeng7/BiRefNet BiRefNet_config.py image/birefnet
+ZhengPeng7/BiRefNet config.json image/birefnet
 Comfy-Org/Wan_2.1_ComfyUI_repackaged split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors video/wan
 Comfy-Org/Wan_2.1_ComfyUI_repackaged split_files/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors video/wan
 Comfy-Org/Wan_2.1_ComfyUI_repackaged split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors video/wan

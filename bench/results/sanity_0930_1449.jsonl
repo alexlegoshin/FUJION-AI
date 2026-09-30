@@ -1,0 +1,18 @@
+{"profile": "omni-q6", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 33 с: «391»", "sec": 32.7, "gen_tps": 23.4, "pp_tps": 59.0}
+{"profile": "omni-q6", "test": "рассуждение", "ok": false, "note": "«» finish=length", "text": "", "reasoning": 7638, "sec": 88.9, "gen_tps": 24.3, "pp_tps": 88.3, "n_gen": 2048, "finish": "length"}
+{"profile": "omni-q6", "test": "код is_prime", "ok": true, "sec": 5.0, "gen_tps": 23.2, "pp_tps": 197.2}
+{"profile": "omni-q6", "test": "память", "ok": true, "note": "VRAM 11206 МиБ, shared 255 МиБ"}
+{"profile": "omni-q6x2", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 9 с: «391»", "sec": 9.1, "gen_tps": 20.5, "pp_tps": 153.9}
+{"profile": "omni-q6x2", "test": "рассуждение", "ok": false, "note": "«» finish=length", "text": "", "reasoning": 6898, "sec": 87.9, "gen_tps": 24.5, "pp_tps": 224.6, "n_gen": 2048, "finish": "length"}
+{"profile": "omni-q6x2", "test": "код is_prime", "ok": true, "sec": 4.9, "gen_tps": 23.7, "pp_tps": 223.2}
+{"profile": "omni-q6x2", "test": "2 слота разом", "ok": true, "sec": 14.8, "gen_tps": 28.5, "note": "по слотам 19.0 + 20.8 ток/с"}
+{"profile": "omni-q6x2", "test": "память", "ok": true, "note": "VRAM 11171 МиБ, shared 190 МиБ"}
+{"profile": "omni-q4", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 18 с: «391»", "sec": 18.4, "gen_tps": 28.4, "pp_tps": 177.7}
+{"profile": "omni-q4", "test": "рассуждение", "ok": false, "note": "«» finish=length", "text": "", "reasoning": 7206, "sec": 70.0, "gen_tps": 30.5, "pp_tps": 262.9, "n_gen": 2048, "finish": "length"}
+{"profile": "omni-q4", "test": "код is_prime", "ok": true, "sec": 3.9, "gen_tps": 27.1, "pp_tps": 218.0}
+{"profile": "omni-q4", "test": "память", "ok": true, "note": "VRAM 10944 МиБ, shared 285 МиБ"}
+{"profile": "omni-q4x2", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 8 с: «391»", "sec": 8.1, "gen_tps": 25.7, "pp_tps": 158.2}
+{"profile": "omni-q4x2", "test": "рассуждение", "ok": false, "note": "«» finish=length", "text": "", "reasoning": 7686, "sec": 71.8, "gen_tps": 30.3, "pp_tps": 262.3, "n_gen": 2048, "finish": "length"}
+{"profile": "omni-q4x2", "test": "код is_prime", "ok": true, "sec": 4.1, "gen_tps": 28.5, "pp_tps": 220.9}
+{"profile": "omni-q4x2", "test": "2 слота разом", "ok": true, "sec": 6.0, "gen_tps": 41.4, "note": "по слотам 23.3 + 22.9 ток/с"}
+{"profile": "omni-q4x2", "test": "память", "ok": true, "note": "VRAM 10921 МиБ, shared 207 МиБ"}

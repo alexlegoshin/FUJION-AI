@@ -1,5 +1,7 @@
 #!/bin/bash
 # Общие функции стенда FUJION. Модели — /mnt/models/llm, сервер — llama.cpp, порт стенда 8081 (не мешает :8080).
+# CUDA: только TITAN (GTX 960 — sm_52, под неё не собрано → падение «current device: 1»). profile.d читает только login-shell — грузим явно.
+. /etc/profile.d/cuda.sh; export CUDA_VISIBLE_DEVICES=0
 B="/home/phoenix/fujion/bench"
 S=/home/phoenix/engines/llama.cpp/build/bin/llama-server
 PORT=8081

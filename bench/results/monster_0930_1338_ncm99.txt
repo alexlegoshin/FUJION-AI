@@ -1,0 +1,29 @@
+== монстр: n-cpu-moe 99, контекст 16384, 2026-09-30 13:38:38
+   до старта: RAM WSL занято 0 из 22 ГБ, кэш 1, VRAM 522 MiB, shared 52 МБ, сокет 49 °C, +12V 11,938 В, GPU TITAN X 51 / GTX 960 31 °C
+/home/phoenix/fujion/bench/monster_probe.sh: line 22:   555 Aborted                 (core dumped) ~/engines/llama.cpp/build/bin/llama-server -m "$M" --host 127.0.0.1 --port $P -ngl 99 -fa on --jinja -c $CTX -np 1 --n-cpu-moe $NCM --chat-template-kwargs '{"enable_thinking":false}' --temp 0.7 --top-p 0.8 --top-k 20 > $SL 2>&1
+СЕРВЕР УПАЛ
+/home/phoenix/engines/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:109: CUDA error
+1.49.829.268 E   current device: 1, in function ggml_cuda_kernel_can_use_pdl at /home/phoenix/engines/llama.cpp/ggml/src/ggml-cuda/common.cuh:1670
+1.49.829.321 E   cudaFuncGetAttributes(&attr, kernel)
+/home/phoenix/engines/llama.cpp/build/bin/libggml-base.so.0(+0x1d39b)[0x71991d34239b]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-base.so.0(ggml_print_backtrace+0x21c)[0x71991d34281c]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-base.so.0(ggml_abort+0x15b)[0x71991d3429fb]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(_Z15ggml_cuda_errorPKcS0_S0_iS0_+0xb7)[0x719919c42277]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(+0x3b4cc1)[0x719919db4cc1]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(+0x3b7c31)[0x719919db7c31]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(_Z27ggml_cuda_op_rms_norm_fusedR25ggml_backend_cuda_contextP11ggml_tensorS2_+0x1bd)[0x719919db99cd]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(+0x2489ad)[0x719919c489ad]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-cuda.so.0(+0x258738)[0x719919c58738]
+/home/phoenix/engines/llama.cpp/build/bin/libggml-base.so.0(ggml_backend_sched_graph_compute_async+0x877)[0x71991d361e97]
+/home/phoenix/engines/llama.cpp/build/bin/libllama.so.0(_ZN13llama_context13graph_computeEP11ggml_cgraphb+0xa1)[0x71991c3f6a51]
+/home/phoenix/engines/llama.cpp/build/bin/libllama.so.0(_ZN13llama_context14process_ubatchERK12llama_ubatch14llm_graph_typeP22llama_memory_context_iR11ggml_status+0x136)[0x71991c3fa456]
+/home/phoenix/engines/llama.cpp/build/bin/libllama.so.0(_ZN13llama_context6decodeERK15llama_batch_ext+0x588)[0x71991c402888]
+/home/phoenix/engines/llama.cpp/build/bin/libllama.so.0(_ZN13llama_context6decodeERK11llama_batch+0x3c)[0x71991c403c6c]
+/home/phoenix/engines/llama.cpp/build/bin/libllama.so.0(llama_decode+0xf)[0x71991c403caf]
+/home/phoenix/engines/llama.cpp/build/bin/libllama-common.so.0(_Z23common_init_from_paramsR13common_paramsb+0x43b)[0x71991c82c69b]
+/home/phoenix/engines/llama.cpp/build/bin/libllama-server-impl.so(_ZN19server_context_impl10load_modelER13common_params+0x5b9)[0x71991d56e579]
+/home/phoenix/engines/llama.cpp/build/bin/libllama-server-impl.so(_Z12llama_serverR13common_paramsiPPc+0x362f)[0x71991d4c854f]
+/home/phoenix/engines/llama.cpp/build/bin/libllama-server-impl.so(_Z12llama_serveriPPc+0x10e)[0x71991d4c9a6e]
+/lib/x86_64-linux-gnu/libc.so.6(+0x2a1ca)[0x71991cc2a1ca]
+/lib/x86_64-linux-gnu/libc.so.6(__libc_start_main+0x8b)[0x71991cc2a28b]
+/home/phoenix/engines/llama.cpp/build/bin/llama-server(+0x12a5)[0x5f223f16f2a5]

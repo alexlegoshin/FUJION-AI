@@ -1,0 +1,11 @@
+[Unit]
+Description=FUJION: закрытая папка моделей без цензуры (/mnt/offline, только чтение)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fujion-offline-mount.sh
+
+[Install]
+WantedBy=multi-user.target

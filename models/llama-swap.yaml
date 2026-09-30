@@ -8,7 +8,11 @@ macros:
   fast: --chat-template-kwargs '{"enable_thinking":false}' --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5
 models:
   omni-q6:
-    name: OmniCoder 9B Q6_K (2 слота по 64K)
+    name: OmniCoder 9B Q6_K (1 слот, 128K)
+    cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q6_k.gguf -c 131072 -np 1 ${fast}
+    ttl: 1800
+  omni-q6x2:
+    name: OmniCoder 9B Q6_K (2 слота по 64K — два агента параллельно)
     cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q6_k.gguf -c 131072 -np 2 ${fast}
     ttl: 1800
   omni-q4:
@@ -22,4 +26,20 @@ models:
   gen:
     name: Генералист Qwen3.6-35B-A3B UD-Q4_K_M (64K, эксперты 27 слоёв в RAM, зрение на CPU)
     cmd: ${srv} -m /mnt/models/llm/qwen3.6-35b-a3b-ud-q4_k_m.gguf --mmproj /mnt/models/llm/qwen3.6-35b-a3b-mmproj-f16.gguf --no-mmproj-offload -c 65536 -np 1 --n-cpu-moe 27 -b 2048 -ub 2048 ${fast}
+    ttl: 1800
+  # --- N2: ночной монстр. 76.5 ГБ на NVMe, в RAM+VRAM не влезает — эксперты читаются с диска: 0.1–0.2 ток/с (5–10 с на токен),
+  #     старт ~2 мин, Windows на время работы остаётся ~4 ГБ RAM. Только ночью / когда машина свободна. Замеры — bench/results/monster_*.
+  monster:
+    name: Монстр Qwen3.5-122B-A10B Q4_K_M (ночной, 16K, ~0.15 ток/с)
+    cmd: ${srv} -m /home/phoenix/models-nvme/llm/qwen3.5-122b-a10b-q4_k_m/Qwen3.5-122B-A10B-Q4_K_M-00001-of-00003.gguf -c 16384 -np 1 --n-cpu-moe 46 ${fast}
+    ttl: 600
+  # --- N3: модели без цензуры. ТОЛЬКО через tools/offline_chat.py (без сети, без записи, папка /mnt/offline ro).
+  #     Агентам не давать (правило 27.09); жёстко закроет Диспетчер (фаза II).
+  free-qwen:
+    name: Без цензуры — Huihui Qwen3.6-35B-A3B abliterated Q4_K_M (64K, раскладка как у gen, зрение от базы)
+    cmd: ${srv} -m /mnt/models/llm/Huihui-Qwen3.6-35B-A3B-abliterated.Q4_K_M.gguf --mmproj /mnt/models/llm/qwen3.6-35b-a3b-mmproj-f16.gguf --no-mmproj-offload -c 65536 -np 1 --n-cpu-moe 27 -b 2048 -ub 2048 ${fast}
+    ttl: 1800
+  free-gemma:
+    name: Без цензуры — gemma-4-26B-A4B heretic i1-Q4_K_M (64K, эксперты 18 из 30 слоёв в RAM, ~9 ток/с)
+    cmd: ${srv} -m /mnt/models/llm/gemma-4-26B-A4B-it-ultra-uncensored-heretic.i1-Q4_K_M.gguf -c 65536 -np 1 --n-cpu-moe 18 -b 2048 -ub 2048 --chat-template-kwargs '{"enable_thinking":false}' --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0
     ttl: 1800
