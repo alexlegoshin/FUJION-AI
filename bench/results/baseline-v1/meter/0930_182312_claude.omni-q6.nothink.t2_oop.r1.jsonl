@@ -1,0 +1,1 @@
+{"t": 1790781793.0623002, "path": "/v1/messages?beta=true", "model": "omni-q6", "stream": true, "n_msgs": 1, "n_tools": 20, "req_bytes": 63079, "usage": {"cache_read_input_tokens": 0, "input_tokens": 15434, "output_tokens": 1122}, "tool_calls_out": 1, "status": 200, "sec": 70.324, "prompt_n": 15434, "gen_n": 1122, "cache_n": 0}

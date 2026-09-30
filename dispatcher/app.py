@@ -1,0 +1,289 @@
+"""Диспетчер ЦУП FUJION — этап B1 (ТЗ_Диспетчер.md §18): прокси агенты → llama-swap.
+B1: пропуск обычных и потоковых запросов (OpenAI и Anthropic), keep-alive SSE пока модель грузится/читает промпт (§11),
+маршрут `auto` по правилам (§5–6), журнал sqlite (§13), адреса агентов /a/<агент>/<id>/v1 (§4), изоляция free-* (§12).
+Не делает пока: сессии/ходы (B2), память и аварии (B4), эскалацию (B5), оценку (B3).
+
+Адреса:  /a/<агент>/<id>/v1/…  — агенты (free-* запрещены)      /offline/v1/…  — только free-* (чат без сети)
+         /v1/…                 — вручную (free-* запрещены)      /admin/state, /admin/log — для ЦУП
+Запуск:  .venv/bin/python app.py  (порт из dispatcher.yaml или DISPATCHER_PORT)"""
+import asyncio, hashlib, json, os, sqlite3, threading, time
+
+import httpx, yaml
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+CFG = yaml.safe_load(open(os.environ.get("DISPATCHER_CONFIG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dispatcher.yaml"))))
+UP = os.environ.get("DISPATCHER_UPSTREAM", CFG["upstream"]).rstrip("/")
+KA = float(os.environ.get("DISPATCHER_KEEPALIVE", CFG.get("keepalive_s", 10)))
+PROFILES = CFG["profiles"]
+LLM_PATHS = ("/chat/completions", "/messages", "/completions")
+
+
+# ---------------------------------------------------------------- журнал (§13)
+class Journal:
+    COLS = ["ts", "client", "agent", "sid", "path", "model_req", "model", "rule", "stream", "n_msgs", "n_tools", "est_tokens",
+            "prompt_n", "cache_n", "gen_n", "prompt_ms", "gen_ms", "sec", "status", "keepalives", "note", "user_hash", "user_preview"]
+
+    def __init__(self, path):
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute(f"CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, {', '.join(self.COLS)})")
+        self.db.commit()
+
+    def write(self, rec):
+        with self.lock:
+            self.db.execute(f"INSERT INTO requests ({', '.join(self.COLS)}) VALUES ({', '.join('?' * len(self.COLS))})",
+                            [rec.get(c) for c in self.COLS])
+            self.db.commit()
+
+    def tail(self, n=50):
+        with self.lock:
+            cur = self.db.execute(f"SELECT {', '.join(self.COLS)} FROM requests ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(zip(self.COLS, row)) for row in cur.fetchall()]
+
+
+JOURNAL = Journal(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]))
+app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
+CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(CFG.get("upstream_timeout_s", 3600), connect=10))
+
+
+# ---------------------------------------------------------------- разбор адреса (§4 ур. 1: адрес запуска)
+def parse_path(path):
+    """-> (вид клиента, агент, id сессии, путь к upstream)"""
+    parts = path.strip("/").split("/")
+    if len(parts) >= 4 and parts[0] == "a" and parts[3] == "v1":
+        return "agent", parts[1], parts[2], "/" + "/".join(parts[3:])
+    if parts and parts[0] == "offline":
+        return "offline", "offline", None, "/" + "/".join(parts[1:])
+    return "manual", None, None, path
+
+
+# ---------------------------------------------------------------- совместимость форматов (найдено на стенде 30.09)
+def compat(body, up_path):
+    """claude-code: system блоками и role=system внутри messages -> один system (шаблон Qwen: один system в начале)."""
+    if not up_path.split("?")[0].endswith("/messages"):
+        return body
+    if isinstance(body.get("system"), list):
+        body["system"] = "\n\n".join(b.get("text", "") for b in body["system"] if isinstance(b, dict))
+    msgs = body.get("messages") or []
+    if any(m.get("role") == "system" for m in msgs):
+        extra = [m["content"] if isinstance(m.get("content"), str) else "\n".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
+                 for m in msgs if m.get("role") == "system"]
+        body["messages"] = [m for m in msgs if m.get("role") != "system"]
+        body["system"] = "\n\n".join([body.get("system") or ""] + extra).strip()
+    return body
+
+
+def est_tokens(body):
+    n = len(json.dumps(body.get("messages", []), ensure_ascii=False)) + len(json.dumps(body.get("tools", []), ensure_ascii=False)) + len(str(body.get("system", "")))
+    return int(n / CFG["route"].get("chars_per_token", 3.3))
+
+
+def last_user(body):
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") == "user":
+            c = m.get("content")
+            return c if isinstance(c, str) else " ".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+async def running_model():
+    try:
+        r = await CLIENT.get(UP + "/running", timeout=3)
+        for m in r.json().get("running", []):
+            if m.get("state", "ready") == "ready":
+                return m.get("model")
+    except Exception:
+        pass
+    return None
+
+
+# ---------------------------------------------------------------- маршрут (§5–6, B1: только правила)
+class Blocked(Exception):
+    """403 — нарушение правил доступа"""
+
+
+class Refuse(Exception):
+    """понятный ответ ассистента вместо ошибки (§10)"""
+
+
+async def route(model_req, est, client):
+    R = CFG["route"]
+    if model_req and model_req != "auto":
+        prof = PROFILES.get(model_req)
+        if client == "offline" and not (prof and prof.get("uncensored")):
+            raise Blocked(f"адрес /offline — только модели без цензуры, а не «{model_req}»")
+        if client != "offline" and prof and not prof.get("agents", True):
+            raise Blocked(f"модель «{model_req}» доступна только чату без сети (/offline); агентам — нельзя (правило 27.09)")
+        return model_req, "задано клиентом"
+    if client == "offline":
+        return "free-qwen", "offline: по умолчанию"
+    if est > R["refuse_tokens"]:
+        raise Refuse(f"СТОП: запрос ~{est // 1000}K токенов — больше, чем влезает в любую модель ({R['refuse_tokens'] // 1000}K). Разбей задачу на части.")
+    if est > R["long_context_tokens"]:
+        return "omni-q4", f"длинный запрос ~{est // 1000}K → omni-q4"
+    cur = await running_model()
+    if cur in R.get("keep_loaded", []) and PROFILES[cur]["ctx"] - CFG["max_tokens_cap"] >= est:
+        return cur, f"инерция: {cur} уже загружена"
+    return R["default"], "по умолчанию"
+
+
+def clamp_tokens(body):
+    think = (body.get("chat_template_kwargs") or {}).get("enable_thinking") is True
+    cap = CFG["max_tokens_cap_think"] if think else CFG["max_tokens_cap"]
+    for k in ("max_tokens", "max_completion_tokens"):
+        if isinstance(body.get(k), int) and body[k] > cap:
+            body[k] = cap
+
+
+def stop_reply(text, anthropic, model):
+    """§10: не 503 (агенты повторяют в цикле), а обычный ответ ассистента."""
+    if anthropic:
+        return {"id": "fujion-stop", "type": "message", "role": "assistant", "model": model or "dispatcher",
+                "content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": {"input_tokens": 0, "output_tokens": 0}}
+    return {"id": "fujion-stop", "object": "chat.completion", "model": model or "dispatcher",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}
+
+
+def absorb(obj, rec):
+    """цифры из ответа llama-server: timings (OpenAI) или usage (оба пути)"""
+    t = obj.get("timings") or {}
+    if t:
+        rec.update(prompt_n=t.get("prompt_n"), cache_n=t.get("cache_n"), gen_n=t.get("predicted_n"), prompt_ms=t.get("prompt_ms"), gen_ms=t.get("predicted_ms"))
+    u = obj.get("usage") or (obj.get("message") or {}).get("usage") or {}
+    if u and rec.get("prompt_n") is None:
+        rec["prompt_n"] = u.get("input_tokens", u.get("prompt_tokens"))
+        rec["cache_n"] = u.get("cache_read_input_tokens")
+    if u.get("output_tokens") is not None or u.get("completion_tokens") is not None:
+        rec["gen_n"] = rec.get("gen_n") or u.get("output_tokens", u.get("completion_tokens"))
+
+
+# ---------------------------------------------------------------- служебное для ЦУП
+@app.get("/admin/state")
+async def admin_state():
+    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "last": JOURNAL.tail(5)}
+
+
+@app.get("/admin/log")
+async def admin_log(n: int = 50):
+    return JOURNAL.tail(min(n, 1000))
+
+
+# ---------------------------------------------------------------- всё остальное
+@app.api_route("/{full:path}", methods=["GET", "POST", "PUT", "DELETE"])
+async def proxy(full: str, request: Request):
+    client, agent, sid, up_path = parse_path("/" + full)
+    q = ("?" + request.url.query) if request.url.query else ""
+    raw = await request.body()
+    hdrs = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length", "connection", "accept-encoding")}
+
+    # список моделей: агентам и ручному — без free-*, offline — только free-*
+    if request.method == "GET" and up_path.rstrip("/") == "/v1/models":
+        r = await CLIENT.get(UP + "/v1/models", headers=hdrs)
+        j = r.json()
+        keep = (lambda m: PROFILES.get(m, {}).get("uncensored", False)) if client == "offline" else (lambda m: PROFILES.get(m, {}).get("agents", True))
+        j["data"] = [m for m in j.get("data", []) if keep(m.get("id"))]
+        return JSONResponse(j)
+
+    if not (request.method == "POST" and up_path.split("?")[0].endswith(LLM_PATHS)):
+        r = await CLIENT.request(request.method, UP + up_path + q, content=raw or None, headers=hdrs)   # прозрачно (/running, /health…)
+        return Response(r.content, status_code=r.status_code, headers={k: v for k, v in r.headers.items() if k.lower() in ("content-type",)})
+
+    try:
+        body = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return JSONResponse({"error": {"message": "тело запроса — не JSON"}}, status_code=400)
+    anthropic = up_path.split("?")[0].endswith("/messages")
+    body = compat(body, up_path)
+    est = est_tokens(body)
+    u = last_user(body)
+    rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
+               n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), est_tokens=est, keepalives=0,
+               user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500])
+    try:
+        model, rule = await route(body.get("model"), est, client)
+    except Blocked as e:
+        rec.update(status=403, note=str(e), sec=0); JOURNAL.write(rec)
+        return JSONResponse({"error": {"message": f"FUJION: {e}", "type": "forbidden"}}, status_code=403)
+    except Refuse as e:
+        rec.update(status=200, note=str(e), sec=0, rule="отказ"); JOURNAL.write(rec)
+        return JSONResponse(stop_reply(str(e), anthropic, body.get("model")))
+    body["model"] = model
+    clamp_tokens(body)
+    rec.update(model=model, rule=rule)
+    data = json.dumps(body).encode()
+    t0 = time.monotonic()   # грабля §17.16: только монотонные часы
+    url = UP + up_path + q
+
+    if not body.get("stream"):
+        try:
+            r = await CLIENT.post(url, content=data, headers=hdrs)
+        except Exception as e:
+            rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+            return JSONResponse(stop_reply(f"СТОП: модели недоступны ({e}). Проверь llama-swap и диск моделей (models-up).", anthropic, model))
+        try:
+            absorb(r.json(), rec)
+        except Exception:
+            pass
+        rec.update(status=r.status_code, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))
+
+    # поток: заголовки отдаём сразу, пока upstream молчит (загрузка модели, чтение промпта) — keep-alive-комментарии SSE (§11)
+    async def gen():
+        qu: asyncio.Queue = asyncio.Queue()
+
+        async def pump():
+            try:
+                async with CLIENT.stream("POST", url, content=data, headers=hdrs) as r:
+                    await qu.put(("status", r.status_code))
+                    async for chunk in r.aiter_raw():
+                        await qu.put(("data", chunk))
+            except Exception as e:
+                await qu.put(("error", str(e)))
+            finally:
+                await qu.put(("end", None))
+
+        task = asyncio.create_task(pump())
+        tail, buf, status = b"\n\n", b"", None
+        try:
+            while True:
+                try:
+                    kind, val = await asyncio.wait_for(qu.get(), timeout=KA)
+                except asyncio.TimeoutError:
+                    if tail.endswith(b"\n\n"):          # только на границе событий — не рвать чужое событие пополам
+                        rec["keepalives"] += 1
+                        yield b": keep-alive (FUJION: model loading/reading prompt)\n\n"
+                    continue
+                if kind == "status":
+                    status = val
+                elif kind == "data":
+                    if status and status >= 400:
+                        buf += val; continue
+                    tail = (tail + val)[-2:]
+                    yield val
+                    buf += val
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        if line.startswith(b"data:") and line[5:].strip() not in (b"", b"[DONE]"):
+                            try:
+                                absorb(json.loads(line[5:]), rec)
+                            except Exception:
+                                pass
+                elif kind == "error":
+                    status = 502; rec["note"] = f"upstream: {val}"[:300]
+                    yield ("data: " + json.dumps({"error": {"message": f"FUJION: модели недоступны ({val})"}}, ensure_ascii=False) + "\n\n").encode()
+                elif kind == "end":
+                    if status and status >= 400:
+                        rec["note"] = buf.decode("utf-8", "replace")[:300]
+                        yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode()
+                    break
+        finally:
+            task.cancel()
+            rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=CFG["listen"]["host"], port=int(os.environ.get("DISPATCHER_PORT", CFG["listen"]["port"])), log_level="warning")

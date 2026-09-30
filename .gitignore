@@ -9,3 +9,6 @@ agents/**/dist/
 *.log
 # сырые промпты агентов из ловушки (могут содержать личное)
 bench/results/prompts/
+# журнал Диспетчера (личное: начала сообщений)
+dispatcher/journal.db
+dispatcher/.venv/

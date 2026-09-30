@@ -1,0 +1,27 @@
+# Диспетчер ЦУП FUJION — конфиг (ТЗ §15). Этап B1: пропуск, keep-alive, маршрут по правилам, журнал, изоляция free-*.
+listen: {host: 127.0.0.1, port: 8090}
+upstream: http://127.0.0.1:8080          # llama-swap
+journal: /home/phoenix/fujion/dispatcher/journal.db
+keepalive_s: 10                          # пустые SSE-куски, пока модель грузится/читает промпт (ТЗ §11)
+upstream_timeout_s: 3600
+max_tokens_cap: 8192                     # ТЗ §7 (в режиме рассуждения клиенты ставят больше — режем до 12288)
+max_tokens_cap_think: 12288
+
+# Профили llama-swap (ТЗ §6). ctx — окно одного слота; agents — можно ли агентам (free-* — только через /offline)
+profiles:
+  omni-q6:    {ctx: 131072, slots: 1, agents: true}
+  omni-q6x2:  {ctx: 65536,  slots: 2, agents: true}
+  omni-q4:    {ctx: 163840, slots: 1, agents: true}
+  omni-q4x2:  {ctx: 81920,  slots: 2, agents: true}
+  gen:        {ctx: 65536,  slots: 1, agents: true}
+  monster:    {ctx: 16384,  slots: 1, agents: true, night: true}
+  free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
+  free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
+
+# Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
+route:
+  default: omni-q6
+  long_context_tokens: 120000     # запрос длиннее -> omni-q4 (1×160K)
+  refuse_tokens: 150000           # длиннее -> честный отказ «разбей задачу»
+  keep_loaded: [omni-q6, omni-q4, omni-q6x2, omni-q4x2]   # инерция: уже загружена и влезает -> она
+  chars_per_token: 3.3            # грубая оценка размера запроса без /tokenize
