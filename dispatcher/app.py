@@ -116,10 +116,19 @@ def compat(body, up_path):
         body["system"] = "\n\n".join(b.get("text", "") for b in body["system"] if isinstance(b, dict))
     msgs = body.get("messages") or []
     if any(m.get("role") == "system" for m in msgs):
-        extra = [m["content"] if isinstance(m.get("content"), str) else "\n".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
-                 for m in msgs if m.get("role") == "system"]
-        body["messages"] = [m for m in msgs if m.get("role") != "system"]
-        body["system"] = "\n\n".join([body.get("system") or ""] + extra).strip()
+        # 30.09: переносить ВСЕ system наверх нельзя — claude-code вставляет напоминания посреди переписки, начало промпта
+        # меняется и кэш всей переписки пропадает (на стенде: кэш застыл на 15K, переписка пересчитывалась каждый раз).
+        # Ведущие system (до первого не-system) — в общий system; остальные — на месте, как текст пользователя <system-reminder>.
+        txt = lambda m: m["content"] if isinstance(m.get("content"), str) else "\n".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
+        lead = 0
+        while lead < len(msgs) and msgs[lead].get("role") == "system":
+            lead += 1
+        head = [txt(m) for m in msgs[:lead]]
+        rest = [({"role": "user", "content": [{"type": "text", "text": f"<system-reminder>\n{txt(m)}\n</system-reminder>"}]} if m.get("role") == "system" else m)
+                for m in msgs[lead:]]
+        body["messages"] = rest
+        if head:
+            body["system"] = "\n\n".join([body.get("system") or ""] + head).strip()
     return body
 
 

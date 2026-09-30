@@ -118,8 +118,15 @@ class B1(unittest.TestCase):
         r = httpx.post(U + "/a/claude/r9/v1/messages?beta=true", json=body, timeout=30)
         self.assertEqual(r.status_code, 200, r.text)
         last = self.last()
-        self.assertEqual(last["system"], "A\n\nB\n\nENV")
+        self.assertEqual(last["system"], "A\n\nB")                          # system посреди переписки наверх не переносится (кэш)
         self.assertFalse(any(m["role"] == "system" for m in last["messages"]))
+        self.assertIn("<system-reminder>\nENV", last["messages"][1]["content"][0]["text"])   # стал текстом пользователя на своём месте
+
+    def test_claude_leading_system_merged(self):
+        body = {"model": "omni-q6", "max_tokens": 50, "system": "S", "messages": [{"role": "system", "content": "LEAD"}, {"role": "user", "content": "hi"}]}
+        self.assertEqual(httpx.post(U + "/a/claude/r10/v1/messages", json=body, timeout=30).status_code, 200)
+        last = self.last()
+        self.assertEqual((last["system"], last["messages"][0]["role"]), ("S\n\nLEAD", "user"))
         self.assertEqual(self.journal()[-1]["prompt_n"], 77)
 
     def test_max_tokens_clamp(self):

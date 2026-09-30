@@ -1,0 +1,7 @@
+{"t": 1790788512.4311764, "path": "/api/v1/models", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.002}
+{"t": 1790788512.4347634, "path": "/api/tags", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790788512.4780598, "path": "/v1/props", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790788512.5213406, "path": "/props", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790788512.5651326, "path": "/version", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 404, "sec": 0.001}
+{"t": 1790788514.4254425, "path": "/v1/chat/completions", "model": "omni-q4", "stream": true, "n_msgs": 2, "n_tools": 24, "req_bytes": 55456, "tool_calls_out": 1, "prompt_n": 588, "cache_n": 12477, "gen_n": 826, "prompt_ms": 1252.676, "gen_ms": 26010.856, "usage": {"completion_tokens": 826, "prompt_tokens": 13065, "total_tokens": 13891}, "status": 200, "sec": 30.906}
+{"t": 1790788545.724105, "path": "/v1/models", "model": null, "stream": false, "n_msgs": 0, "n_tools": 0, "req_bytes": 0, "status": 200, "sec": 0.001}

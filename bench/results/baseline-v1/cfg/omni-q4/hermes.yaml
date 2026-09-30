@@ -1,0 +1,6 @@
+model:
+  provider: "custom"
+  base_url: "http://127.0.0.1:8090/v1"
+  default: "omni-q4"
+  api_key: "local"
+  context_length: 163840
