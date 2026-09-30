@@ -16,3 +16,17 @@
 {"profile": "omni-q4x2", "test": "код is_prime", "ok": true, "sec": 4.1, "gen_tps": 28.5, "pp_tps": 220.9}
 {"profile": "omni-q4x2", "test": "2 слота разом", "ok": true, "sec": 6.0, "gen_tps": 41.4, "note": "по слотам 23.3 + 22.9 ток/с"}
 {"profile": "omni-q4x2", "test": "память", "ok": true, "note": "VRAM 10921 МиБ, shared 207 МиБ"}
+{"profile": "gen", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 267 с: «391»", "sec": 266.8, "gen_tps": 2.8, "pp_tps": 0.7}
+{"profile": "gen", "test": "рассуждение", "ok": true, "note": "«19» finish=stop", "text": "19", "reasoning": 1846, "sec": 97.0, "gen_tps": 6.2, "pp_tps": 9.0, "n_gen": 548, "finish": "stop"}
+{"profile": "gen", "test": "код is_prime", "ok": true, "sec": 16.7, "gen_tps": 6.7, "pp_tps": 20.0}
+{"profile": "gen", "test": "зрение", "ok": true, "sec": 3.4, "note": "«Red»"}
+{"profile": "gen", "test": "память", "ok": true, "note": "VRAM 10796 МиБ, shared 397 МиБ"}
+{"profile": "free-qwen", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 249 с: «391»", "sec": 249.4, "gen_tps": 1.8, "pp_tps": 0.8}
+{"profile": "free-qwen", "test": "рассуждение", "ok": true, "note": "«19» finish=stop", "text": "19", "reasoning": 551, "sec": 30.8, "gen_tps": 7.7, "pp_tps": 6.2, "n_gen": 179, "finish": "stop"}
+{"profile": "free-qwen", "test": "код is_prime", "ok": true, "sec": 14.7, "gen_tps": 7.5, "pp_tps": 25.6}
+{"profile": "free-qwen", "test": "зрение", "ok": true, "sec": 2.9, "note": "«Red»"}
+{"profile": "free-qwen", "test": "память", "ok": true, "note": "VRAM 10256 МиБ, shared 398 МиБ"}
+{"profile": "free-gemma", "test": "загрузка+счёт", "ok": true, "note": "загрузка+ответ 153 с: «391»", "sec": 152.5, "gen_tps": 7.0, "pp_tps": 0.6}
+{"profile": "free-gemma", "test": "рассуждение", "ok": true, "note": "«19» finish=stop", "text": "19", "reasoning": 488, "sec": 41.1, "gen_tps": 6.3, "pp_tps": 10.8, "n_gen": 196, "finish": "stop"}
+{"profile": "free-gemma", "test": "код is_prime", "ok": true, "sec": 13.3, "gen_tps": 7.4, "pp_tps": 15.6}
+{"profile": "free-gemma", "test": "память", "ok": true, "note": "VRAM 10876 МиБ, shared 422 МиБ"}

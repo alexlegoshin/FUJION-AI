@@ -8,10 +8,13 @@ pgrep -f llama-server >/dev/null && { echo "llama-server уже работает
 P=$(python3 -c "print(('Проект FUJION: локальный стек моделей на старом ПК. ' * 150)[:6000])")
 BODY=$(python3 -c "import json,sys; print(json.dumps({'messages':[{'role':'user','content':sys.argv[1]+'\n\nПерескажи это одним абзацем.'}],'max_tokens':128,'cache_prompt':False,'temperature':0.7}))" "$P")
 BP=(); burn() { BP=(); for i in $(seq $1); do ( while :; do :; done ) & BP+=($!); done; }
-unburn() { [ ${#BP[@]} -gt 0 ] && kill "${BP[@]}" 2>/dev/null; wait "${BP[@]}" 2>/dev/null; BP=(); }
+unburn() { if [ ${#BP[@]} -gt 0 ]; then kill "${BP[@]}" 2>/dev/null; wait "${BP[@]}" 2>/dev/null; fi; BP=(); }   # пустой wait ждал бы и сервер — вечно
 echo "потоки | фон, ядер | ввод ток/с | вывод ток/с"
 for T in 8 7 6; do
-  start_server gen 16384 nothink /tmp/gen_t$T.log -t $T || { echo "-t $T: не поднялся"; tail -5 /tmp/gen_t$T.log; continue; }
+  # холодный старт генералиста до ~270 с (start_server ждёт 180) — свой цикл ожидания; при неудаче сервер гасим, иначе порт занят
+  $S -m "${MODEL[gen]}" -c 16384 -ngl 99 -fa on -np 1 --jinja --host 127.0.0.1 --port $PORT ${MODE[nothink]} ${XFLAGS[gen]} -t $T > /tmp/gen_t$T.log 2>&1 & SP=$!
+  up=0; for i in $(seq 600); do curl -sf 127.0.0.1:$PORT/health >/dev/null && { up=1; break; }; kill -0 $SP 2>/dev/null || break; sleep 1; done
+  [ $up = 1 ] || { echo "-t $T: не поднялся"; tail -3 /tmp/gen_t$T.log; stop_server; continue; }
   curl -s 127.0.0.1:$PORT/v1/chat/completions -H 'Content-Type: application/json' -d "$BODY" >/dev/null   # прогрев
   for L in 0 1 2; do
     burn $L; sleep 1

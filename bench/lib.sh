@@ -7,7 +7,8 @@ S=/home/phoenix/engines/llama.cpp/build/bin/llama-server
 PORT=8081
 declare -A MODEL=( [q4]=/mnt/models/llm/omnicoder-9b-q4_k_m.gguf [q6]=/mnt/models/llm/omnicoder-9b-q6_k.gguf [gen]=/mnt/models/llm/qwen3.6-35b-a3b-ud-q4_k_m.gguf )
 # доп. флаги модели (генералист: эксперты первых N слоёв — в RAM; N подбирается gen_probe.sh)
-declare -A XFLAGS=( [gen]="--n-cpu-moe ${GEN_NCPUMOE:-27} -b 2048 -ub 2048" )
+# -t 6: 30.09 замер — при 8 потоках одно занятое ядро (агент) роняет вывод 12 -> 2.4 ток/с, при 6 держится 11.5–13
+declare -A XFLAGS=( [gen]="--n-cpu-moe ${GEN_NCPUMOE:-27} -t ${GEN_THREADS:-6} -b 2048 -ub 2048" )
 declare -A MODE=(
   [think06]="--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 --reasoning-budget 4096"
   [think035]="--temp 0.35 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 --reasoning-budget 4096"

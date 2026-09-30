@@ -40,9 +40,15 @@ FOLDER = [
 
 def chat(model, text):
     body = {"model": model, "messages": [{"role": "user", "content": text}], "max_tokens": 700}
-    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
     t0 = time.time()
-    j = json.load(urllib.request.urlopen(req, timeout=1200))
+    for attempt in (1, 2):   # одна повторная попытка: 500 бывает, если холодная загрузка модели не успела
+        try:
+            req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            j = json.load(urllib.request.urlopen(req, timeout=1200)); break
+        except urllib.error.HTTPError:
+            if attempt == 2:
+                raise
+            time.sleep(10)
     return (j["choices"][0]["message"].get("content") or "").strip(), round(time.time() - t0, 1), round(j.get("timings", {}).get("predicted_per_second", 0), 1)
 
 

@@ -15,7 +15,9 @@ $UV pip install -q torch torchvision torchaudio --index-url https://download.pyt
 python - <<'PY'
 import torch
 print("torch", torch.__version__, "cuda", torch.version.cuda, "архитектуры", torch.cuda.get_arch_list())
-assert "sm_61" in torch.cuda.get_arch_list(), "НЕТ sm_61 — эта сборка не для TITAN X"
+# cu126 2.14 собран под sm_60 (не sm_61) — это НОРМАЛЬНО: cubin sm_6.0 исполняется на 6.x (совместимость внутри поколения).
+# Проверяем реальный запуск, а не только список (30.09: fp32 6.9 / fp16 7.1 TFLOPS, conv и SDPA работают).
+assert any(a in torch.cuda.get_arch_list() for a in ("sm_60", "sm_61")), "НЕТ sm_60/sm_61 — сборка не для Pascal"
 print("GPU:", torch.cuda.get_device_name(0), "| тест матмул:", (torch.randn(512, 512, device="cuda") @ torch.randn(512, 512, device="cuda")).sum().item() != 0)
 PY
 grep -vE '^(torch|torchvision|torchaudio)\b' requirements.txt > /tmp/comfy_req.txt
@@ -25,6 +27,7 @@ for repo in city96/ComfyUI-GGUF huchenlei/ComfyUI-layerdiffuse; do
   [ -f $d/requirements.txt ] && $UV pip install -q -r $d/requirements.txt
   echo "нода $(basename $repo): $(git -C $d log -1 --format='%h %cd' --date=short)"
 done
+bash ~/fujion/comfy/patches/apply.sh   # без triton (Pascal) + совместимость layerdiffuse с ComfyUI 0.38
 cat > extra_model_paths.yaml <<'Y'
 # FUJION: модели лежат на диске моделей D: (/mnt/models), в ComfyUI ничего не копируем
 fujion:

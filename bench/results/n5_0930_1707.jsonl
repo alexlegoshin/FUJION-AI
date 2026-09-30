@@ -1,0 +1,1 @@
+{"test": "qwen_image_768", "ok": false, "sec": 37.5, "vram_peak_mib": 8592, "files": [], "error": "This model is not currently supported - (Unknown model architecture!)\n"}
