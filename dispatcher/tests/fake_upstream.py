@@ -20,6 +20,8 @@ def fake_reply(body):
     last = msgs[-1] if msgs else {}
     txt = lambda c: c if isinstance(c, str) else " ".join(b.get("text", "") or str(b.get("content", "")) for b in (c or []) if isinstance(b, dict))
     last_user = next((txt(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
+    if body.get("response_format"):                    # оценка-совет (B3): строгий JSON
+        return {"content": json.dumps({"difficulty": 3, "context": "small", "reasoning": False, "type": "write"})}
     if last.get("role") == "tool" and str(last.get("content", "")).startswith("Рано"):
         return {"content": "ok после рано"}
     if body.get("model") == "gen":

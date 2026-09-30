@@ -179,8 +179,13 @@ class Escalation:
         return s["rung"], why
 
     def earned(self, session):
+        if self.cfg.get("mode", "earned") == "free":     # вариант «принимается сразу»
+            return True
         s = self.state(session)
         return sum(s["attempts"]) >= self.cfg.get("earn_n", 3)
+
+    def tool_enabled(self):
+        return self.cfg.get("mode", "earned") != "none"   # вариант «инструмента нет»
 
     def up(self, session, why):
         s = self.state(session)

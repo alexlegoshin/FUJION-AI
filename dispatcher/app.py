@@ -45,6 +45,13 @@ class Journal:
                             [rec.get(c) for c in self.COLS])
             self.db.commit()
 
+    def write_advice(self, row):
+        """B3: оценка-совет отдельной таблицей (ts, сессия, ход, модель, JSON-оценка, мс, ошибка, хэш сообщения)"""
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS advice (id INTEGER PRIMARY KEY, ts, session, turn, model, difficulty, context, reasoning, type, ms, error, user_hash)")
+            self.db.execute("INSERT INTO advice (ts, session, turn, model, difficulty, context, reasoning, type, ms, error, user_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)", row)
+            self.db.commit()
+
     def tail(self, n=50):
         with self.lock:
             cur = self.db.execute(f"SELECT {', '.join(self.COLS)} FROM requests ORDER BY id DESC LIMIT ?", (n,))
@@ -63,6 +70,8 @@ TEST = os.environ.get("DISPATCHER_TEST") == "1"
 import escalation as E          # noqa: E402  (B5)
 ECFG = CFG.get("escalation") or {}
 ESC = E.Escalation(ECFG)
+from triage import Triage       # noqa: E402  (B3)
+TRI = Triage(CFG.get("triage"), CFG["profiles"], os.path.dirname(os.path.abspath(__file__)))
 
 
 app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
@@ -275,7 +284,8 @@ async def proxy(full: str, request: Request):
     esc_on = client == "agent" and not rec.get("service") and bool(body.get("tools"))
     orig = body
     if esc_on:
-        E.inject_tool(body, anthropic)
+        if ESC.tool_enabled():
+            E.inject_tool(body, anthropic)
         why = None
         if not rec.get("retry"):
             _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0), E.last_call_hash(body))
@@ -311,6 +321,14 @@ async def proxy(full: str, request: Request):
     body["model"] = model
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
+    # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)
+    tri_model = TRI.should(rec, running, model)
+    if tri_model:
+        async def _triage(sess=rec["session"], turn=rec["turn"], uh=rec["user_hash"], text=u, est_=est, m=tri_model):
+            j, ms, err = await TRI.rate(CLIENT, UP, m, text, est_)
+            j = j or {}
+            JOURNAL.write_advice((time.time(), sess, turn, m, j.get("difficulty"), j.get("context"), j.get("reasoning"), j.get("type"), ms, err, uh))
+        asyncio.create_task(_triage())
     t0 = time.monotonic()   # грабля §17.16: только монотонные часы
     url = UP + up_path + q
     held = [model]          # модель, под которую сейчас взята очередь (при эскалации меняется)

@@ -8,6 +8,23 @@ R = f"/home/phoenix/fujion/bench/results/{name}"
 rows = [json.loads(l) for l in open(f"{R}/runs.jsonl")]
 AG = ["opencode", "hermes", "kimi", "prime", "claude"]
 med = lambda xs: S.median(xs) if xs else None
+
+
+def wilson(k, n, z=1.96):
+    """95 % интервал Уилсона для доли k/n (ТЗ §16: статистика, а не точки)"""
+    if n == 0:
+        return None
+    p = k / n; d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d; h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
+def frac(rs):
+    k, n = sum(r["solved"] for r in rs), len(rs)
+    if not n:
+        return "—"
+    lo, hi = wilson(k, n)
+    return f"{k}/{n} ({lo * 100:.0f}–{hi * 100:.0f} %)"
 fmt = lambda x, d=0: "—" if x is None else (f"{x:.{d}f}" if isinstance(x, float) else str(x))
 
 by = defaultdict(list)
@@ -20,7 +37,7 @@ out = [f"# Стенд агентов «{name}» — {len(rows)} прогонов
 out.append("## 1. Решаемость (решено / прогонов)\n")
 out.append("| модель \\ агент | " + " | ".join(AG) + " |"); out.append("|---" * (len(AG) + 1) + "|")
 for m in models:
-    out.append(f"| {m} | " + " | ".join(f"{sum(r['solved'] for r in by[(m, a)])}/{len(by[(m, a)])}" if by[(m, a)] else "—" for a in AG) + " |")
+    out.append(f"| {m} | " + " | ".join(frac(by[(m, a)]) for a in AG) + " |")
 
 out.append("\n## 2. Медианное время прогона, с\n")
 out.append("| модель \\ агент | " + " | ".join(AG) + " |"); out.append("|---" * (len(AG) + 1) + "|")
