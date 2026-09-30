@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Песочница агента (фаза II, «песочница»; правила доступа — workflow.md, решения Алексея 27–30.09):
+  система — только чтение; запись — E:\\Documents, F:\\Pictures, F:\\Videos и папки состояния агента; проект по умолчанию
+  E:\\Documents\\Agents\\<проект>; интернет открыт; всё, что агент запустил, умирает вместе с песочницей (--unshare-pid).
+  Модели — через Диспетчер /a/<агент>/<id>/v1 (если он запущен), иначе напрямую llama-swap; free-* агентам не показываются.
+agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check]   (--check — проверить песочницу без запуска агента)"""
+import json, os, secrets, subprocess, sys, urllib.request
+
+HOME = "/home/phoenix"
+AGENTS_DIR = "/mnt/e/Documents/Agents"
+RW_ALWAYS = ["/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"]
+RO_INSIDE_RW = ["/mnt/e/Documents/Claude Code"]   # внутри разрешённого — только чтение (админ-скрипты, конфиги Claude)
+MODELS = {"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}
+STATE = {"opencode": [f"{HOME}/.local/share/opencode", f"{HOME}/.cache/opencode", f"{HOME}/.local/state/opencode", f"{HOME}/.config/opencode"],
+         "hermes": [f"{HOME}/.hermes"], "kimi": [f"{HOME}/.kimi-code"], "prime": [f"{HOME}/.prime"], "claude": [f"{HOME}/.claude", f"{HOME}/.claude.json"]}
+CMD = {"opencode": ["opencode"], "hermes": [f"{HOME}/fujion/agents/hermes-agent/.venv/bin/hermes", "chat"], "kimi": [f"{HOME}/.kimi-code/bin/kimi"],
+       "prime": ["prime-agent", "--provider", "fujion"], "claude": ["claude"]}
+
+
+def base_url(agent, rid):
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8090/admin/state", timeout=2)
+        return f"http://127.0.0.1:8090/a/{agent}/{rid}", "Диспетчер"
+    except Exception:
+        return "http://127.0.0.1:8080", "llama-swap напрямую (Диспетчер не запущен)"
+
+
+def configs(cfgdir, url, default="omni-q6"):
+    os.makedirs(cfgdir, exist_ok=True)
+    json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"fujion/{default}", "small_model": f"fujion/{default}",
+               "provider": {"fujion": {"npm": "@ai-sdk/openai-compatible", "name": "FUJION", "options": {"baseURL": f"{url}/v1"},
+                                       "models": {m: {"name": m, "attachment": m == "gen", "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
+              open(f"{cfgdir}/opencode.json", "w"))
+    open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n')
+    open(f"{cfgdir}/kimi.toml", "w").write(f'default_model = "{default}"\n[providers.fujion]\ntype = "openai"\nbase_url = "{url}/v1"\napi_key = "local"\n'
+                                           + "".join(f'[models."{m}"]\nprovider = "fujion"\nmodel = "{m}"\nmax_context_size = {c}\n' for m, c in MODELS.items()))
+    json.dump({"providers": {"fujion": {"baseUrl": f"{url}/v1", "api": "openai-completions", "apiKey": "local",
+                                        "models": [{"id": m, "name": m, "contextWindow": c, "maxTokens": 8192} for m, c in MODELS.items()]}}},
+              open(f"{cfgdir}/prime.json", "w"))
+
+
+def bwrap(agent, project, cfgdir, url, inner):
+    env = {"HOME": HOME, "PATH": f"{HOME}/.local/bin:{HOME}/.bun/bin:/usr/local/bin:/usr/bin:/bin", "TERM": os.environ.get("TERM", "xterm-256color"),
+           "LANG": "C.UTF-8", "COLORTERM": os.environ.get("COLORTERM", "truecolor")}
+    over = []
+    if agent == "opencode":
+        env["OPENCODE_CONFIG"] = f"{cfgdir}/opencode.json"
+    elif agent == "hermes":
+        over = [(f"{cfgdir}/hermes.yaml", f"{HOME}/.hermes/config.yaml")]
+    elif agent == "kimi":
+        over = [(f"{cfgdir}/kimi.toml", f"{HOME}/.kimi-code/config.toml")]
+    elif agent == "prime":
+        over = [(f"{cfgdir}/prime.json", f"{HOME}/.prime/agent/models.json")]
+    elif agent == "claude":
+        env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL="omni-q6", ANTHROPIC_SMALL_FAST_MODEL="omni-q6",
+                   ANTHROPIC_DEFAULT_HAIKU_MODEL="omni-q6", ANTHROPIC_DEFAULT_SONNET_MODEL="omni-q6", ANTHROPIC_DEFAULT_OPUS_MODEL="omni-q6",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072")
+    bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent"]
+    for p in RW_ALWAYS + [project] + STATE[agent] + [cfgdir]:
+        if os.path.exists(p):
+            bw += ["--bind", p, p]
+    for src, dst in over:
+        bw += ["--ro-bind", src, os.path.realpath(dst)]
+    # E:\Documents\Claude Code — ТОЛЬКО ЧТЕНИЕ: там _outside\*.cmd, которые Алексей запускает от админа (подмена = путь к админу).
+    # Решение по умолчанию 30.09 (Claude), на подтверждение Алексею.
+    for ro in RO_INSIDE_RW:
+        if os.path.exists(ro):
+            bw += ["--ro-bind", ro, ro]
+    bw += ["--chdir", project, "--clearenv"]
+    for k, v in env.items():
+        bw += ["--setenv", k, v]
+    return bw + ["--"] + inner
+
+
+def main():
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    if not a or a[0] not in CMD:
+        sys.exit(__doc__)
+    agent = a[0]; project = os.path.join(AGENTS_DIR, a[1] if len(a) > 1 else "scratch")
+    os.makedirs(project, exist_ok=True)
+    rid = secrets.token_hex(3)
+    url, how = base_url(agent, rid)
+    cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
+    configs(cfgdir, url)
+    if "--check" in sys.argv:
+        probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
+                 f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
+                 "echo \"пишу /etc: $(touch /etc/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
+                 "echo \"пишу Claude Code/_outside: $(touch '/mnt/e/Documents/Claude Code/_outside/.probe' 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
+                 "echo \"пишу F:/Pictures: $(touch /mnt/f/Pictures/.probe && echo да && rm -f /mnt/f/Pictures/.probe || echo НЕТ)\"; "
+                 "echo \"интернет: $(curl -s -m 8 -o /dev/null -w %{http_code} https://pypi.org/simple/ || echo нет)\"; "
+                 "echo \"процессы видны: $(ls /proc | grep -c '^[0-9]')\"")
+        subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
+        print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
+        return
+    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how}")
+    os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent]))
+
+
+if __name__ == "__main__":
+    main()

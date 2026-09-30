@@ -5,7 +5,8 @@
   cup load <профиль>    загрузить модель (короткий запрос)      cup unload   выгрузить всё
   cup bench [набор]     ход стенда: сколько сделано, решено, последние прогоны, когда закончится
   cup log [N]           журнал Диспетчера (последние N запросов)
-  cup chat [gemma]      чат без сети с моделью без цензуры"""
+  cup chat [gemma]      чат без сети с моделью без цензуры
+  cup agent <агент> [проект] [--check]   агент в песочнице (opencode|hermes|kimi|prime|claude), проект — E:\Documents\Agents\<проект>"""
 import datetime, json, os, re, sqlite3, subprocess, sys, time, urllib.request
 
 HOME = os.path.expanduser("~")
@@ -211,6 +212,8 @@ def main():
         bench(a[1] if len(a) > 1 else None)
     elif cmd == "log":
         log(int(a[1]) if len(a) > 1 else 20)
+    elif cmd == "agent":
+        os.execvp("python3", ["python3", f"{HOME}/fujion/sandbox/agent.py"] + a[1:])
     elif cmd == "chat":
         os.execvp("python3", ["python3", f"{HOME}/fujion/tools/offline_chat.py", "-m", "free-gemma" if a[1:2] == ["gemma"] else "free-qwen"])
     else:
