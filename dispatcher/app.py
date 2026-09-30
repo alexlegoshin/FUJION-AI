@@ -7,6 +7,7 @@ B1: пропуск обычных и потоковых запросов (OpenAI
          /v1/…                 — вручную (free-* запрещены)      /admin/state, /admin/log — для ЦУП
 Запуск:  .venv/bin/python app.py  (порт из dispatcher.yaml или DISPATCHER_PORT)"""
 import asyncio, hashlib, json, os, sqlite3, threading, time
+from contextlib import asynccontextmanager
 
 import httpx, yaml
 from fastapi import FastAPI, Request
@@ -51,8 +52,34 @@ class Journal:
 JOURNAL = Journal(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]))
 from sessions import Sessions   # noqa: E402  (B2)
 SESS = Sessions(CFG.get("adapters"))
+from guard import Guard         # noqa: E402  (B4)
+_gcfg = dict(CFG.get("guard") or {})
+if os.environ.get("DISPATCHER_RELIEF_FLAG"):
+    _gcfg["relief_flag"] = os.environ["DISPATCHER_RELIEF_FLAG"]
+GUARD = Guard(_gcfg, CFG["profiles"])
+TEST = os.environ.get("DISPATCHER_TEST") == "1"
+
+
 app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
 CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(CFG.get("upstream_timeout_s", 3600), connect=10))
+
+
+async def unload_all():
+    try:
+        await CLIENT.get(UP + "/unload", timeout=30)
+    except Exception:
+        pass
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    task = None if TEST else asyncio.create_task(GUARD.poll_forever(unload_all))   # в тестах память подменяется через /admin/_fake_mem
+    yield
+    if task:
+        task.cancel()
+
+
+app.router.lifespan_context = lifespan
 
 
 # ---------------------------------------------------------------- разбор адреса (§4 ур. 1: адрес запуска)
@@ -173,7 +200,18 @@ def absorb(obj, rec):
 # ---------------------------------------------------------------- служебное для ЦУП
 @app.get("/admin/state")
 async def admin_state():
-    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(), "last": JOURNAL.tail(5)}
+    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(),
+            "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
+            "current": GUARD.current, "last": JOURNAL.tail(5)}
+
+
+@app.post("/admin/_fake_mem")
+async def fake_mem(request: Request):
+    if not TEST:
+        return JSONResponse({"error": "только в тестах"}, status_code=403)
+    GUARD.fake = await request.json(); GUARD.mem = GUARD.read_mem()
+    await GUARD.decide(unload_all)
+    return {"yielding": GUARD.yielding, "mem": GUARD.mem}
 
 
 @app.get("/admin/log")
@@ -221,6 +259,26 @@ async def proxy(full: str, request: Request):
     except Refuse as e:
         rec.update(status=200, note=str(e), sec=0, rule="отказ"); JOURNAL.write(rec)
         return JSONResponse(stop_reply(str(e), anthropic, body.get("model")))
+    # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
+    def stop(text, note):
+        rec.update(status=200, note=note, sec=0, model=model, rule=rule); JOURNAL.write(rec)
+        return JSONResponse(stop_reply(text, anthropic, model))
+    age = GUARD.relief()
+    if age is not None:
+        return stop("СТОП: аварийная разгрузка — сторож Windows сообщил о перегреве или просадке питания. Продолжим позже.", f"relief {age:.0f} с назад")
+    if GUARD.yielding:
+        return stop("СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится.", f"уступил Windows: свободно {GUARD.mem.get('win_free_gb')} ГБ")
+    running = await running_model()
+    if model != running:
+        ok, free = GUARD.fits(model, running)
+        if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
+            model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
+        elif not ok:
+            return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её держит Windows. Попробуй позже.", f"не влезает: свободно {free} МиБ")
+    try:
+        await GUARD.acquire(model, _gcfg.get("queue_timeout_s", 600))
+    except asyncio.TimeoutError:
+        return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
     body["model"] = model
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
@@ -234,6 +292,8 @@ async def proxy(full: str, request: Request):
         except Exception as e:
             rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
             return JSONResponse(stop_reply(f"СТОП: модели недоступны ({e}). Проверь llama-swap и диск моделей (models-up).", anthropic, model))
+        finally:
+            await GUARD.release(model)
         try:
             absorb(r.json(), rec)
         except Exception:
@@ -292,6 +352,7 @@ async def proxy(full: str, request: Request):
                     break
         finally:
             task.cancel()
+            await GUARD.release(model)
             rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

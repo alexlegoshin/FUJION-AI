@@ -1,0 +1,93 @@
+"""B4 (ТЗ §8, §10, §11): страховка Диспетчера.
+- Авария сторожа: флаг C:\\ProgramData\\FUJION\\guard_relief.flag свежее N с → модели не грузим, отвечаем «СТОП» (не 503).
+- Приоритет Windows: опрос RAM Windows и «чужой» VRAM; Windows тесно → выгрузить модель, отвечать «уступил Windows»
+  до восстановления (с гистерезисом). Перед сменой модели — «влезет ли» по таблице VRAM профилей (замер 30.09).
+- Очередь: запрос к ДРУГОЙ модели ждёт, пока текущая доделает активные запросы (FIFO), не дёргая llama-swap туда-сюда."""
+import asyncio, os, subprocess, time
+
+PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"   # в WSL не в PATH (грабля §17.8)
+
+
+class Guard:
+    def __init__(self, cfg, profiles):
+        self.cfg = cfg or {}
+        self.profiles = profiles
+        self.mem = {"win_free_gb": None, "vram_used_mib": None, "ts": 0}
+        self.fake = None                     # тесты: подмена показаний
+        self.yielding = False                # «уступил Windows»
+        self.active = {}                     # модель -> активных запросов
+        self.cond = asyncio.Condition()
+        self.current = None                  # модель, которой сейчас отданы запросы
+
+    # ---------------- авария сторожа
+    def relief(self):
+        p = self.cfg.get("relief_flag", "/mnt/c/ProgramData/FUJION/guard_relief.flag")
+        try:
+            age = time.time() - os.path.getmtime(p)
+        except OSError:
+            return None
+        return age if age <= self.cfg.get("relief_fresh_s", 300) else None
+
+    # ---------------- память
+    def read_mem(self):
+        if self.fake is not None:
+            return dict(self.fake, ts=time.time())
+        m = {"ts": time.time(), "win_free_gb": None, "vram_used_mib": None}
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True, timeout=10).stdout
+            m["vram_used_mib"] = int(out.strip().splitlines()[0])
+        except Exception:
+            pass
+        try:
+            out = subprocess.run([PS, "-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"], capture_output=True, text=True, timeout=20).stdout
+            m["win_free_gb"] = round(int(out.strip()) / 1048576, 2)
+        except Exception:
+            pass
+        return m
+
+    async def poll_forever(self, unload_cb):
+        while True:
+            self.mem = await asyncio.to_thread(self.read_mem)
+            await self.decide(unload_cb)
+            await asyncio.sleep(self.cfg.get("poll_s", 10))
+
+    async def decide(self, unload_cb):
+        f = self.mem.get("win_free_gb")
+        lo, hi = self.cfg.get("win_free_min_gb", 4), self.cfg.get("win_free_resume_gb", 6)
+        if f is None:
+            return
+        if not self.yielding and f < lo:
+            self.yielding = True
+            if sum(self.active.values()) == 0:   # выгружаем после текущих ответов, не посреди
+                await unload_cb()
+        elif self.yielding and f >= hi:
+            self.yielding = False
+
+    def foreign_vram(self, running):
+        """чужая VRAM = вся занятая − наша модель (по таблице)."""
+        used = self.mem.get("vram_used_mib")
+        if used is None:
+            return None
+        ours = self.cfg.get("vram_mib", {}).get(running, 0) if running else 0
+        return max(0, used - ours)
+
+    def fits(self, model, running):
+        need = self.cfg.get("vram_mib", {}).get(model)
+        foreign = self.foreign_vram(running)
+        if need is None or foreign is None:
+            return True, None                                   # не знаем — не мешаем
+        free = self.cfg.get("vram_total_mib", 12288) - foreign
+        return free >= need, free
+
+    # ---------------- очередь (§11)
+    async def acquire(self, model, timeout):
+        async with self.cond:
+            ok = await asyncio.wait_for(self.cond.wait_for(lambda: self.current in (None, model) or sum(self.active.values()) == 0), timeout)
+            self.current = model
+            self.active[model] = self.active.get(model, 0) + 1
+            return ok
+
+    async def release(self, model):
+        async with self.cond:
+            self.active[model] = max(0, self.active.get(model, 0) - 1)
+            self.cond.notify_all()

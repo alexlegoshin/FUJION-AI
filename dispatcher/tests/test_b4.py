@@ -1,0 +1,89 @@
+"""Тесты B4 (страховка): авария сторожа, приоритет Windows, «влезет ли», очередь. Фальшивый upstream, подмена памяти.
+Запуск: .venv/bin/python -m unittest tests.test_b4 -v (из папки dispatcher)."""
+import os, tempfile, threading, time, unittest
+
+import httpx
+
+import tests.test_b1 as T1
+FP, U = T1.FP, T1.U
+
+
+class B4(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        T1.B1.relief = tempfile.mktemp(suffix=".flag")
+        T1.B1.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in T1.B1.procs:
+            p.terminate(); p.wait()
+        T1.B1.procs = []
+        if os.path.exists(T1.B1.relief):
+            os.unlink(T1.B1.relief)
+
+    def setUp(self):
+        self.mem(win_free_gb=16, vram_used_mib=500)
+        httpx.get(f"http://127.0.0.1:{FP}/unload")
+
+    def mem(self, **m):
+        return httpx.post(U + "/admin/_fake_mem", json=m).json()
+
+    def ask(self, model="omni-q6", delay=0, out=None):
+        r = httpx.post(U + "/a/opencode/q/v1/chat/completions", json={"model": model, "messages": [{"role": "user", "content": f"x{time.time()}"}]},
+                       headers={"x-fake-delay": str(delay)}, timeout=60)
+        if out is not None:
+            out.append(r)
+        return r
+
+    def content(self, r):
+        return r.json()["choices"][0]["message"]["content"]
+
+    def test_relief_fresh_stops(self):
+        open(T1.B1.relief, "w").close()
+        try:
+            r = self.ask()
+            self.assertIn("аварийная разгрузка", self.content(r))
+            os.utime(T1.B1.relief, (time.time() - 400, time.time() - 400))     # старый флаг — игнор
+            self.assertEqual(self.content(self.ask()), "ok")
+        finally:
+            os.unlink(T1.B1.relief)
+
+    def test_yield_to_windows(self):
+        httpx.post(U + "/a/opencode/q/v1/chat/completions", json={"model": "omni-q6", "messages": [{"role": "user", "content": "load"}]}, timeout=30)
+        st = self.mem(win_free_gb=2.5, vram_used_mib=11200)
+        self.assertTrue(st["yielding"])
+        ev = httpx.get(f"http://127.0.0.1:{FP}/_events").json()
+        self.assertEqual(ev[-1][0], "unload")                                # модель выгружена
+        self.assertIn("уступил Windows", self.content(self.ask()))
+        self.assertTrue(self.mem(win_free_gb=5, vram_used_mib=500)["yielding"])   # гистерезис: 5 < 6 — ещё уступаем
+        self.assertFalse(self.mem(win_free_gb=7, vram_used_mib=500)["yielding"])
+        self.assertEqual(self.content(self.ask()), "ok")
+
+    def test_fits_fallback_and_refuse(self):
+        self.mem(win_free_gb=16, vram_used_mib=1700)                        # чужие 1.7 ГБ: q6 (10700) нет, q4 (10450) да
+        self.ask("omni-q6")
+        self.assertEqual(httpx.get(f"http://127.0.0.1:{FP}/_last").json()["model"], "omni-q4")
+        httpx.get(f"http://127.0.0.1:{FP}/unload")
+        self.mem(win_free_gb=16, vram_used_mib=3000)                        # чужие 3 ГБ: не влезает ничего
+        self.assertIn("не влезает", self.content(self.ask("omni-q6")))
+
+    def test_queue_other_model_waits(self):
+        out = []
+        a = threading.Thread(target=self.ask, args=("omni-q6", 2.0, out)); a.start()
+        time.sleep(0.4)
+        b = threading.Thread(target=self.ask, args=("omni-q4", 0, out)); b.start()
+        a.join(); b.join()
+        ev = [e for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json() if e[0] in ("start", "end")][-4:]
+        order = [(k, m) for k, m, _ in ev]
+        self.assertEqual(order, [("start", "omni-q6"), ("end", "omni-q6"), ("start", "omni-q4"), ("end", "omni-q4")])
+
+    def test_same_model_parallel(self):
+        out = []
+        ts = [threading.Thread(target=self.ask, args=("omni-q6x2", 1.0, out)) for _ in range(2)]
+        t0 = time.time(); [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertLess(time.time() - t0, 1.9)                               # два запроса к одной модели — не ждут друг друга
+
+
+if __name__ == "__main__":
+    unittest.main()

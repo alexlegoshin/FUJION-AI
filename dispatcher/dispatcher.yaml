@@ -18,6 +18,25 @@ profiles:
   free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
   free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
 
+# Страховка (ТЗ §8, §10, §11; B4)
+guard:
+  relief_flag: /mnt/c/ProgramData/FUJION/guard_relief.flag
+  relief_fresh_s: 300
+  poll_s: 10
+  win_free_min_gb: 4          # Windows свободно меньше -> выгружаем модель, «уступил Windows»
+  win_free_resume_gb: 6       # гистерезис: вернёмся, когда свободно ≥ 6
+  vram_total_mib: 12288
+  vram_mib:                   # VRAM профиля целиком (замер sanity 30.09, МиБ, с рабочим столом ~0.5 ГБ сверху)
+    omni-q6: 10700
+    omni-q6x2: 10650
+    omni-q4: 10450
+    omni-q4x2: 10420
+    gen: 10300
+    monster: 9550
+    free-qwen: 9800
+    free-gemma: 10400
+  queue_timeout_s: 600
+
 # Адаптеры агентов (ТЗ §4а, B2). default — для всех; поля агента дополняют/заменяют.
 adapters:
   default:

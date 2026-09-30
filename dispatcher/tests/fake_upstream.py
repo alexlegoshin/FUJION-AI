@@ -6,13 +6,30 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 LAST = {}
+STATE = {"running": os.environ.get("FAKE_RUNNING", ""), "events": []}   # как llama-swap: загружена та, что спросили последней
+
+
+def ev(kind, model):
+    import time
+    STATE["events"].append([kind, model, time.monotonic()])
+
+
+@app.get("/unload")
+async def unload():
+    ev("unload", STATE["running"]); STATE["running"] = ""
+    return {"ok": True}
+
+
+@app.get("/_events")
+async def events():
+    return STATE["events"]
 MODELS = ["omni-q6", "omni-q6x2", "omni-q4", "omni-q4x2", "gen", "monster", "free-qwen", "free-gemma"]
 TIMINGS = {"prompt_n": 120, "cache_n": 900, "predicted_n": 3, "prompt_ms": 50.0, "predicted_ms": 30.0}
 
 
 @app.get("/running")
 async def running():
-    m = os.environ.get("FAKE_RUNNING", "")
+    m = STATE["running"]
     return {"running": [{"model": m, "state": "ready"}] if m else []}
 
 
@@ -32,8 +49,10 @@ async def chat(request: Request):
     delay = float(request.headers.get("x-fake-delay", 0))
     if body.get("model") == "boom":
         return JSONResponse({"error": {"message": "fake upstream failure"}}, status_code=500)
+    STATE["running"] = body.get("model", ""); ev("start", body.get("model"))
     if not body.get("stream"):
         await asyncio.sleep(delay)
+        ev("end", body.get("model"))
         return {"object": "chat.completion", "model": body["model"], "timings": TIMINGS,
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
 
@@ -43,6 +62,7 @@ async def chat(request: Request):
             yield f'data: {json.dumps({"choices": [{"delta": {"content": w}}]}, ensure_ascii=False)}\n\n'.encode()
         yield f'data: {json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": TIMINGS})}\n\n'.encode()
         yield b"data: [DONE]\n\n"
+        ev("end", body.get("model"))
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 

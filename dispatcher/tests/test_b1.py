@@ -29,7 +29,8 @@ class B1(unittest.TestCase):
         cls.procs = []
         cls.jdb = tempfile.mktemp(suffix=".db")
         env = dict(os.environ, FAKE_PORT=str(FP), FAKE_RUNNING=running, DISPATCHER_UPSTREAM=f"http://127.0.0.1:{FP}",
-                   DISPATCHER_PORT=str(DP), DISPATCHER_JOURNAL=cls.jdb, DISPATCHER_KEEPALIVE="0.5")
+                   DISPATCHER_PORT=str(DP), DISPATCHER_JOURNAL=cls.jdb, DISPATCHER_KEEPALIVE="0.5", DISPATCHER_TEST="1",
+                   DISPATCHER_RELIEF_FLAG=cls.relief if hasattr(cls, "relief") else "/nonexistent/flag")
         cls.procs.append(subprocess.Popen([PY, os.path.join(D, "tests", "fake_upstream.py")], env=env))
         cls.procs.append(subprocess.Popen([PY, os.path.join(D, "app.py")], env=env, cwd=D))
         up(FP); up(DP)
