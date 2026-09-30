@@ -7,6 +7,28 @@ E=~/engines/ComfyUI
 #    Плюс (главное, 30.09): модуль-нода fujion_pascal отключает triton-подмены torch при старте — uv возвращает triton
 #    при любой доустановке, удаление пакета одно не спасает.
 ln -sfn ~/fujion/comfy/custom_nodes/fujion_pascal $E/custom_nodes/fujion_pascal && echo "  нода fujion_pascal подключена"
+# 1б) ComfyUI-GGUF (6ea2651) не угадывает qwen_image по тензорам, а GGUF Qwen-Image 2.1 от unsloth — БЕЗ метаданных
+#     (ни одного KV). Ядро ComfyUI 0.38 Qwen-Image 2.1 знает (model_detection: qwen_image21) — подсказываем ноде архитектуру.
+G=$E/custom_nodes/ComfyUI-GGUF/loader.py
+if ! grep -q 'FUJION: qwen_image без метаданных' $G; then
+  python3 - $G <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "        from .tools.convert import detect_arch\n        try:\n            arch_str = detect_arch(set(val[0] for val in tensors)).arch"
+new = ("        from .tools.convert import detect_arch\n"
+       "        _names = set(val[0] for val in tensors)\n"
+       "        try:\n"
+       "            if any(n.endswith('txt_in.text_norm.weight') for n in _names) and any('img_mlp' in n for n in _names):\n"
+       "                arch_str = 'qwen_image'   # FUJION: qwen_image без метаданных (unsloth Qwen-Image 2.1 GGUF)\n"
+       "            else:\n"
+       "                arch_str = detect_arch(_names).arch")
+assert old in s, "шаблон не найден — нода обновилась, проверить вручную"
+open(p, "w").write(s.replace(old, new))
+PY
+  echo "  ComfyUI-GGUF: qwen_image без метаданных"
+else
+  echo "  ComfyUI-GGUF: уже пропатчено"
+fi
 # 2) ComfyUI-layerdiffuse зовёт JoinImageWithAlpha().join_image_with_alpha — в ComfyUI 0.38 нода переписана (V3 API), метода нет.
 #    Старый метод делал alpha' = 1 - alpha, а нода передавала alpha = 1 - mask -> итог: альфа = mask. Считаем сами.
 F=$E/custom_nodes/ComfyUI-layerdiffuse/layered_diffusion.py

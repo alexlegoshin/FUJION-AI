@@ -88,15 +88,19 @@ if "sdxl" in tests and ck:
     run("sdxl_1024", base_sdxl(ck[0], "masterpiece, best quality, a cozy wooden cabin in a snowy pine forest at dusk, warm light in windows, detailed",
                                "lowres, bad anatomy, worst quality, watermark, text", 1024, 1024, 25, 42, "fujion_sdxl"), PIC)
 
-if "layer" in tests and ck and has("LayeredDiffusionApply"):
+for lt, kind in (("layer", "Attention"), ("layerconv", "Conv")):
+    if lt not in tests or not ck or not has("LayeredDiffusionApply"):
+        continue
     cfgs = opts("LayeredDiffusionApply", "config")
-    cfg = next((c for c in cfgs if "SDXL" in c and "Attention" in c), cfgs[0] if cfgs else None)
+    cfg = next((c for c in cfgs if "SDXL" in c and kind in c), None)
+    if not cfg:
+        print(f"{lt}: нет конфига SDXL {kind} в ноде: {cfgs}", flush=True); continue
     wf = base_sdxl(ck[0], "masterpiece, best quality, a single red apple with a green leaf, studio product shot", "lowres, worst quality, background",
-                   1024, 1024, 25, 7, "fujion_layer", extra_model=["10", 0])
+                   1024, 1024, 25, 7, f"fujion_{lt}", extra_model=["10", 0])
     wf["10"] = {"class_type": "LayeredDiffusionApply", "inputs": {"model": ["1", 0], "config": cfg, "weight": 1.0}}
     wf["11"] = {"class_type": "LayeredDiffusionDecodeRGBA", "inputs": {"samples": ["5", 0], "images": ["6", 0], "sd_version": "SDXL", "sub_batch_size": 16}}
     wf["7"]["inputs"]["images"] = ["11", 0]
-    run("layerdiffuse_rgba", wf, PIC)
+    run(f"layerdiffuse_{kind.lower()}_rgba", wf, PIC)
 
 if "qwen" in tests and has("UnetLoaderGGUF"):
     un = [u for u in opts("UnetLoaderGGUF", "unet_name") if "qwen-image" in u.lower()]

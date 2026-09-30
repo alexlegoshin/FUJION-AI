@@ -9,6 +9,7 @@ unsloth/Qwen3-VL-8B-Instruct-GGUF mmproj-F16.gguf image/qwen-image
 Comfy-Org/Qwen-Image-2.1 vae/qwen_image_2.1_vae_bf16.safetensors image/qwen-image
 OnomaAIResearch/Illustrious-XL-v2.0 Illustrious-XL-v2.0.safetensors image/sdxl
 LayerDiffusion/layerdiffusion-v1 layer_xl_transparent_attn.safetensors image/sdxl
+LayerDiffusion/layerdiffusion-v1 layer_xl_transparent_conv.safetensors image/sdxl
 LayerDiffusion/layerdiffusion-v1 vae_transparent_decoder.safetensors image/sdxl
 ZhengPeng7/BiRefNet model.safetensors image/birefnet
 ZhengPeng7/BiRefNet birefnet.py image/birefnet
