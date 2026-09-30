@@ -18,6 +18,23 @@ profiles:
   free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
   free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
 
+# Адаптеры агентов (ТЗ §4а, B2). default — для всех; поля агента дополняют/заменяют.
+adapters:
+  default:
+    session_headers: []
+    parent_headers: []
+    service_max_tokens: 0            # эвристика «короткий без инструментов = служебный» выключена по умолчанию
+  opencode:                          # проверено по коду 30.09: session/llm/request.ts, agent/prompt/*.txt, session/compaction.ts
+    session_headers: [x-session-affinity, X-Session-Id]
+    parent_headers: [x-parent-session-id]
+    service_system_prefixes:
+      title: ["You are a title generator"]
+      compaction: ["You are a context summarization agent"]
+      summary: ["Summarize what was done in this conversation"]
+    continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."]
+  claude:                            # claude-code шлёт короткие боковые запросы без инструментов (заголовки, классификация)
+    service_max_tokens: 1024
+
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:
   default: omni-q6

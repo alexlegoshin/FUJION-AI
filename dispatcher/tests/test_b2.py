@@ -1,0 +1,106 @@
+"""Тесты B2 (сессия / ход / запрос). Запуск: .venv/bin/python -m unittest tests.test_b2 -v (из папки dispatcher)."""
+import os, sys, unittest
+
+import yaml
+
+D = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, D)
+from sessions import Sessions  # noqa: E402
+
+AD = yaml.safe_load(open(os.path.join(D, "dispatcher.yaml")))["adapters"]
+OC_H = {"X-Session-Id": "ses_A", "x-session-affinity": "ses_A", "User-Agent": "opencode/1.18.32"}
+SYS = {"role": "system", "content": "You are opencode, an interactive CLI tool..."}
+CONT = "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+
+
+def U(t):
+    return {"role": "user", "content": t}
+
+
+def A(call="bash", args='{"cmd":"pytest"}'):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": call, "arguments": args}}]}
+
+
+def T(out):
+    return {"role": "tool", "tool_call_id": "1", "content": out}
+
+
+class B2(unittest.TestCase):
+    def setUp(self):
+        self.S = Sessions(AD)
+
+    def oc(self, msgs, **kw):
+        body = {"model": "auto", "messages": msgs, "tools": [{"type": "function", "function": {"name": "bash"}}]}
+        body.update(kw)
+        return self.S.classify(body, OC_H, "agent", "opencode", "run1")
+
+    def test_session_from_header_beats_address(self):
+        r = self.oc([SYS, U("сделай скрипт")])
+        self.assertEqual((r["session"], r["session_how"]), ("opencode:ses_A", "заголовок"))
+
+    def test_session_from_address(self):
+        r = self.S.classify({"messages": [U("x")]}, {}, "agent", "kimi", "abc")
+        self.assertEqual((r["session"], r["session_how"]), ("kimi:abc", "адрес"))
+
+    def test_fingerprint_stable(self):
+        b = {"messages": [{"role": "system", "content": "S"}, U("первое")]}
+        r1 = self.S.classify(b, {"User-Agent": "x"}, "manual", None, None)
+        b2 = {"messages": [{"role": "system", "content": "S"}, U("первое"), {"role": "assistant", "content": "ok"}, U("второе")]}
+        r2 = self.S.classify(b2, {"User-Agent": "x"}, "manual", None, None)
+        self.assertEqual(r1["session"], r2["session"]); self.assertEqual(r1["session_how"], "отпечаток")
+        self.assertEqual((r1["turn"], r2["turn"], r2["turn_new"]), (1, 2, 1))
+
+    def test_turns_and_tool_loop(self):
+        h = [SYS, U("почини тесты")]
+        r = self.oc(h); self.assertEqual((r["turn"], r["turn_new"]), (1, 1))
+        h += [A(), T("Traceback (most recent call last):\n  File x\nAssertionError")]
+        r = self.oc(h); self.assertEqual((r["turn"], r["turn_new"], r["delta_msgs"], r["tool_errors"]), (1, 0, 2, 1))
+        h += [A(), T("5 passed in 0.1s")]
+        r = self.oc(h); self.assertEqual((r["turn_new"], r["tool_errors"]), (0, 0))   # старая ошибка из истории заново не считается
+        h += [{"role": "assistant", "content": "готово"}, U("а теперь добавь README")]
+        r = self.oc(h); self.assertEqual((r["turn"], r["turn_new"]), (2, 1))
+
+    def test_retry(self):
+        h = [SYS, U("x")]
+        self.oc(h); r = self.oc(h)
+        self.assertEqual(r["retry"], 1); self.assertEqual(r["turn_new"], 0)
+
+    def test_compaction_is_continuation(self):
+        h = [SYS, U("большая задача")] + [A(), T("ok")] * 5
+        self.oc(h)
+        r = self.oc([SYS, U("## Summary\nсделано то-то"), U(CONT)])
+        self.assertEqual((r["compaction"], r["turn_new"], r["turn"]), (1, 0, 1))
+
+    def test_continue_marker_not_new_turn(self):
+        self.oc([SYS, U("задача")])
+        r = self.oc([SYS, U("задача"), {"role": "assistant", "content": "…"}, U(CONT)])
+        self.assertEqual(r["turn_new"], 0)
+
+    def test_service_title(self):
+        self.oc([SYS, U("задача")])
+        r = self.S.classify({"messages": [{"role": "system", "content": "You are a title generator. You output ONLY a thread title."}, U("задача")]},
+                            OC_H, "agent", "opencode", "run1")
+        self.assertEqual((r["service"], r["turn_new"]), ("title", 0))
+        r2 = self.oc([SYS, U("задача"), {"role": "assistant", "content": "ok"}])
+        self.assertEqual(r2["turn"], 1)   # служебный не сдвинул ход
+
+    def test_parent_session(self):
+        r = self.S.classify({"messages": [U("подзадача")]}, dict(OC_H, **{"X-Session-Id": "ses_B", "x-session-affinity": "ses_B", "x-parent-session-id": "ses_A"}),
+                            "agent", "opencode", "run1")
+        self.assertEqual((r["session"], r["parent"]), ("opencode:ses_B", "ses_A"))
+
+    def test_anthropic_tool_result_errors(self):
+        msgs = [U("почини")]
+        self.S.classify({"messages": msgs}, {}, "agent", "claude", "c1")
+        msgs = msgs + [{"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "pytest"}}]},
+                       {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": "exit code 1"}]}]
+        r = self.S.classify({"messages": msgs, "tools": [{"name": "Bash"}]}, {}, "agent", "claude", "c1")
+        self.assertEqual((r["turn_new"], r["tool_errors"], r["delta_msgs"]), (0, 1, 2))   # tool_result — не «новое сообщение пользователя»
+
+    def test_claude_short_side_request_is_service(self):
+        r = self.S.classify({"messages": [U("Write a 5-10 word title")], "max_tokens": 512}, {}, "agent", "claude", "c2")
+        self.assertEqual(r["service"], "короткий без инструментов")
+
+
+if __name__ == "__main__":
+    unittest.main()

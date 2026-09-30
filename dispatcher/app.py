@@ -22,12 +22,18 @@ LLM_PATHS = ("/chat/completions", "/messages", "/completions")
 # ---------------------------------------------------------------- журнал (§13)
 class Journal:
     COLS = ["ts", "client", "agent", "sid", "path", "model_req", "model", "rule", "stream", "n_msgs", "n_tools", "est_tokens",
-            "prompt_n", "cache_n", "gen_n", "prompt_ms", "gen_ms", "sec", "status", "keepalives", "note", "user_hash", "user_preview"]
+            "prompt_n", "cache_n", "gen_n", "prompt_ms", "gen_ms", "sec", "status", "keepalives", "note", "user_hash", "user_preview",
+            # B2: сессия / ход / запрос
+            "session", "session_how", "parent", "service", "turn", "turn_new", "retry", "compaction", "delta_msgs", "tool_errors"]
 
     def __init__(self, path):
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute(f"CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, {', '.join(self.COLS)})")
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(requests)")}
+        for c in self.COLS:                      # журнал старой схемы (B1) — дописать колонки
+            if c not in have:
+                self.db.execute(f"ALTER TABLE requests ADD COLUMN {c}")
         self.db.commit()
 
     def write(self, rec):
@@ -43,6 +49,8 @@ class Journal:
 
 
 JOURNAL = Journal(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]))
+from sessions import Sessions   # noqa: E402  (B2)
+SESS = Sessions(CFG.get("adapters"))
 app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
 CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(CFG.get("upstream_timeout_s", 3600), connect=10))
 
@@ -107,8 +115,12 @@ class Refuse(Exception):
     """понятный ответ ассистента вместо ошибки (§10)"""
 
 
-async def route(model_req, est, client):
+async def route(model_req, est, client, service=None):
     R = CFG["route"]
+    if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
+        cur = await running_model()
+        if cur and PROFILES.get(cur, {}).get("agents", True):
+            return cur, f"служебный ({service}): уже загружена {cur}"
     if model_req and model_req != "auto":
         prof = PROFILES.get(model_req)
         if client == "offline" and not (prof and prof.get("uncensored")):
@@ -161,7 +173,7 @@ def absorb(obj, rec):
 # ---------------------------------------------------------------- служебное для ЦУП
 @app.get("/admin/state")
 async def admin_state():
-    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "last": JOURNAL.tail(5)}
+    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(), "last": JOURNAL.tail(5)}
 
 
 @app.get("/admin/log")
@@ -200,8 +212,9 @@ async def proxy(full: str, request: Request):
     rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
                n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), est_tokens=est, keepalives=0,
                user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500])
+    rec.update(SESS.classify(body, dict(request.headers), client, agent, sid))
     try:
-        model, rule = await route(body.get("model"), est, client)
+        model, rule = await route(body.get("model"), est, client, rec.get("service"))
     except Blocked as e:
         rec.update(status=403, note=str(e), sec=0); JOURNAL.write(rec)
         return JSONResponse({"error": {"message": f"FUJION: {e}", "type": "forbidden"}}, status_code=403)
