@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""meter.py — счётчик между агентом и llama-swap (заготовка Диспетчера B1). Слушает 127.0.0.1:8090, всё пересылает на :8080.
+"""meter.py — счётчик между агентом и llama-swap (заготовка Диспетчера B1). Слушает 127.0.0.1:8089, всё пересылает на :8080.
 Пишет КАЖДЫЙ запрос в журнал прогона: вес промпта, сколько взято из кэша, вывод, время ввода/вывода, число инструментов,
 повторы одинаковых вызовов инструментов. Умеет /v1/chat/completions и Anthropic /v1/messages, потоковые (SSE) и обычные.
 
@@ -65,7 +65,25 @@ def parse_usage(obj, rec):
     u = obj.get("usage") or (obj.get("message") or {}).get("usage") or {}
     if u:
         rec.setdefault("usage", {}).update({k: v for k, v in u.items() if isinstance(v, (int, float))})
+    # первый токен ответа (часы): Anthropic-путь llama-server не отдаёт timings -> ввод = до первого токена, вывод = после (01.10)
+    # out_text — видимый текст ответа (для разбора «готово»), до 3000 символов
+    any_tok, text = False, ""
+    if obj.get("type") == "content_block_delta":
+        d = obj.get("delta") or {}
+        text = d.get("text") or ""
+        any_tok = bool(text or d.get("thinking") or d.get("partial_json"))
+    elif obj.get("type") == "message":
+        text = "".join(p.get("text", "") for p in obj.get("content") or [] if isinstance(p, dict))
+        any_tok = True
     ch = obj.get("choices") or []
+    if ch:
+        m0 = ch[0].get("message") or ch[0].get("delta") or {}
+        text = m0.get("content") or ""
+        any_tok = bool(text or m0.get("reasoning_content") or m0.get("tool_calls"))
+    if any_tok:
+        rec.setdefault("t_first", time.time())
+    if text and isinstance(text, str):
+        rec["out_text"] = (rec.get("out_text", "") + text)[:3000]
     if ch:
         msg = ch[0].get("message") or ch[0].get("delta") or {}
         if msg.get("tool_calls"):
@@ -116,15 +134,21 @@ class H(BaseHTTPRequestHandler):
         if body and self.path.split("?")[0].endswith("/messages") and isinstance(body.get("system"), list):
             body["system"] = "\n\n".join(b.get("text", "") for b in body["system"] if isinstance(b, dict))
             raw = json.dumps(body).encode()
-        # claude-code 2.1.285 кладёт role=system ВНУТРЬ messages (описание окружения) -> переносим в общий system (шаблон Qwen: один system в начале)
+        # claude-code 2.1.285 кладёт role=system ВНУТРЬ messages. Ведущие system -> в общий system (шаблон Qwen: один system в начале);
+        # system посреди переписки -> на месте, как user <system-reminder>. 01.10: раньше переносили ВСЕ наверх -> конец system менялся
+        # каждый запрос, кэш застывал на ~15K и переписка пересчитывалась целиком (claude: кэш 70–76 % против 86–96 % у остальных).
+        # Та же логика, что dispatcher/app.py compat().
         if body and self.path.split("?")[0].endswith("/messages") and any(m.get("role") == "system" for m in body.get("messages") or []):
-            extra = []
-            for m in body["messages"]:
-                if m.get("role") == "system":
-                    c = m.get("content")
-                    extra.append(c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict)))
-            body["messages"] = [m for m in body["messages"] if m.get("role") != "system"]
-            body["system"] = "\n\n".join([body.get("system") or ""] + extra).strip()
+            msgs = body["messages"]
+            txt = lambda m: m["content"] if isinstance(m.get("content"), str) else "\n".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
+            lead = 0
+            while lead < len(msgs) and msgs[lead].get("role") == "system":
+                lead += 1
+            head = [txt(m) for m in msgs[:lead]]
+            body["messages"] = [({"role": "user", "content": [{"type": "text", "text": f"<system-reminder>\n{txt(m)}\n</system-reminder>"}]}
+                                 if m.get("role") == "system" else m) for m in msgs[lead:]]
+            if head:
+                body["system"] = "\n\n".join([body.get("system") or ""] + head).strip()
             raw = json.dumps(body).encode()
         # режим прогона одинаково для всех агентов: убрать их собственные поля рассуждения и подставить свои (force)
         if body and self.path.split("?")[0].endswith(("/chat/completions", "/messages")) and (RUN.get("force") or RUN.get("strip")):
@@ -139,6 +163,9 @@ class H(BaseHTTPRequestHandler):
             fp = os.path.join(LOGDIR, f"{rid}.first.json")
             if not os.path.exists(fp):
                 os.makedirs(LOGDIR, exist_ok=True); open(fp, "w").write(json.dumps(body, ensure_ascii=False, indent=1))
+            # 01.10: последнее тело запроса = полная переписка прогона (что агент видел от инструментов, чем кончил) -> <id>.last.json
+            if rid != "idle":
+                open(os.path.join(LOGDIR, f"{rid}.last.json"), "w").write(json.dumps(body, ensure_ascii=False, indent=1))
         rec = dict(t=time.time(), path=self.path, model=body.get("model"), stream=bool(body.get("stream")),
                    n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), req_bytes=len(raw))
         with LOCK:
@@ -216,6 +243,10 @@ class H(BaseHTTPRequestHandler):
                 rec["gen_n"] = u.get("output_tokens", u.get("completion_tokens"))
             if rec.get("cache_n") is None:
                 rec["cache_n"] = u.get("cache_read_input_tokens")
+            if rec.get("prompt_ms") is None and rec.get("t_first"):   # Anthropic-путь: время по часам счётчика
+                rec["prompt_ms"] = round((rec["t_first"] - t0) * 1000, 1)
+                rec["gen_ms"] = round((t0 + rec["sec"] - rec["t_first"]) * 1000, 1); rec["timing"] = "clock"
+            rec.pop("t_first", None)
             with LOCK:
                 st = STATS[rid]
                 full = (p or 0) + (rec.get("cache_n") or 0)   # prompt_n llama-server — только непрочитанное из кэша; полный промпт = + cache_n
@@ -237,6 +268,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8089
     print(f"meter :{port} -> {UP[0]}:{UP[1]}, журнал {LOGDIR}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

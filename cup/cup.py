@@ -105,10 +105,12 @@ def status(header=True):
     d = get(DISP + "/admin/state")
     if d:
         line("warn" if d.get("yielding_to_windows") else "ok", "Диспетчер", ":8090" + (" — УСТУПИЛ WINDOWS" if d.get("yielding_to_windows") else "")
-             + f", сессий {len(d.get('sessions', {}))}")
+             + f", политика {d.get('policy', '?')}, сессий {len(d.get('sessions', {}))}")
     else:
-        meter = get(DISP + "/_stats")
-        line("dim", "Диспетчер", "не запущен" + (" (на :8090 сейчас счётчик стенда)" if meter else ""))
+        line("dim", "Диспетчер", "не запущен")
+    meter = get("http://127.0.0.1:8089/_stats")   # 01.10: счётчик стенда переехал на :8089
+    if meter:
+        line("ok", "счётчик стенда", f":8089, прогон {meter.get('id')}, запросов {meter.get('requests')}")
     g = sh("nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv,noheader,nounits -i 0")
     if g:
         u, t, util, temp, pw = [x.strip() for x in g.split(",")]

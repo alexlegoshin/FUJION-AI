@@ -27,7 +27,9 @@ class Journal:
             # B2: сессия / ход / запрос
             "session", "session_how", "parent", "service", "turn", "turn_new", "retry", "compaction", "delta_msgs", "tool_errors",
             # B5: эскалация
-            "delta_tools", "rung", "esc_why", "esc_early", "hops"]
+            "delta_tools", "rung", "esc_why", "esc_early", "hops",
+            # 01.10: политика и проверка «готово»
+            "policy", "done_state", "done_rejects"]
 
     def __init__(self, path):
         self.lock = threading.Lock()
@@ -68,8 +70,29 @@ if os.environ.get("DISPATCHER_RELIEF_FLAG"):
 GUARD = Guard(_gcfg, CFG["profiles"])
 TEST = os.environ.get("DISPATCHER_TEST") == "1"
 import escalation as E          # noqa: E402  (B5)
-ECFG = CFG.get("escalation") or {}
+import done_check as DC         # noqa: E402  (H4, 01.10)
+
+
+def load_policy(cfg):
+    """политика (01.10): все сравниваемые варианты — флагами в ОДНОМ коде. Имя: env DISPATCHER_POLICY > policy.name > legacy.
+    legacy = поведение до 01.10 (эскалация как в escalation:, проверки «готово» нет) — на нём старые тесты."""
+    pc = cfg.get("policy") or {}
+    name = os.environ.get("DISPATCHER_POLICY") or pc.get("name") or "legacy"
+    base = dict(passive=False, escalation=True, ladder="full", scope="turn", give_up=(cfg.get("escalation") or {}).get("mode", "earned"),
+                done_check="off", done_max_rejects=2, guard=True, route_scope="request")
+    if name != "legacy":
+        if name not in (pc.get("presets") or {}):
+            raise SystemExit(f"политика «{name}» не описана в policy.presets")
+        base.update(pc["presets"][name])
+    base["name"] = name
+    return base
+
+
+POL = load_policy(CFG)
+ECFG = dict(CFG.get("escalation") or {}, mode=POL["give_up"], ladder_kind=POL["ladder"], scope=POL["scope"])
 ESC = E.Escalation(ECFG)
+DONE = {}          # (сессия, ход) -> {"rejects": n, "reviewed": bool}
+PIN = {}           # (сессия, ход) -> модель (route_scope: turn — модель закреплена за ходом-задачей)
 from triage import Triage       # noqa: E402  (B3)
 TRI = Triage(CFG.get("triage"), CFG["profiles"], os.path.dirname(os.path.abspath(__file__)))
 
@@ -223,7 +246,7 @@ def absorb(obj, rec):
 # ---------------------------------------------------------------- служебное для ЦУП
 @app.get("/admin/state")
 async def admin_state():
-    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(),
+    return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(), "policy": POL["name"],
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
             "current": GUARD.current, "last": JOURNAL.tail(5)}
 
@@ -289,8 +312,17 @@ async def proxy(full: str, request: Request):
             return StreamingResponse(iter([E.sse_stop(text, anthropic, model)]), media_type="text/event-stream")
         return JSONResponse(stop_reply(text, anthropic, model))
 
-    # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница
-    esc_on = client == "agent" and not rec.get("service") and bool(body.get("tools"))
+    rec["policy"] = POL["name"]
+    agent_turn = client == "agent" and not rec.get("service") and bool(body.get("tools"))
+    # ---- политика: модель закреплена за ходом-задачей (только для auto — заданную клиентом модель не трогаем)
+    if POL["route_scope"] == "turn" and agent_turn and (not body.get("model") or body.get("model") == "auto"):
+        key = (rec.get("session"), rec.get("turn"))
+        if key in PIN and PIN[key] != model:
+            model, rule = PIN[key], f"закреплена за ходом ({PIN[key]})"
+        PIN.setdefault(key, model)
+    # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница (passive — только журнал)
+    esc_on = agent_turn and POL["escalation"] and not POL["passive"]
+    done_on = agent_turn and POL["done_check"] != "off" and not POL["passive"]
     orig = body
     if esc_on:
         if ESC.tool_enabled():
@@ -314,10 +346,10 @@ async def proxy(full: str, request: Request):
     age = GUARD.relief()
     if age is not None:
         return stop("СТОП: аварийная разгрузка — сторож Windows сообщил о перегреве или просадке питания. Продолжим позже.", f"relief {age:.0f} с назад")
-    if GUARD.yielding:
+    if GUARD.yielding and POL["guard"]:
         return stop("СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится.", f"уступил Windows: свободно {GUARD.mem.get('win_free_gb')} ГБ")
     running = await running_model()
-    if model != running:
+    if model != running and POL["guard"]:
         ok, free = GUARD.fits(model, running)
         if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
             model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
@@ -354,14 +386,28 @@ async def proxy(full: str, request: Request):
                 except Exception:
                     pass
 
-    def decide(raw, is_stream, cur):
-        """после ответа модели: есть ли escalate? -> (финальные байты | None, следующий запрос | None)"""
+    def decide(raw, is_stream, cur, hops=0):
+        """после ответа модели: escalate? «готово» без проверки? -> (финальные байты | None, следующий запрос | None)"""
         try:
             calls = E.calls_in_sse(raw, anthropic) if is_stream else E.calls_in_response(json.loads(raw), anthropic)
         except Exception:
             calls = []
+        if not calls and done_on and hops < ECFG.get("max_hops", 2):
+            # H4: модель объявила «готово» -> проверка по тому, что видит агент (история хода), без скрытых тестов
+            d = DONE.setdefault((rec.get("session"), rec.get("turn")), {"rejects": 0, "asked": set()})
+            state, detail = DC.verdict(cur)
+            rec["done_state"] = state
+            if d["rejects"] < POL["done_max_rejects"]:
+                kind, note = DC.note_for(state, detail, POL["done_check"], d["asked"])
+                if note:
+                    d["rejects"] += 1; d["asked"].add(kind); rec["done_rejects"] = d["rejects"]
+                    if esc_on:
+                        ESC.state(rec["session"])["attempts"].append(1)    # отказ «готово» = неудача хода (для эскалации)
+                    said = DC.final_text_sse(raw, anthropic) if is_stream else DC.final_text_response(raw, anthropic)
+                    return None, DC.reject_hop(cur, anthropic, said, note)
+            return raw, None
         esc = [c for c in calls if c[0] == E.ESC_NAME]
-        if not esc:
+        if not esc or not esc_on:
             return raw, None
         s = ESC.state(rec["session"])
         if ESC.earned(rec["session"]):
@@ -379,8 +425,8 @@ async def proxy(full: str, request: Request):
 
     top_text = "СТОП: модель просит помощи, а выше ступеней нет (или лимит внутренних повторов). Нужна помощь человека."
 
-    # ---- эскалация включена: ответ модели буферизуется целиком (иначе escalate не вырезать), keep-alive идёт
-    if esc_on:
+    # ---- эскалация или проверка «готово»: ответ модели буферизуется целиком (иначе не вырезать), keep-alive идёт
+    if esc_on or done_on:
         if not body.get("stream"):
             cur, hops = body, 0
             try:
@@ -395,7 +441,7 @@ async def proxy(full: str, request: Request):
                         absorb(r.json(), rec)
                     except Exception:
                         pass
-                    final, nxt = (r.content, None) if r.status_code >= 400 else decide(r.content, False, cur)
+                    final, nxt = (r.content, None) if r.status_code >= 400 else decide(r.content, False, cur, hops)
                     if final is not None or nxt is None or hops >= ECFG.get("max_hops", 2):
                         rec.update(status=r.status_code, sec=round(time.monotonic() - t0, 3), hops=hops, model=cur["model"]); JOURNAL.write(rec)
                         if final is None:
@@ -447,7 +493,7 @@ async def proxy(full: str, request: Request):
                         rec["note"] = raw.decode("utf-8", "replace")[:300]
                         yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode(); break
                     absorb_sse(raw)
-                    final, nxt = decide(raw, True, cur)
+                    final, nxt = decide(raw, True, cur, hops)
                     if final is not None:
                         rec["model"] = cur["model"]; yield final; break
                     if nxt is None or hops >= ECFG.get("max_hops", 2):

@@ -1,5 +1,5 @@
 #!/bin/bash
-# N4: run_n4.sh <набор> <smoke|main|gen-hard a,b,c>  — счётчик :8090 + сетка агентов + отчёт. Продолжает с места обрыва.
+# N4: run_n4.sh <набор> <smoke|main|gen-hard a,b,c>  — счётчик :8089 + сетка агентов + отчёт. Продолжает с места обрыва.
 source ~/fujion/bench/lib.sh; models-up >/dev/null || exit 1
 export PATH=~/.local/bin:$PATH
 N=$1; shift; R=$B/results/$N; mkdir -p $R
@@ -7,8 +7,8 @@ sed -i 's/\r$//' ~/fujion/models/llama-swap.yaml $B/*.py
 systemctl is-active -q llama-swap || sudo -n systemctl start llama-swap
 [ -f $R/grid.json ] || python3 $B/make_grid.py "$@" > $R/grid.json
 pkill -f "bench/meter.py" 2>/dev/null; sleep 1
-METER_LOGDIR=$R/meter python3 $B/meter.py 8090 > $R/meter.out 2>&1 & MP=$!
-sleep 2; curl -sf 127.0.0.1:8090/_stats >/dev/null || { echo "счётчик не поднялся"; cat $R/meter.out; exit 1; }
+METER_LOGDIR=$R/meter python3 $B/meter.py 8089 > $R/meter.out 2>&1 & MP=$!
+sleep 2; curl -sf 127.0.0.1:8089/_stats >/dev/null || { echo "счётчик не поднялся"; cat $R/meter.out; exit 1; }
 # версии для manifest (повторяемость baseline)
 python3 - $R <<'PY'
 import json, subprocess, sys, hashlib, glob, os

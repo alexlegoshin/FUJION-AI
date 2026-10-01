@@ -149,15 +149,32 @@ class Escalation:
                                                tried=[], floor=(0, 0), esc_early=0))
 
     def ladder(self, base):
-        return [{"model": base, "think": False}] + [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
+        """ladder_kind (политики, 01.10): full — усилие, потом модель; model_only — только смена модели (как LiteLLM);
+        effort_only — только рассуждение той же модели (как Ares)"""
+        rungs = [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
+        kind = self.cfg.get("ladder_kind", "full")
+        if kind == "model_only":
+            seen, out = set(), []
+            for x in rungs:
+                if x["model"] != base and x["model"] not in seen:
+                    seen.add(x["model"]); out.append({"model": x["model"], "think": False})
+            rungs = out
+        elif kind == "effort_only":
+            rungs = [x for x in rungs if x["model"] == base]
+        return [{"model": base, "think": False}] + rungs
 
     def step(self, session, turn, turn_new, base_model, tool_errors, delta_calls, last_call_hash):
         """учесть запрос хода; вернуть (ступень, причина подъёма или None)"""
         s = self.state(session)
         now = time.time()
+        scope = self.cfg.get("scope", "turn")   # на чём держится достигнутая ступень: turn (+память провала) | session | request
+        if scope == "request":
+            s["rung"] = 0
         if s["turn"] != turn:                                  # новый ход
             floor_rung, floor_ts = s["floor"]
-            keep = floor_rung if now - floor_ts <= self.cfg.get("memory_s", 1800) else 0
+            keep = floor_rung if (scope == "session" or now - floor_ts <= self.cfg.get("memory_s", 1800)) else 0
+            if scope == "request":
+                keep = 0
             s.update(turn=turn, base=s["base"] if keep and s["base"] else base_model, rung=keep, attempts=[], rep=0, requests=0, tried=[], esc_early=0)
         s["requests"] += 1
         s["attempts"] += [1] * tool_errors + [0] * max(0, delta_calls - tool_errors)

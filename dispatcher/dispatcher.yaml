@@ -61,6 +61,25 @@ escalation:
     gen:       [{model: gen, think: true}]
   think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
 
+# Политики (01.10, эксперимент по статье): все варианты — флагами в ОДНОМ коде. Выбор: env DISPATCHER_POLICY > name.
+# passive — только журнал (модель как просил клиент, без эскалации и проверок): копим реальные сессии для H1 (границы ходов).
+# Флаги: escalation (вкл/выкл), ladder full|model_only|effort_only, scope turn|session|request (на чём держится ступень),
+# give_up earned|free|none (инструмент escalate), done_check off|tests|review|tests+review (видит ТОЛЬКО переписку),
+# guard (уступка Windows и «влезет ли»; авария relief — всегда), route_scope request|turn (auto: модель на запрос или на ход).
+# Для сравнения политик агенты должны просить модель "auto", иначе route_scope ничего не меняет.
+policy:
+  name: passive
+  presets:
+    passive: {passive: true}
+    P0: {escalation: false, route_scope: request}                                   # без состояния
+    P1: {scope: session, give_up: none, route_scope: turn}                          # закрепление за сессией (как SAAR)
+    P2: {escalation: false, route_scope: turn}                                      # модель за задачей (как TRACE-Router)
+    P3: {ladder: model_only, give_up: none, route_scope: turn}                      # только смена модели по застреванию (как LiteLLM)
+    P4: {ladder: effort_only, give_up: none, route_scope: turn}                     # только рост усилия (как Ares)
+    P5: {ladder: full, give_up: earned, route_scope: turn}                          # FUJION: лестница + заработанный отказ
+    P6: {ladder: full, give_up: earned, route_scope: turn, done_check: tests+review}   # FUJION + проверка «готово»
+    P7: {escalation: false, route_scope: turn, done_check: tests+review}            # P2 + проверка «готово»: вклад проверки отдельно
+
 # Оценка задачи как совет (ТЗ §5, B3): только новый ход, только если загружен профиль с ≥ 2 слотами (второй слот),
 # в фоне, в журнал (таблица advice). На маршрут пока НЕ влияет — сначала замерить предсказательную силу (AUC) по журналу.
 triage:

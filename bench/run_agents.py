@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """run_agents.py — стенд N4: агент × модель × режим × задача × повтор (baseline v1, агенты «в стоке»).
   run_agents.py <набор> <сетка.json>    сетка: [{"agent","model","mode","task","rep"}...]  (порядок = порядок прогона)
-Каждая клетка: рабочая папка из seed → счётчик (meter :8090) начинает прогон с режимом → агент в bwrap (система ro,
+Каждая клетка: рабочая папка из seed → счётчик (meter :8089) начинает прогон с режимом → агент в bwrap (система ro,
 запись — рабочая папка и состояние агента, конфиг агента подменён стендовым с адресом :8090) → таймаут/зацикливание →
 скрытые тесты → строка в results/<набор>/runs.jsonl. Уже сделанные клетки пропускаются (продолжение после обрыва)."""
-import json, os, shutil, signal, subprocess, sys, time, urllib.request
+import hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.request
+from visible_check import visible
 
-HOME = "/home/phoenix"; B = f"{HOME}/fujion/bench"; METER = "http://127.0.0.1:8090"
+HOME = "/home/phoenix"; B = f"{HOME}/fujion/bench"
+METER = f"http://127.0.0.1:{os.environ.get('METER_PORT', '8089')}"   # 01.10: 8089 — :8090 отдан Диспетчеру (пассивный журнал)
 SAMPLING = {"nothink": {"chat_template_kwargs": {"enable_thinking": False}, "temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0, "presence_penalty": 1.5},
             "think": {"chat_template_kwargs": {"enable_thinking": True}, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0, "presence_penalty": 0}}
 STRIP = ["reasoning_effort", "reasoning", "thinking", "thinking_budget", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty"]
 TIMEOUT = {"gen": 1800}          # остальные — 600 с
+TASK_TIMEOUT = {"t5_parser": 1200}   # 01.10: на 600 с t5 обрывался в 11 прогонах из 14 — исход неизвестен (цензура), а не провал
 CTX = {"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}
 
 
@@ -20,7 +23,7 @@ def http(method, path, obj=None, timeout=10):
 
 
 def configs(cfgdir, model):
-    """Стендовые конфиги агентов: адрес — счётчик :8090, одна модель (та, что в клетке)."""
+    """Стендовые конфиги агентов: адрес — счётчик :8089, одна модель (та, что в клетке)."""
     os.makedirs(cfgdir, exist_ok=True)
     ctx = CTX.get(model, 65536)
     json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"bench/{model}", "small_model": f"bench/{model}",
@@ -107,7 +110,7 @@ def main():
             shutil.copytree(seed, W, dirs_exist_ok=True)
         prompt = open(f"{B}/tasks/{c['task']}/prompt.txt").read().strip()
         cfgdir = f"{R}/cfg/{c['model']}"; configs(cfgdir, c["model"])
-        tmo = TIMEOUT.get(c["model"], 600)
+        tmo = max(TIMEOUT.get(c["model"], 600), TASK_TIMEOUT.get(c["task"], 0))
         http("POST", "/_run", {"id": rid, "max_requests": 40, "max_repeats": 3, "force": SAMPLING[c["mode"]], "strip": STRIP})
         t0 = time.time(); why = "сам завершил"
         log = open(f"{W}/.agent.log", "w")
@@ -126,8 +129,14 @@ def main():
             p.wait()
         wall = round(time.time() - t0, 1); log.close()
         st = http("GET", "/_stats")
+        vis, vis_tail = visible(W)   # до скрытых тестов: что видел бы сам агент (его тесты в репозитории)
         ok, total, tail = hidden(W, c["task"])
-        rec = dict(cell=cell, run=rid, **c, rc=p.returncode, why=why, wall=wall, passed=ok, total=total, solved=total > 0 and ok == total,
+        solved = total > 0 and ok == total
+        # исход (01.10): таймаут без решения — цензура (не дали досчитать), а не провал; провал = ложное «готово» или застревание
+        outcome = "solved" if solved else ("censored" if why.startswith("таймаут") else ("false_done" if why == "сам завершил" else "stuck"))
+        rec = dict(cell=cell, run=rid, **c, rc=p.returncode, why=why, outcome=outcome, timeout=tmo, wall=wall, passed=ok, total=total, solved=solved,
+                   hidden_sha=hashlib.sha256(open(f"{B}/tasks/{c['task']}/hidden_test.py", "rb").read()).hexdigest()[:12],
+                   visible=vis, visible_tail=vis_tail,
                    requests=st["requests"], first_prompt=st["first_prompt_tokens"], max_prompt=st["max_prompt_tokens"], tools=st["tools_count"],
                    prompt_tokens=st["prompt_tokens"], cached_tokens=st["cached_tokens"], gen_tokens=st["gen_tokens"],
                    prefill_s=round(st["prompt_ms"] / 1000, 1), gen_s=round(st["gen_ms"] / 1000, 1), llm_s=round(st["wall_in_llm"], 1),
