@@ -1,0 +1,3 @@
+[{"agent": "opencode", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1},
+ {"agent": "claude", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1},
+ {"agent": "hermes", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1}]

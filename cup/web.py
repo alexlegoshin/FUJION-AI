@@ -82,6 +82,95 @@ async def unload():
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Диспетчер (01.10): консоль, сессии, лестница, оценки, консультант
+import httpx  # noqa: E402
+from fastapi.responses import StreamingResponse  # noqa: E402
+
+DISP = "http://127.0.0.1:8090"
+HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
+ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload"}
+
+
+@app.api_route("/api/d/{path:path}", methods=["GET", "POST"])
+async def disp(path: str, request: Request):
+    """прокси к служебному API Диспетчера (только перечисленные пути + consult/<id>)"""
+    if path not in ADMIN_OK and not (path.startswith("consult/") and path.split("/")[1].isdigit()):
+        return JSONResponse({"error": "нет такого"}, status_code=404)
+    try:
+        r = await HC.request(request.method, f"{DISP}/admin/{path}", params=dict(request.query_params),
+                             content=await request.body() or None, headers={"Content-Type": "application/json"}, timeout=120)
+        return JSONResponse(r.json(), status_code=r.status_code)
+    except Exception as e:
+        return JSONResponse({"error": f"Диспетчер недоступен: {e}"}, status_code=502)
+
+
+@app.post("/api/chat/{sid}")
+async def chat(sid: str, request: Request):
+    """консоль ЦУП → Диспетчер /a/cup/<sid>/v1 (поток SSE как есть): модель auto, эскалация — по кнопкам оценки"""
+    body = await request.json()
+    body.update(stream=True, model=body.get("model") or "auto")
+
+    async def gen():
+        try:
+            async with HC.stream("POST", f"{DISP}/a/cup/{sid}/v1/chat/completions", json=body) as r:
+                async for chunk in r.aiter_raw():
+                    yield chunk
+        except Exception as e:
+            yield ("data: " + json.dumps({"error": {"message": f"Диспетчер недоступен: {e}"}}, ensure_ascii=False) + "\n\n").encode()
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+import re  # noqa: E402
+import subprocess  # noqa: E402
+import yaml  # noqa: E402
+
+AGENT_NAMES = ("opencode", "hermes", "kimi", "prime", "claude")
+
+
+def agents_cfg():
+    return yaml.safe_load(open(os.path.join(HERE, "agents.yaml"), encoding="utf-8"))
+
+
+@app.post("/api/agent/suggest")
+async def agent_suggest(request: Request):
+    """подсказка агента по описанию задачи (cup/agents.yaml) — решает человек"""
+    text = ((await request.json()).get("text") or "").lower()
+    c = agents_cfg()
+    for r in c.get("rules") or []:
+        hit = next((w for w in r["words"] if w in text), None)
+        if hit:
+            return {"agent": r["agent"], "why": f"по слову «{hit}»", "agents": c["agents"]}
+    return {"agent": c.get("default", "claude"), "why": "по умолчанию", "agents": c["agents"]}
+
+
+@app.post("/api/agent/start")
+async def agent_start(request: Request):
+    """открыть окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> (проект — папка в E:\\Documents\\Agents)"""
+    j = await request.json()
+    a, p = j.get("agent"), (j.get("project") or "scratch").strip()
+    if a not in AGENT_NAMES or not re.fullmatch(r"[\w.\- ]{1,60}", p):
+        return JSONResponse({"error": "агент из списка, проект — имя папки (буквы, цифры, . _ -)"}, status_code=400)
+    cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", f"FUJION {a} · {p}", "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
+           "-u", "phoenix", "--", "bash", "-lc", f"cup agent {a} '{p}'; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
+    try:
+        subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"ok": True, "agent": a, "project": p}
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.get("/api/events")
+async def events():
+    async def gen():
+        try:
+            async with HC.stream("GET", f"{DISP}/admin/events", timeout=None) as r:
+                async for chunk in r.aiter_raw():
+                    yield chunk
+        except Exception:
+            yield b": dispatcher down\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CUP_PORT", 7000)), log_level="warning")

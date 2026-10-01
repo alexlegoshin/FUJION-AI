@@ -121,6 +121,8 @@ def apply_spec(body, spec, think_params, tried):
     if spec.get("think"):
         b["chat_template_kwargs"] = dict(b.get("chat_template_kwargs") or {}, enable_thinking=True)
         b.update(think_params or {})
+    elif "think" in spec:                       # ступень явно «быстро» (slim после core-думает) — рассуждение выключить
+        b["chat_template_kwargs"] = dict(b.get("chat_template_kwargs") or {}, enable_thinking=False)
     return b
 
 
@@ -148,11 +150,20 @@ class Escalation:
         return self.st.setdefault(session, dict(turn=None, base=None, rung=0, attempts=[], last_call=None, rep=0, requests=0,
                                                tried=[], floor=(0, 0), esc_early=0))
 
-    def ladder(self, base):
+    def ladder(self, base, aware=False):
         """ladder_kind (политики, 01.10): full — усилие, потом модель; model_only — только смена модели (как LiteLLM);
-        effort_only — только рассуждение той же модели (как Ares)"""
+        effort_only — только рассуждение той же модели (как Ares); full+agent — усилие → полнота агента → модель
+        (aware — Диспетчер умеет менять форму этого агента: core ↔ полный, dispatcher/shape.py)."""
         rungs = [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
         kind = self.cfg.get("ladder_kind", "full")
+        if kind == "full+agent" and aware:
+            return [{"model": base, "think": False, "agent": "core"}] + [dict(x, agent=x.get("agent", "full")) for x in rungs]
+        out, seen = [], {(base, False)}            # без формы агента: остаются только новые пары (модель, рассуждение)
+        for x in rungs:
+            x.pop("agent", None)
+            if (x["model"], x["think"]) not in seen:
+                seen.add((x["model"], x["think"])); out.append(x)
+        rungs = out
         if kind == "model_only":
             seen, out = set(), []
             for x in rungs:
@@ -175,7 +186,9 @@ class Escalation:
             keep = floor_rung if (scope == "session" or now - floor_ts <= self.cfg.get("memory_s", 1800)) else 0
             if scope == "request":
                 keep = 0
-            s.update(turn=turn, base=s["base"] if keep and s["base"] else base_model, rung=keep, attempts=[], rep=0, requests=0, tried=[], esc_early=0)
+            # с поднятой ступенью (память провала, оценка «не справилась») причины переходят в новый ход — модель их видит
+            s.update(turn=turn, base=s["base"] if keep and s["base"] else base_model, rung=keep, attempts=[], rep=0, requests=0,
+                     tried=s["tried"][-4:] if keep else [], esc_early=0)
         if s["base"] is None:                                  # ступень подняли до первого запроса (оценка человека)
             s["base"] = base_model
         s["requests"] += 1
@@ -214,7 +227,28 @@ class Escalation:
         s["tried"].append(why)
         return s["rung"]
 
-    def rung_spec(self, session):
+    def fit(self, model, need):
+        """модель, вмещающая need токенов: сама или более широкий профиль той же модели (переход вбок, не ступень):
+        omni-q6x2 → omni-q6 → omni-q4, omni-q4x2 → omni-q4. None — не влезает никуда."""
+        ctx, reserve = self.cfg.get("ctx") or {}, self.cfg.get("reserve", 8192)
+        for m in [model] + list((self.cfg.get("wider") or {}).get(model, [])):
+            if not ctx or m not in ctx or ctx[m] - reserve >= need:
+                return m
+        return None
+
+    def rung_spec(self, session, need=0):
+        """спецификация текущей ступени; ступени, чья модель не вмещает контекст (need), пропускаются с записью в tried"""
         s = self.state(session)
-        lad = self.ladder(s["base"])
-        return (lad[s["rung"]] if s["rung"] < len(lad) else None), len(lad)
+        lad = self.ladder(s["base"], s.get("aware", False))
+        while s["rung"] < len(lad):
+            spec = dict(lad[s["rung"]])
+            m = self.fit(spec["model"], need) if need else spec["model"]
+            if m:
+                if m != spec["model"]:
+                    spec["lateral"] = f"{spec['model']} → {m}: контекст ~{need // 1000}K"
+                spec["model"] = m
+                return spec, len(lad)
+            s["tried"].append(f"пропущена ступень {s['rung']}: {spec['model']} не вмещает ~{need // 1000}K")
+            s["rung"] += 1
+            s["floor"] = (s["rung"], time.time())
+        return None, len(lad)

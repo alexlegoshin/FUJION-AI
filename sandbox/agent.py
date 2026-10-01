@@ -14,19 +14,33 @@ HOME = "/home/phoenix"
 AGENTS_DIR = "/mnt/e/Documents/Agents"
 RW_ALWAYS = ["/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"]
 RO_INSIDE_RW = ["/mnt/e/Documents/Claude Code"]   # внутри разрешённого — только чтение (админ-скрипты, конфиги Claude)
-MODELS = {"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}
+MODELS = {"auto": 131072, "omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}   # auto — выбирает Диспетчер
 STATE = {"opencode": [f"{HOME}/.local/share/opencode", f"{HOME}/.cache/opencode", f"{HOME}/.local/state/opencode", f"{HOME}/.config/opencode"],
          "hermes": [f"{HOME}/.hermes"], "kimi": [f"{HOME}/.kimi-code"], "prime": [f"{HOME}/.prime"], "claude": [f"{HOME}/.claude", f"{HOME}/.claude.json"]}
 CMD = {"opencode": ["opencode"], "hermes": [f"{HOME}/fujion/agents/hermes-agent/.venv/bin/hermes", "chat"], "kimi": [f"{HOME}/.kimi-code/bin/kimi"],
        "prime": ["prime-agent", "--provider", "fujion"], "claude": ["claude"]}
 
 
+DISP = "http://127.0.0.1:8090"
+
+
 def base_url(agent, rid):
+    """-> (адрес, как, Диспетчер сам задаёт форму агента?)"""
     try:
-        urllib.request.urlopen("http://127.0.0.1:8090/admin/state", timeout=2)
-        return f"http://127.0.0.1:8090/a/{agent}/{rid}", "Диспетчер"
+        st = json.load(urllib.request.urlopen(f"{DISP}/admin/state", timeout=2))
+        return f"{DISP}/a/{agent}/{rid}", "Диспетчер", bool(st.get("shapes_agents"))
     except Exception:
-        return "http://127.0.0.1:8080", "llama-swap напрямую (Диспетчер не запущен)"
+        return "http://127.0.0.1:8080", "llama-swap напрямую (Диспетчер не запущен)", False
+
+
+def estimate(agent, rid, project):
+    """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает базу (Q6/Q4/двойные) и грузит её"""
+    try:
+        req = urllib.request.Request(f"{DISP}/admin/estimate", json.dumps({"agent": agent, "rid": rid, "project": project, "preload": True}).encode(),
+                                     {"Content-Type": "application/json"}, method="POST")
+        return json.load(urllib.request.urlopen(req, timeout=60))
+    except Exception:
+        return None
 
 
 def configs(cfgdir, url, default="omni-q6"):
@@ -94,10 +108,18 @@ def main():
     agent = a[0]; project = os.path.join(AGENTS_DIR, a[1] if len(a) > 1 else "scratch")
     os.makedirs(project, exist_ok=True)
     rid = secrets.token_hex(3)
-    url, how = base_url(agent, rid)
+    url, how, shapes = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
-    configs(cfgdir, url)
-    level = "stock" if "--stock" in sys.argv else ("core" if "--core" in sys.argv else "slim")
+    configs(cfgdir, url, default="auto" if how == "Диспетчер" else "omni-q6")
+    # Диспетчер с лестницей полноты сам задаёт форму агента (core → slim → full) — агент запускается как есть
+    level = "stock" if ("--stock" in sys.argv or (shapes and "--slim" not in sys.argv and "--core" not in sys.argv)) else \
+            ("core" if "--core" in sys.argv else "slim")
+    if how == "Диспетчер" and "--check" not in sys.argv:
+        e = estimate(agent, rid, project)
+        if e:
+            p = e.get("project") or {}
+            print(f"оценка: ~{e['need_tokens'] // 1000}K токенов ({p.get('files', 0)} файлов проекта) → {e['model']} — {e['why']}"
+                  + (" · загружается" if e.get("preloading") else ""))
     args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level)
     if "--check" in sys.argv:
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
@@ -110,7 +132,8 @@ def main():
         subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
-    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level}")
+    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level}"
+          + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else ""))
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 

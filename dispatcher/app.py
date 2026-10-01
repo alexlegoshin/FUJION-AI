@@ -46,6 +46,10 @@ class Journal:
             self.db.execute(f"INSERT INTO requests ({', '.join(self.COLS)}) VALUES ({', '.join('?' * len(self.COLS))})",
                             [rec.get(c) for c in self.COLS])
             self.db.commit()
+        try:
+            publish("request", {c: rec.get(c) for c in ("session", "turn", "agent", "model", "rule", "rung", "esc_why", "status", "sec", "note", "user_preview", "done_state")})
+        except NameError:
+            pass
 
     def write_advice(self, row):
         """B3: оценка-совет отдельной таблицей (ts, сессия, ход, модель, JSON-оценка, мс, ошибка, хэш сообщения)"""
@@ -85,6 +89,7 @@ GUARD = Guard(_gcfg, CFG["profiles"])
 TEST = os.environ.get("DISPATCHER_TEST") == "1"
 import escalation as E          # noqa: E402  (B5)
 import done_check as DC         # noqa: E402  (H4, 01.10)
+import shape as SH              # noqa: E402  (форма агента core ↔ полный, 01.10)
 
 
 def load_policy(cfg):
@@ -103,10 +108,51 @@ def load_policy(cfg):
 
 
 POL = load_policy(CFG)
-ECFG = dict(CFG.get("escalation") or {}, mode=POL["give_up"], ladder_kind=POL["ladder"], scope=POL["scope"])
+ECFG = dict(CFG.get("escalation") or {}, mode=POL["give_up"], ladder_kind=POL["ladder"], scope=POL["scope"],
+            ctx={p: v["ctx"] for p, v in CFG["profiles"].items()}, reserve=CFG.get("max_tokens_cap", 8192),
+            wider=CFG["route"].get("wider") or {})
 ESC = E.Escalation(ECFG)
 DONE = {}          # (сессия, ход) -> {"rejects": n, "reviewed": bool}
 PIN = {}           # (сессия, ход) -> модель (route_scope: turn — модель закреплена за ходом-задачей)
+# ---------------------------------------------------------------- ручная фиксация (§14): ЦУП → /admin/pin
+PINS_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "pins.json")
+try:
+    PINS = json.load(open(PINS_PATH))
+except Exception:
+    PINS = {}          # "global" | <сессия> -> {model, think, agent, until, scope}
+
+
+def active_pin(session):
+    """фиксация для сессии (своя важнее глобальной); просроченные снимаются"""
+    now = time.time()
+    for k in [k for k, v in PINS.items() if v.get("until") and v["until"] < now]:
+        PINS.pop(k, None)
+    return PINS.get(session) or PINS.get("global")
+
+
+def save_pins():
+    try:
+        json.dump(PINS, open(PINS_PATH, "w"), ensure_ascii=False)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- события для ЦУП (/admin/events, SSE)
+LISTENERS = set()
+
+
+def publish(kind, data):
+    ev = {"kind": kind, "ts": time.time(), **data}
+    for q in list(LISTENERS):
+        try:
+            q.put_nowait(ev)
+        except Exception:
+            pass
+
+
+from consult import Consults    # noqa: E402  (ночной консультант, 01.10)
+CONS = Consults(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]), CFG.get("consult"))
+LAST_AGENT = [0.0]                # время последнего запроса агента — консультант ночью ждёт тишины
 from triage import Triage       # noqa: E402  (B3)
 TRI = Triage(CFG.get("triage"), CFG["profiles"], os.path.dirname(os.path.abspath(__file__)))
 
@@ -122,12 +168,25 @@ async def unload_all():
         pass
 
 
+async def night_loop():
+    """ночной консультант: окно consult.night, тишина у агентов, Windows не просит память — по одному вопросу"""
+    cc = CFG.get("consult") or {}
+    while True:
+        await asyncio.sleep(cc.get("poll_s", 300))
+        try:
+            idle = time.time() - LAST_AGENT[0] >= cc.get("idle_min", 20) * 60
+            if CONS.in_night() and idle and not GUARD.yielding and GUARD.relief() is None and CONS.next_queued():
+                await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish)
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    task = None if TEST else asyncio.create_task(GUARD.poll_forever(unload_all))   # в тестах память подменяется через /admin/_fake_mem
+    tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop())]   # в тестах память — /admin/_fake_mem
     yield
-    if task:
-        task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app.router.lifespan_context = lifespan
@@ -202,7 +261,7 @@ class Refuse(Exception):
     """понятный ответ ассистента вместо ошибки (§10)"""
 
 
-async def route(model_req, est, client, service=None):
+async def route(model_req, est, client, service=None, session=None):
     R = CFG["route"]
     if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
         cur = await running_model()
@@ -219,12 +278,55 @@ async def route(model_req, est, client, service=None):
         return "free-qwen", "offline: по умолчанию"
     if est > R["refuse_tokens"]:
         raise Refuse(f"СТОП: запрос ~{est // 1000}K токенов — больше, чем влезает в любую модель ({R['refuse_tokens'] // 1000}K). Разбей задачу на части.")
-    if est > R["long_context_tokens"]:
-        return "omni-q4", f"длинный запрос ~{est // 1000}K → omni-q4"
     cur = await running_model()
     if cur in R.get("keep_loaded", []) and PROFILES[cur]["ctx"] - CFG["max_tokens_cap"] >= est:
         return cur, f"инерция: {cur} уже загружена"
-    return R["default"], "по умолчанию"
+    return choose_base(est, parallel_now(session))           # по контексту: Q6 / Q4, двойные — если параллельно
+
+
+# ---------------------------------------------------------------- начальный выбор модели до загрузки (01.10, идея Алексея)
+HINTS = {}                       # "агент:id адреса" -> {"model", "ts", "need"} — выбор estimate для сессии, маршрут auto берёт его
+SEEN = {}                        # сессия -> время последнего запроса агента (для «работают параллельно»)
+OVERHEAD = {"opencode": 4500, "hermes": 4900, "kimi": 7500, "prime": 1900, "claude": 3200, "cup": 600}   # промпт агента в core, замер 01.10
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", ".idea", ".mypy_cache"}
+MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".raw", ".cr2", ".nef", ".psd", ".ai", ".mp4", ".mov",
+         ".mkv", ".avi", ".webm", ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".iso",
+         ".exe", ".dll", ".so", ".bin", ".gguf", ".safetensors", ".pt", ".pth", ".onnx", ".pdf", ".docx", ".xlsx", ".pptx", ".ttf", ".otf",
+         ".woff", ".woff2", ".ico", ".db", ".sqlite", ".pyc", ".o", ".a", ".class", ".jar", ".vhdx"}
+
+
+def scan_project(root, limit_files=20000):
+    """текстовые файлы проекта (без медиа и служебных папок): число, байты, оценка токенов, самые большие"""
+    n, size, big = 0, 0, []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".")]
+        for fn in files:
+            if os.path.splitext(fn)[1].lower() in MEDIA:
+                continue
+            try:
+                s = os.path.getsize(os.path.join(d, fn))
+            except OSError:
+                continue
+            n += 1; size += s; big.append((s, os.path.relpath(os.path.join(d, fn), root)))
+            if n >= limit_files:
+                break
+    big.sort(reverse=True)
+    return {"files": n, "bytes": size, "tokens": int(size / CFG["route"].get("chars_per_token", 3.3)), "largest": [{"path": p, "kb": s // 1024} for s, p in big[:10]]}
+
+
+def parallel_now(session=None):
+    w = CFG["route"].get("parallel_window_s", 300)
+    return any(s != session and time.time() - t <= w for s, t in SEEN.items())
+
+
+def choose_base(need, parallel):
+    """база по контексту: двойные профили — если работают параллельно и слот вмещает; иначе Q6 → Q4"""
+    reserve = CFG.get("max_tokens_cap", 8192)
+    order = (["omni-q6x2", "omni-q4x2"] if parallel else []) + ["omni-q6", "omni-q4"]
+    for m in order:
+        if PROFILES[m]["ctx"] - reserve >= need:
+            return m, f"~{need // 1000}K → {m}" + (" (параллельно с другим агентом)" if m.endswith("x2") else "")
+    return "omni-q4", f"~{need // 1000}K больше окна любой модели → omni-q4, агент будет читать частями"
 
 
 def clamp_tokens(body):
@@ -261,6 +363,8 @@ def absorb(obj, rec):
 @app.get("/admin/state")
 async def admin_state():
     return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(), "policy": POL["name"],
+            "shapes_agents": POL["ladder"] == "full+agent" and POL["escalation"] and not POL["passive"], "pins": PINS,
+            "consult_running": CONS.running,
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
             "current": GUARD.current, "last": JOURNAL.tail(5)}
 
@@ -304,12 +408,158 @@ async def admin_rate(request: Request):
         else:
             ESC.state(session)["floor"] = (0, 0); effect = "память провала сброшена"
     JOURNAL.write_rating((time.time(), session, turn, verdict, (j.get("note") or "")[:500], rung_before, effect, POL["name"]))
+    publish("rating", {"session": session, "turn": turn, "verdict": verdict, "effect": effect})
     return {"ok": True, "session": session, "turn": turn, "verdict": verdict, "effect": effect}
 
 
 @app.get("/admin/ratings")
 async def admin_ratings(n: int = 100):
     return JOURNAL.ratings(min(n, 1000))
+
+
+@app.get("/admin/ladder")
+async def admin_ladder():
+    """ступени сессий для ЦУП: где каждая сессия на лестнице, что пробовали, какая следующая"""
+    out = {}
+    for s, st in ESC.st.items():
+        lad = ESC.ladder(st["base"], st.get("aware", False)) if st.get("base") else []
+        out[s] = {"rung": st["rung"], "base": st["base"], "turn": st["turn"], "tried": st["tried"], "aware": st.get("aware", False),
+                  "ladder": lad, "pin": active_pin(s)}
+    return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global")}
+
+
+@app.post("/admin/pin")
+async def admin_pin(request: Request):
+    """§14: {session | "global", model?, think?, agent? (core|full), ttl_s?} — фиксация; {..., "clear": true} — снять"""
+    j = await request.json()
+    key = j.get("session") or "global"
+    if j.get("clear"):
+        PINS.pop(key, None); save_pins(); publish("pin", {"session": key, "pin": None})
+        return {"ok": True, "cleared": key}
+    m = j.get("model")
+    if m and m not in PROFILES:
+        return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
+    if m and not PROFILES[m].get("agents", True):
+        return JSONResponse({"error": f"{m} — только для чата без сети"}, status_code=400)
+    if j.get("agent") not in (None, "core", "full"):
+        return JSONResponse({"error": "agent: core | full"}, status_code=400)
+    p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent"), "scope": key,
+         "until": time.time() + float(j["ttl_s"]) if j.get("ttl_s") else None}
+    PINS[key] = p; save_pins(); publish("pin", {"session": key, "pin": p})
+    return {"ok": True, "pin": p}
+
+
+@app.post("/admin/estimate")
+async def admin_estimate(request: Request):
+    """оценка ДО загрузки модели (ЦУП / cup agent): {message?, project?, agent?, rid?, parallel?, preload?}
+    -> длина сообщения + текстовые файлы проекта + промпт агента = верхняя оценка контекста -> база (Q6 / Q4 / двойные).
+    rid — id адреса /a/<агент>/<rid>/v1: выбор запоминается для сессии (маршрут auto). preload — сразу начать загрузку."""
+    j = await request.json()
+    agent, msg = j.get("agent") or "cup", j.get("message") or ""
+    proj = j.get("project")
+    scan = await asyncio.to_thread(scan_project, proj) if proj and os.path.isdir(proj) else None
+    msg_t = int(len(msg) / CFG["route"].get("chars_per_token", 3.3))
+    need = OVERHEAD.get(agent, 5000) + msg_t + (scan["tokens"] if scan else 0)
+    parallel = bool(j.get("parallel")) or parallel_now()
+    model, why = choose_base(need, parallel)
+    if j.get("rid"):
+        HINTS[f"{agent}:{j['rid']}"] = {"model": model, "ts": time.time(), "need": need}
+    loading = False
+    if j.get("preload") and model != await running_model():
+        ok, free = GUARD.fits(model, await running_model())
+        if ok:
+            async def _pre(m=model):
+                try:
+                    await GUARD.acquire(m, 600)
+                    try:
+                        await CLIENT.post(UP + "/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}, timeout=600)
+                    finally:
+                        await GUARD.release(m)
+                except Exception:
+                    pass
+            asyncio.create_task(_pre()); loading = True
+    res = {"need_tokens": need, "message_tokens": msg_t, "agent_prompt_tokens": OVERHEAD.get(agent, 5000), "project": scan,
+           "parallel": parallel, "model": model, "why": why, "preloading": loading,
+           "gen_reachable": need <= PROFILES["gen"]["ctx"] - CFG.get("max_tokens_cap", 8192)}
+    publish("estimate", {k: res[k] for k in ("need_tokens", "model", "why")})
+    return res
+
+
+@app.post("/admin/consult")
+async def admin_consult(request: Request):
+    """вопрос ночному консультанту: {project, question?, session?}. Без question — собирается из сессии: последнее сообщение
+    пользователя + что пробовали (ступени лестницы)."""
+    j = await request.json()
+    project = j.get("project")
+    if not project or not os.path.isdir(project):
+        return JSONResponse({"error": "project — существующая папка проекта (путь в WSL)"}, status_code=400)
+    q, s = (j.get("question") or "").strip(), j.get("session")
+    if not q and s:
+        rows = [r for r in JOURNAL.tail(1000) if r["session"] == s and r.get("user_preview")]
+        st = ESC.st.get(s) or {}
+        q = (f"Задача пользователя: {rows[0]['user_preview'] if rows else '(нет в журнале)'}\n"
+             f"Что пробовали агенты: {'; '.join(st.get('tried') or []) or 'нет данных'}.")
+    if not q:
+        return JSONResponse({"error": "нужен question или session"}, status_code=400)
+    cid = CONS.add(s, project, q)
+    publish("consult", {"id": cid, "status": "queued"})
+    return {"ok": True, "id": cid, "night": (CFG.get("consult") or {}).get("night", "01:00-08:00")}
+
+
+@app.get("/admin/consults")
+async def admin_consults(n: int = 50):
+    cc = CFG.get("consult") or {}
+    return {"running": CONS.running, "items": CONS.list(n), "night": cc.get("night", "01:00-08:00"), "in_night": CONS.in_night()}
+
+
+@app.get("/admin/consult/{cid}")
+async def admin_consult_get(cid: int):
+    c = CONS.get(cid)
+    if not c:
+        return JSONResponse({"error": "нет такой"}, status_code=404)
+    c["text"] = open(c["report"], encoding="utf-8").read() if c.get("report") and os.path.exists(c["report"]) else None
+    return c
+
+
+@app.post("/admin/consult/run")
+async def admin_consult_run(request: Request):
+    """запустить сейчас, не дожидаясь ночи (по кнопке в ЦУП): {id?} — конкретный или первый в очереди"""
+    j = await request.json() if (await request.body()) else {}
+    if CONS.running:
+        return JSONResponse({"error": f"уже идёт консультация {CONS.running}"}, status_code=409)
+    cid = j.get("id") or CONS.next_queued()
+    if not cid:
+        return JSONResponse({"error": "очередь пуста"}, status_code=400)
+    task = asyncio.create_task(CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish, cid=cid))
+    if j.get("wait"):           # для тестов
+        await task
+    return {"ok": True, "id": cid}
+
+
+@app.post("/admin/unload")
+async def admin_unload():
+    await unload_all(); publish("unload", {})
+    return {"ok": True}
+
+
+@app.get("/admin/events")
+async def admin_events():
+    """поток событий для ЦУП (SSE): запросы, оценки, фиксации, консультации"""
+    q: asyncio.Queue = asyncio.Queue(maxsize=500)
+    LISTENERS.add(q)
+
+    async def gen():
+        try:
+            yield b": FUJION events\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=15)
+                    yield ("data: " + json.dumps(ev, ensure_ascii=False) + "\n\n").encode()
+                except asyncio.TimeoutError:
+                    yield b": keep-alive\n\n"
+        finally:
+            LISTENERS.discard(q)
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 # ---------------------------------------------------------------- всё остальное
@@ -345,7 +595,7 @@ async def proxy(full: str, request: Request):
                user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500])
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid))
     try:
-        model, rule = await route(body.get("model"), est, client, rec.get("service"))
+        model, rule = await route(body.get("model"), est, client, rec.get("service"), rec.get("session"))
     except Blocked as e:
         rec.update(status=403, note=str(e), sec=0); JOURNAL.write(rec)
         return JSONResponse({"error": {"message": f"FUJION: {e}", "type": "forbidden"}}, status_code=403)
@@ -360,7 +610,16 @@ async def proxy(full: str, request: Request):
         return JSONResponse(stop_reply(text, anthropic, model))
 
     rec["policy"] = POL["name"]
-    agent_turn = client == "agent" and not rec.get("service") and bool(body.get("tools"))
+    if client == "agent" and agent != "cup" and not rec.get("service"):
+        LAST_AGENT[0] = SEEN[rec["session"]] = time.time()
+    # ---- выбор estimate до загрузки (ЦУП / cup agent) — для auto, пока контекст сессии не перерос его
+    hint = HINTS.get(f"{agent}:{sid}") if sid else None
+    if hint and (not body.get("model") or body.get("model") == "auto") and not rec.get("service"):
+        m = ESC.fit(hint["model"], est) or hint["model"]
+        model, rule = m, f"оценка до загрузки: {hint['model']}" + (f" → вбок {m}" if m != hint["model"] else "")
+    console = client == "agent" and agent == "cup"          # консоль ЦУП: /a/cup/<id>/v1 — без инструментов, эскалация по кнопкам
+    agent_turn = client == "agent" and not rec.get("service") and (bool(body.get("tools")) or console)
+    aware = SH.supported(agent) and bool(body.get("tools"))  # форму этого агента Диспетчер умеет менять (core ↔ полный)
     # ---- политика: модель закреплена за ходом-задачей (только для auto — заданную клиентом модель не трогаем)
     if POL["route_scope"] == "turn" and agent_turn and (not body.get("model") or body.get("model") == "auto"):
         key = (rec.get("session"), rec.get("turn"))
@@ -369,25 +628,50 @@ async def proxy(full: str, request: Request):
         PIN.setdefault(key, model)
     # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница (passive — только журнал)
     esc_on = agent_turn and POL["escalation"] and not POL["passive"]
-    done_on = agent_turn and POL["done_check"] != "off" and not POL["passive"]
-    orig = body
+    done_on = agent_turn and not console and POL["done_check"] != "off" and not POL["passive"]
+    pin = active_pin(rec.get("session")) if agent_turn else None
+    if pin:
+        esc_on = False                                       # фиксация в ЦУП выключает лестницу этой сессии
+    if esc_on and ESC.tool_enabled() and body.get("tools"):
+        E.inject_tool(body, anthropic)
+    raw_body = body                                          # после escalate, до ступени и формы агента
+
+    def build(spec, rung, tried):
+        """тело запроса для ступени: форма агента (core/полный) + модель/рассуждение + заметка «что пробовали»"""
+        b = raw_body
+        if spec.get("agent") and aware:
+            b = SH.shape(b, agent, anthropic, spec["agent"], keep=(E.ESC_NAME,))
+        if rung > 0:
+            b = E.apply_spec(b, spec, ECFG.get("think_params"), tried)
+            b = E.add_note(b, anthropic, f"[FUJION] Предыдущая попытка не удалась ({'; '.join(tried)}). Подойди к задаче иначе.")
+        elif spec.get("model") and spec["model"] != b.get("model"):    # ступень 0, переход вбок по контексту
+            b = dict(b, model=spec["model"])
+        return b
+
+    # ---- ручная фиксация (ЦУП, §14): модель / рассуждение / форма агента — лестница для этой сессии выключена
+    if pin:
+        spec = {"model": pin.get("model") or model, "think": bool(pin.get("think")), "agent": pin.get("agent")}
+        body = build(spec, 1 if (pin.get("model") or pin.get("think")) else 0, ["фиксация в ЦУП"])
+        model, rule = spec["model"], f"фиксация в ЦУП ({pin['scope']})"
+        rec.update(rung=None, esc_why="фиксация")
     if esc_on:
-        if ESC.tool_enabled():
-            E.inject_tool(body, anthropic)
         why = None
+        ESC.state(rec["session"])["aware"] = aware
         if not rec.get("retry"):
             _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0), E.last_call_hash(body))
-        spec, _n = ESC.rung_spec(rec["session"])
+        spec, _n = ESC.rung_spec(rec["session"], est)
         st = ESC.state(rec["session"])
         rec.update(rung=st["rung"], esc_why=why)
+        if spec and spec.get("lateral"):
+            rule += f" · вбок {spec['lateral']}"
         if spec is None:
-            return stop("СТОП: задача не поддаётся ни одной ступени (модели и рассуждение перепробованы). Нужна помощь человека. "
-                        f"Что было: {'; '.join(st['tried'])}.", "вершина лестницы")
+            return stop("СТОП: задача не поддаётся ни одной ступени (модели, рассуждение и полный агент перепробованы). Нужна помощь человека; "
+                        f"можно отправить вопрос ночному консультанту в ЦУП. Что было: {'; '.join(st['tried'])}.", "вершина лестницы")
+        body = build(spec, st["rung"], st["tried"])
+        model = spec["model"]
         if st["rung"] > 0:
-            body = E.apply_spec(body, spec, ECFG.get("think_params"), st["tried"])
-            body = E.add_note(body, anthropic, f"[FUJION] Предыдущая попытка застряла ({'; '.join(st['tried'])}). Подойди к задаче иначе.")
-            model, rule = spec["model"], rule + f" · эскалация: ступень {st['rung']}"
-        orig = body
+            rule += f" · эскалация: ступень {st['rung']}" + (f" ({spec['agent']})" if spec.get("agent") and aware else "")
+    orig = body
 
     # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
     age = GUARD.relief()
@@ -463,8 +747,8 @@ async def proxy(full: str, request: Request):
             rec.update(rung=s["rung"], esc_why="escalate от модели (заработано)")
             if spec is None:
                 return None, None
-            nb = E.add_note(E.apply_spec(orig, spec, ECFG.get("think_params"), s["tried"]), anthropic,
-                            f"[FUJION] Предыдущая попытка застряла ({'; '.join(s['tried'])}). Подойди к задаче иначе.")
+            nb = build(spec, s["rung"], s["tried"])
+            nb["model"] = spec["model"]
             clamp_tokens(nb)
             return None, nb
         s["esc_early"] += 1; rec["esc_early"] = (rec.get("esc_early") or 0) + 1

@@ -12,3 +12,5 @@ bench/results/prompts/
 # журнал Диспетчера (личное: начала сообщений)
 dispatcher/journal.db
 dispatcher/.venv/
+dispatcher/consults/
+dispatcher/pins.json

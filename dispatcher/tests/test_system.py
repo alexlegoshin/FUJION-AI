@@ -1,0 +1,182 @@
+"""Рабочая система 01.10: форма агента (core/slim/full), лестница из трёх осей + фильтр контекста, фиксация, оценка до
+загрузки, ночной консультант (только чтение), консоль ЦУП с эскалацией по кнопке."""
+import json, os, tempfile, unittest
+
+import httpx
+
+import tests.test_b1 as T1
+import escalation as E
+import shape as SH
+from consult import Jail
+
+TOOLS_OC = [{"type": "function", "function": {"name": n, "parameters": {"type": "object"}}} for n in ("bash", "read", "edit", "task", "todowrite", "skill")]
+LADDER = {"omni-q6": [{"model": "omni-q6", "think": True, "agent": "core"}, {"model": "omni-q6", "think": False, "agent": "slim"},
+                      {"model": "omni-q6", "think": True, "agent": "full"}, {"model": "gen", "think": False, "agent": "full"},
+                      {"model": "gen", "think": True, "agent": "full"}]}
+LADDER["omni-q6x2"] = [dict(x, model="omni-q6x2" if x["model"] == "omni-q6" else x["model"]) for x in LADDER["omni-q6"]]
+
+
+class Shape(unittest.TestCase):
+    BODY = {"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "system", "content": "You are opencode… <env>\n  Working directory: /p/x\n</env>"},
+                                                               {"role": "user", "content": "go"}]}
+
+    def names(self, b):
+        return [t["function"]["name"] for t in b["tools"]]
+
+    def test_core(self):
+        b = SH.shape(self.BODY, "opencode", False, "core", keep=("escalate",))
+        self.assertEqual(self.names(b), ["bash", "read", "edit"])
+        s = b["messages"][0]["content"]
+        self.assertIn("Work loop", s); self.assertNotIn("You are opencode", s); self.assertIn("Working directory: /p/x", s)
+        self.assertIn("Available skills:", s)
+
+    def test_slim_keeps_native_prompt(self):
+        b = SH.shape(self.BODY, "opencode", False, "slim")
+        self.assertEqual(self.names(b), ["bash", "read", "edit"])
+        self.assertTrue(b["messages"][0]["content"].startswith("You are opencode"))
+        self.assertIn("Available skills:", b["messages"][0]["content"])
+
+    def test_full_and_unknown_agent_untouched(self):
+        self.assertIs(SH.shape(self.BODY, "opencode", False, "full"), self.BODY)
+        self.assertIs(SH.shape(self.BODY, "cup", False, "core"), self.BODY)
+
+    def test_anthropic(self):
+        b = {"system": "You are Claude Code… Primary working directory: /w", "tools": [{"name": "Bash"}, {"name": "Agent"}, {"name": "escalate"}], "messages": []}
+        s = SH.shape(b, "claude", True, "core", keep=("escalate",))
+        self.assertEqual([t["name"] for t in s["tools"]], ["Bash", "escalate"])
+        self.assertIn("Working directory: /w", s["system"])
+
+    def test_stable_within_rung(self):   # кэш: одинаковый вход -> одинаковое начало промпта
+        a = SH.shape(self.BODY, "opencode", False, "core")["messages"][0]
+        b = SH.shape(self.BODY, "opencode", False, "core")["messages"][0]
+        self.assertEqual(a, b)
+
+
+class LadderSystem(unittest.TestCase):
+    def esc(self, **kw):
+        return E.Escalation(dict(ladder=LADDER, ladder_kind="full+agent", ctx={"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "gen": 65536},
+                                 wider={"omni-q6x2": ["omni-q6", "omni-q4"], "omni-q6": ["omni-q4"]}, reserve=8192, **kw))
+
+    def test_order_aware(self):
+        lad = self.esc().ladder("omni-q6", aware=True)
+        self.assertEqual([(x["model"], x["think"], x["agent"]) for x in lad],
+                         [("omni-q6", False, "core"), ("omni-q6", True, "core"), ("omni-q6", False, "slim"), ("omni-q6", True, "full"),
+                          ("gen", False, "full"), ("gen", True, "full")])
+
+    def test_not_aware_collapses(self):   # консоль / агент без формы — только новые пары (модель, рассуждение)
+        lad = self.esc().ladder("omni-q6", aware=False)
+        self.assertEqual([(x["model"], x["think"]) for x in lad], [("omni-q6", False), ("omni-q6", True), ("gen", False), ("gen", True)])
+
+    def test_context_skips_gen_and_goes_lateral(self):
+        es = self.esc()
+        es.step("s", "t", True, "omni-q6x2", 0, 0, None)
+        es.state("s")["aware"] = True
+        spec, _ = es.rung_spec("s", 90000)               # 90K не влезает в слот 64K → вбок на omni-q6
+        self.assertEqual(spec["model"], "omni-q6"); self.assertIn("lateral", spec)
+        es.state("s")["rung"] = 4                         # ступень генералиста (64K) — 90K не влезает: пропуск
+        spec, _ = es.rung_spec("s", 90000)
+        self.assertIsNone(spec)                           # и gen-думает тоже → вершина
+        self.assertTrue(any("пропущена" in x for x in es.state("s")["tried"]))
+
+
+def start(policy="fujion", **env):
+    os.environ["DISPATCHER_POLICY"] = policy
+    T1.B1.start()
+
+
+def stop():
+    for p in T1.B1.procs:
+        p.terminate(); p.wait()
+    T1.B1.procs = []
+    os.environ["DISPATCHER_POLICY"] = "legacy"
+
+
+def events_since(n0):
+    return [e for e in httpx.get(f"http://127.0.0.1:{T1.FP}/_events").json()[n0:] if e[0] == "start"]
+
+
+def n_events():
+    return len(httpx.get(f"http://127.0.0.1:{T1.FP}/_events").json())
+
+
+class Live(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        start("fujion")
+
+    @classmethod
+    def tearDownClass(cls):
+        stop()
+
+    def test_agent_core_at_rung0(self):
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/opencode/sh1/v1/chat/completions", timeout=30,
+                   json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "system", "content": "You are opencode"}, {"role": "user", "content": "x"}]})
+        st = events_since(n0)
+        self.assertEqual(st[0][3]["tools"], ["bash", "read", "edit", "escalate"])     # core: базовые + escalate
+
+    def test_console_escalates_by_button(self):
+        sid = "cup:c1"
+        httpx.post(f"{T1.U}/a/cup/c1/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "вопрос 1"}]}, timeout=30)
+        self.assertEqual(httpx.post(f"{T1.U}/admin/rate", json={"session": sid, "verdict": "bad"}).json()["effect"], "ступень 1")
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/cup/c1/v1/chat/completions", timeout=30,
+                   json={"model": "auto", "messages": [{"role": "user", "content": "вопрос 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "не то"}]})
+        self.assertTrue(events_since(n0)[0][3]["think"])                                # консоль: ступень 1 = рассуждение
+
+    def test_pin(self):
+        r = httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:pn1", "model": "gen", "think": True}).json()
+        self.assertEqual(r["pin"]["model"], "gen")
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/opencode/pn1/v1/chat/completions", json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        st = events_since(n0)
+        self.assertEqual((st[0][1], st[0][3]["think"]), ("gen", True))
+        self.assertNotIn("escalate", st[0][3]["tools"])                                   # фиксация выключает лестницу
+        self.assertEqual(httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:pn1", "clear": True}).json()["cleared"], "opencode:pn1")
+        self.assertEqual(httpx.post(f"{T1.U}/admin/pin", json={"model": "free-qwen"}).status_code, 400)
+
+    def test_estimate_and_hint(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "a.py"), "w").write("x = 1\n" * 50000)                       # ~300 КБ текста ≈ 90K токенов
+        open(os.path.join(d, "pic.png"), "wb").write(b"\0" * 5_000_000)                   # медиа не считается
+        os.makedirs(os.path.join(d, ".git")); open(os.path.join(d, ".git", "big"), "w").write("y" * 5_000_000)
+        e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "opencode", "rid": "es1", "project": d, "message": "сделай"}).json()
+        self.assertEqual(e["project"]["files"], 1)
+        self.assertEqual(e["model"], "omni-q6")                                            # ~95K → Q6 (≤ 120K)
+        self.assertFalse(e["gen_reachable"])
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/opencode/es1/v1/chat/completions", json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        self.assertEqual(events_since(n0)[0][1], "omni-q6")
+        e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "kimi", "message": "коротко", "parallel": True}).json()
+        self.assertEqual(e["model"], "omni-q6x2")                                          # параллельно и влезает в слот 64K
+
+    def test_consult_readonly(self):
+        d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
+        self.assertEqual(httpx.post(f"{T1.U}/admin/consult", json={"project": "/nonexistent"}).status_code, 400)
+        cid = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "почему не работает?"}).json()["id"]
+        httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid, "wait": True}, timeout=60)
+        c = httpx.get(f"{T1.U}/admin/consult/{cid}").json()
+        self.assertEqual(c["status"], "done"); self.assertEqual(c["steps"], 1)
+        self.assertIn("main.py", c["text"])                                               # монстр посмотрел папку
+        self.assertEqual(os.listdir(d), ["main.py"])                                      # и ничего не изменил
+
+    def test_ladder_view(self):
+        j = httpx.get(f"{T1.U}/admin/ladder").json()
+        self.assertEqual(j["policy"], "fujion")
+
+
+class JailTest(unittest.TestCase):
+    def test_escape_blocked(self):
+        d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "src")); open(os.path.join(d, "src", "a.txt"), "w").write("hello\nworld\n")
+        os.symlink("/etc", os.path.join(d, "out"))
+        j = Jail(d)
+        self.assertIn("a.txt", j.call("list_dir", '{"path": "src"}'))
+        self.assertIn("2: world", j.call("read_file", '{"path": "src/a.txt"}'))
+        self.assertIn("src/a.txt:2", j.call("grep", '{"pattern": "wor"}'))
+        for bad in ('{"path": "../"}', '{"path": "out/passwd"}', '{"path": "/etc/passwd"}'):
+            self.assertIn("вне папки", j.call("read_file", bad))
+        self.assertIn("нет инструмента", j.call("write_file", "{}"))
+
+
+if __name__ == "__main__":
+    unittest.main()

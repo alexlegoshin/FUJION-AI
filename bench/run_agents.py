@@ -15,6 +15,7 @@ SAMPLING = {"nothink": {"chat_template_kwargs": {"enable_thinking": False}, "tem
             "think": {"chat_template_kwargs": {"enable_thinking": True}, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0, "presence_penalty": 0}}
 STRIP = ["reasoning_effort", "reasoning", "thinking", "thinking_budget", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty"]
 TIMEOUT = {"gen": 1800}          # остальные — 600 с
+VIA_DISPATCHER = os.environ.get("METER_UPSTREAM_PORT") == "8090"   # счётчик шлёт в Диспетчер (run_n4.sh … с BENCH_VIA_DISPATCHER=1)
 TASK_TIMEOUT = {"t5_parser": 1200}   # 01.10: на 600 с t5 обрывался в 11 прогонах из 14 — исход неизвестен (цензура), а не провал
 CTX = {"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}
 
@@ -124,7 +125,11 @@ def main():
         prompt = open(f"{B}/tasks/{c['task']}/prompt.txt").read().strip()
         cfgdir = f"{R}/cfg/{c['model']}"; configs(cfgdir, c["model"])
         tmo = max(TIMEOUT.get(c["model"], 600), TASK_TIMEOUT.get(c["task"], 0))
-        http("POST", "/_run", {"id": rid, "max_requests": 40, "max_repeats": 3, "force": SAMPLING[c["mode"]], "strip": STRIP})
+        if VIA_DISPATCHER:   # 01.10: через Диспетчер — его адрес агента, пороги стенда мягче (лестница должна успеть сработать)
+            http("POST", "/_run", {"id": rid, "max_requests": 80, "max_repeats": 6, "force": SAMPLING[c["mode"]], "strip": STRIP,
+                                   "prefix": f"/a/{c['agent']}/b{int(time.time()) % 1000000}"})
+        else:
+            http("POST", "/_run", {"id": rid, "max_requests": 40, "max_repeats": 3, "force": SAMPLING[c["mode"]], "strip": STRIP})
         t0 = time.time(); why = "сам завершил"
         log = open(f"{W}/.agent.log", "w")
         p = subprocess.Popen(agent_cmd(c["agent"], c["model"], prompt, W, cfgdir, tmo, prof), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)

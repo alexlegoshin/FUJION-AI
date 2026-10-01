@@ -53,12 +53,17 @@ escalation:
   turn_budget_requests: 40
   memory_s: 1800              # память провала: новый ход сессии не ниже достигнутой ступени
   max_hops: 2                 # внутренних повторов на один запрос агента («рано» / подъём)
-  ladder:                     # ступени ПОСЛЕ базовой (база = модель, выбранная маршрутом)
-    omni-q6:   [{model: omni-q6, think: true}, {model: gen, think: false}, {model: gen, think: true}]
-    omni-q6x2: [{model: omni-q6x2, think: true}, {model: gen, think: false}, {model: gen, think: true}]
-    omni-q4:   [{model: omni-q4, think: true}, {model: gen, think: false}, {model: gen, think: true}]
-    omni-q4x2: [{model: omni-q4x2, think: true}, {model: gen, think: false}, {model: gen, think: true}]
-    gen:       [{model: gen, think: true}]
+  # Ступени ПОСЛЕ базовой (база = модель по контексту: Q6 или Q4; ступень 0 = база · быстро · core). Три оси (01.10):
+  # усилие (быстро → рассуждение; почти даром) → полнота агента (core → slim → full; перечитать контекст) → модель
+  # (генералист; загрузка + перечитать). Контекст — фильтр: ступень, чья модель не вмещает текущий контекст, пропускается
+  # (генералист — 64K). Для политик без формы агента (P0–P7) ступени, отличающиеся только agent, сливаются — лестница прежняя.
+  # Порядок (Алексей 01.10): core быстро → core думает → slim быстро → full сразу думает → генералист быстро → генералист думает.
+  ladder:
+    omni-q6:   [{model: omni-q6, think: true, agent: core}, {model: omni-q6, think: false, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q6x2: [{model: omni-q6x2, think: true, agent: core}, {model: omni-q6x2, think: false, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    gen:       [{model: gen, think: true, agent: core}, {model: gen, think: false, agent: slim}, {model: gen, think: true, agent: full}]
   think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
 
 # Политики (01.10, эксперимент по статье): все варианты — флагами в ОДНОМ коде. Выбор: env DISPATCHER_POLICY > name.
@@ -68,8 +73,11 @@ escalation:
 # guard (уступка Windows и «влезет ли»; авария relief — всегда), route_scope request|turn (auto: модель на запрос или на ход).
 # Для сравнения политик агенты должны просить модель "auto", иначе route_scope ничего не меняет.
 policy:
-  name: passive
+  name: fujion          # 01.10: рабочая система (журнал сессий для H1 пишется при любой политике)
   presets:
+    # рабочая: три оси (усилие → полнота агента → модель), контекст — фильтр, заработанный отказ, проверка «готово»,
+    # оценки человека (кнопки ЦУП). Агенты запускаются как есть (cup agent видит shapes_agents) — форму задаёт Диспетчер.
+    fujion: {ladder: full+agent, give_up: earned, route_scope: turn, done_check: tests+review}
     passive: {passive: true}
     P0: {escalation: false, route_scope: request}                                   # без состояния
     P1: {scope: session, give_up: none, route_scope: turn}                          # закрепление за сессией (как SAAR)
@@ -79,6 +87,16 @@ policy:
     P5: {ladder: full, give_up: earned, route_scope: turn}                          # FUJION: лестница + заработанный отказ
     P6: {ladder: full, give_up: earned, route_scope: turn, done_check: tests+review}   # FUJION + проверка «готово»
     P7: {escalation: false, route_scope: turn, done_check: tests+review}            # P2 + проверка «готово»: вклад проверки отдельно
+
+# Ночной консультант (решение Алексея 01.10): монстр отвечает на вопросы из очереди ночью, только смотрит файлы проекта
+consult:
+  model: monster
+  night: "01:00-08:00"        # окно; вне окна — только кнопкой «Сейчас» в ЦУП
+  idle_min: 20                # агенты молчат столько минут
+  poll_s: 300
+  max_steps: 8                # просмотров файлов (list_dir / read_file / grep), потом итог без инструментов
+  max_tokens: 2048            # итог: при 5–10 с на токен это 3–6 ч — ровно одна ночь
+  queue_timeout_s: 3600
 
 # Оценка задачи как совет (ТЗ §5, B3): только новый ход, только если загружен профиль с ≥ 2 слотами (второй слот),
 # в фоне, в журнал (таблица advice). На маршрут пока НЕ влияет — сначала замерить предсказательную силу (AUC) по журналу.
@@ -109,6 +127,9 @@ adapters:
 route:
   default: omni-q6
   long_context_tokens: 120000     # запрос длиннее -> omni-q4 (1×160K)
+  # переход вбок, когда контекст перерос слот (не ступень лестницы): двойные -> одинарные -> Q4
+  wider: {omni-q6x2: [omni-q6, omni-q4], omni-q4x2: [omni-q4], omni-q6: [omni-q4]}
+  parallel_window_s: 300          # «работают параллельно»: другая сессия агента слала запросы за последние N с
   refuse_tokens: 150000           # длиннее -> честный отказ «разбей задачу»
   keep_loaded: [omni-q6, omni-q4, omni-q6x2, omni-q4x2]   # инерция: уже загружена и влезает -> она
   chars_per_token: 3.3            # грубая оценка размера запроса без /tokenize

@@ -11,7 +11,7 @@
 import hashlib, http.client, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-UP = ("127.0.0.1", 8080)
+UP = ("127.0.0.1", int(os.environ.get("METER_UPSTREAM_PORT", 8080)))   # 8090 — через Диспетчер (прогон задаёт prefix /a/<агент>/<id>)
 LOGDIR = os.environ.get("METER_LOGDIR", "/home/phoenix/fujion/bench/results/meter")
 LOCK = threading.Lock()
 RUN = {"id": "idle", "max_requests": 10**9, "max_repeats": 10**9}
@@ -118,7 +118,7 @@ class H(BaseHTTPRequestHandler):
             cfg = json.loads(raw or b"{}")
             with LOCK:
                 RUN.update(id=cfg["id"], max_requests=cfg.get("max_requests", 40), max_repeats=cfg.get("max_repeats", 3),
-                           force=cfg.get("force") or {}, strip=cfg.get("strip") or [])
+                           force=cfg.get("force") or {}, strip=cfg.get("strip") or [], prefix=cfg.get("prefix") or "")
                 STATS[cfg["id"]] = new_stats(cfg["id"])
             return self._json(200, {"ok": True, "run": RUN})
         self._proxy(raw)
@@ -194,7 +194,7 @@ class H(BaseHTTPRequestHandler):
         try:
             c = http.client.HTTPConnection(*UP, timeout=3600)
             hdrs = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection", "accept-encoding")}
-            c.request(self.command, self.path, body=raw if raw else None, headers=hdrs)
+            c.request(self.command, RUN.get("prefix", "") + self.path, body=raw if raw else None, headers=hdrs)
             r = c.getresponse()
             self.send_response(r.status)
             ctype = r.getheader("Content-Type", "")

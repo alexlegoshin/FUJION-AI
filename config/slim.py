@@ -29,6 +29,17 @@ BASE = {
 }
 
 
+# точные имена инструментов базового набора в запросах агентов — для Диспетчера: он сам урезает запрос полного агента
+# до core на нижних ступенях лестницы (dispatcher/shape.py), агент при этом запущен как есть (stock)
+BASE_TOOLS = {
+    "opencode": {"bash", "read", "edit", "write", "grep", "glob", "webfetch"},
+    "claude": {"Bash", "Read", "Edit", "Write", "WebFetch", "Glob", "Grep"},
+    "kimi": {"Read", "Write", "Edit", "Bash", "Grep", "Glob", "FetchURL"},
+    "hermes": {"terminal", "process", "read_file", "write_file", "patch", "search_files", "web_search", "web_extract"},
+    "prime": {"ipython"},
+}
+
+
 def rule(agent):
     return open(os.path.join(SKILLS, f"RULE-{SKILL_DIR.get(agent, agent)}.md"), encoding="utf-8").read()
 
