@@ -67,6 +67,19 @@ def render_transcript(t, res_cap=600):
     return "\n".join(out)
 
 
+def fit_budget(msgs, budget):
+    """окно монстра 16K: когда история длиннее бюджета (символы, ~3.3 на токен + запас на ответ 2K), старые результаты
+    инструментов ужимаются до 400 символов — от самых старых; вопрос и выжимка сессии не трогаются"""
+    size = lambda: sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or "")) for m in msgs)
+    for m in msgs:
+        if size() <= budget:
+            return
+        c = str(m.get("content") or "")
+        if m.get("role") == "tool" and len(c) > 400:
+            m["content"] = (c[:400] + f"\n… (сокращено, было {len(c)} символов — окно консультанта 16K; при нужде прочитай уже"
+                            " конкретные строки)")
+
+
 def brief(t, tried=None):
     """короткий контекст для вопроса (у монстра 16K): задача человека, последние шаги агента, что пробовали; полное — инструментом"""
     users = [x for x in (_text(m.get("content")) for m in t.get("messages") or [] if m.get("role") == "user") if x]
@@ -273,6 +286,7 @@ class Consults:
             await acquire(model, self.cfg.get("queue_timeout_s", 3600))
             try:
                 while True:
+                    fit_budget(msgs, self.cfg.get("ctx_chars", 34000))
                     last = steps >= self.cfg.get("max_steps", 8)
                     body = {"model": model, "messages": msgs, "max_tokens": self.cfg.get("max_tokens", 2048), "temperature": 0.3, "stream": False}
                     if not last:

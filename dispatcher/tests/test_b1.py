@@ -85,16 +85,17 @@ class B1(unittest.TestCase):
 
     # ---- маршрут auto (B1: правила)
     def test_auto_default(self):
-        self.chat(model="auto"); self.assertEqual(self.last()["model"], "omni-q6")
+        self.chat(model="auto"); self.assertEqual(self.last()["model"], "omni-q4")     # 01.10 вечер: старт — Q4
 
     def test_auto_long_context(self):
         self.chat(model="auto", messages=[{"role": "user", "content": "я" * 420000}])
         self.assertEqual(self.last()["model"], "omni-q4")
 
     def test_auto_refuse(self):
+        # агенту — стандартная ошибка переполнения (сожмёт историю сам), не «СТОП» (01.10 вечер)
         r = self.chat(model="auto", messages=[{"role": "user", "content": "я" * 600000}])
-        self.assertEqual(r.status_code, 200)
-        self.assertIn("СТОП", r.json()["choices"][0]["message"]["content"])
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error"]["code"], "context_length_exceeded")
 
     # ---- изоляция моделей без цензуры (§12)
     def test_free_forbidden_for_agents(self):

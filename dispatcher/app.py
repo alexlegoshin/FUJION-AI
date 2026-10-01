@@ -426,6 +426,7 @@ async def step_prelude(step_id, model, user, prev, project):
         return
     j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, (CFG.get("steps") or {}).get("triage_timeout_s", 120))
     STEPS.set_triage(step_id, j, model, ms, err)
+    STEPS.update(step_id, ts_start=time.time())       # время шага — без оценки (она отдельно: triage_ms)
     publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
 
 
@@ -449,12 +450,34 @@ class Refuse(Exception):
     """понятный ответ ассистента вместо ошибки (§10)"""
 
 
+class Overflow(Exception):
+    """контекст не влезает — СТАНДАРТНАЯ ошибка переполнения (01.10 вечер): агенты на неё сами сжимают историю
+    (opencode — code context_length_exceeded, claude-code — «prompt is too long», hermes/kimi — «maximum context length»).
+    Сжимать за агента Диспетчер не берётся: все пятеро умеют сами, ему — только не мешать и вовремя сказать."""
+    def __init__(self, need, limit):
+        super().__init__(f"~{need // 1000}K > {limit // 1000}K")
+        self.need, self.limit = need, limit
+
+
+def overflow_reply(anthropic, need, limit):
+    if anthropic:
+        return JSONResponse({"type": "error", "error": {"type": "invalid_request_error",
+                                                        "message": f"prompt is too long: {need} tokens > {limit} maximum"}}, status_code=400)
+    return JSONResponse({"error": {"message": f"This model's maximum context length is {limit} tokens. However, your messages resulted in "
+                                              f"{need} tokens (prompt is too long). Please reduce the length of the messages.",
+                                   "type": "invalid_request_error", "code": "context_length_exceeded"}}, status_code=400)
+
+
 async def route(model_req, est, client, service=None, session=None):
     R = CFG["route"]
     if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
         cur = await running_model()
-        if cur and PROFILES.get(cur, {}).get("agents", True):
+        fits = cur and PROFILES.get(cur, {}).get("ctx", 0) - CFG["max_tokens_cap"] >= est
+        if cur and PROFILES.get(cur, {}).get("agents", True) and (fits or service != "compaction"):
             return cur, f"служебный ({service}): уже загружена {cur}"
+        if service == "compaction":       # сжатие истории — вся история целиком: в модель, которая её вмещает (Q4 160K)
+            m, why = choose_base(est, False)
+            return m, f"сжатие истории: {why}"
     if model_req and model_req != "auto":
         prof = PROFILES.get(model_req)
         if client == "offline" and not (prof and prof.get("uncensored")):
@@ -465,6 +488,8 @@ async def route(model_req, est, client, service=None, session=None):
     if client == "offline":
         return "free-qwen", "offline: по умолчанию"
     if est > R["refuse_tokens"]:
+        if client == "agent":            # агент сожмёт историю сам по стандартной ошибке
+            raise Overflow(est, R["refuse_tokens"])
         raise Refuse(f"СТОП: запрос ~{est // 1000}K токенов — больше, чем влезает в любую модель ({R['refuse_tokens'] // 1000}K). Разбей задачу на части.")
     cur = await running_model()
     if cur in R.get("keep_loaded", []) and PROFILES[cur]["ctx"] - CFG["max_tokens_cap"] >= est:
@@ -509,9 +534,11 @@ def parallel_now(session=None):
 
 
 def choose_base(need, parallel):
-    """база по контексту: двойные профили — если работают параллельно и слот вмещает; иначе Q6 → Q4"""
+    """база по контексту: двойные профили — если работают параллельно и слот вмещает; порядок — route.start_order
+    (01.10 вечер: старт с Q4, Q6 — ступень эскалации; было Q6 → Q4)"""
     reserve = CFG.get("max_tokens_cap", 8192)
-    order = (["omni-q6x2", "omni-q4x2"] if parallel else []) + ["omni-q6", "omni-q4"]
+    R = CFG["route"]
+    order = list(R.get("start_order_parallel") or ["omni-q6x2", "omni-q4x2", "omni-q6", "omni-q4"]) if parallel else list(R.get("start_order") or ["omni-q6", "omni-q4"])
     for m in order:
         if PROFILES[m]["ctx"] - reserve >= need:
             return m, f"~{need // 1000}K → {m}" + (" (параллельно с другим агентом)" if m.endswith("x2") else "")
@@ -717,13 +744,16 @@ async def admin_step_rate(request: Request):
     score, cx = j.get("score"), j.get("complexity")
     if score is not None and score not in ST.SCORES or cx is not None and not (isinstance(cx, int) and 1 <= cx <= 10):
         return JSONResponse({"error": "score 1–7, complexity 1–10"}, status_code=400)
+    s = s or step.get("session")
+    # 01.10 вечер (Алексей): оценка шага — только ДО следующего шага; написал агенту новое сообщение — шаг закрыт, пусто = NaN
+    if step["kind"] == "agent" and STEP_OF.get(step.get("session")) != sid:
+        return JSONResponse({"error": "шаг закрыт: оценивать можно до следующего сообщения агенту"}, status_code=409)
     STEPS.rate(sid, score, cx, j.get("note"))
     effect = "записано"
-    s = s or step.get("session")
     live = step["kind"] == "agent" and s and STEP_OF.get(s) == sid      # эскалация — только по текущему шагу
     if score is not None and live and SETTINGS["mode"] == "auto" and not POL["passive"] and POL["escalation"] and s in ESC.st:
         if score <= 3:
-            ESC.up(s, f"оценка человека: {ST.SCORES[score]}"); effect = f"ступень {ESC.state(s)['rung']}"
+            ESC.up(s, "человека не устроил результат"); effect = f"ступень {ESC.state(s)['rung']}"   # без баллов — модели они ни к чему
         else:
             ESC.state(s)["floor"] = (0, 0); effect = "записано, память провала сброшена"
     if score is not None:      # и в общую таблицу оценок (совместимость: good/ok/bad)
@@ -743,7 +773,10 @@ async def admin_steps(session: str = "", addr: str = "", n: int = 100):
     """шаги сессии (или цепочки адресов «Продолжить» через запятую) — новые сверху"""
     addrs = [a for a in addr.split(",") if a]
     sessions = {session} | {s for s, a in ADDR.items() if a in addrs}
-    return STEPS.list(sessions, addrs, min(n, 1000))
+    rows = STEPS.list(sessions, addrs, min(n, 1000))
+    for r in rows:      # open — шаг ещё можно оценить (текущий шаг сессии; консультант — всегда)
+        r["open"] = r["kind"] == "consult" or STEP_OF.get(r["session"]) == r["id"]
+    return rows
 
 
 @app.get("/admin/steps.csv")
@@ -1021,6 +1054,9 @@ async def proxy(full: str, request: Request):
     except Refuse as e:
         rec.update(status=200, note=str(e), sec=0, rule="отказ"); JOURNAL.write(rec)
         return JSONResponse(stop_reply(str(e), anthropic, body.get("model")))
+    except Overflow as e:
+        rec.update(status=400, note=f"переполнение {e} — агенту стандартная ошибка, сжимает сам", sec=0, rule="переполнение"); JOURNAL.write(rec)
+        return overflow_reply(anthropic, e.need, e.limit)
     # ---- ответ «СТОП» (не 503 — агенты повторяют в цикле; ТЗ §10)
     def stop(text, note):
         rec.update(status=200, note=note, sec=0, model=model, rule=rule); JOURNAL.write(rec)
@@ -1068,7 +1104,10 @@ async def proxy(full: str, request: Request):
             b = SH.shape(b, agent, anthropic, spec["agent"], keep=(E.ESC_NAME,))
         if rung > 0:
             b = E.apply_spec(b, spec, ECFG.get("think_params"), tried)
-            b = E.add_note(b, anthropic, f"[FUJION] Предыдущая попытка не удалась ({'; '.join(tried)}). Подойди к задаче иначе.")
+            # заметка модели — только о настоящих неудачах (застревание, escalate, «плохо» человека); оценки шага, типы,
+            # сложность и выбор ступени человеком модели не видит (01.10 вечер)
+            if tried:
+                b = E.add_note(b, anthropic, f"[FUJION] Предыдущая попытка не удалась ({'; '.join(tried)}). Подойди к задаче иначе.")
         elif spec.get("model") and spec["model"] != b.get("model"):    # ступень 0, переход вбок по контексту
             b = dict(b, model=spec["model"])
         return b
@@ -1086,11 +1125,21 @@ async def proxy(full: str, request: Request):
         if not rec.get("retry"):
             _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0),
                               E.last_call_hash(body), manual=manual)
-        spec, _n = ESC.rung_spec(rec["session"], est)
         st = ESC.state(rec["session"])
+        r0, nt0, fl0 = st["rung"], len(st["tried"]), st["floor"]
+        spec, _n = ESC.rung_spec(rec["session"], est)
         rec.update(rung=st["rung"], esc_why=why)
         if spec and spec.get("lateral"):
             rule += f" · вбок {spec['lateral']}"
+        if spec is None and any("не вмещает" in t for t in st["tried"][nt0:]) and not console:
+            # все оставшиеся ступени не вмещают контекст — это не провал модели, а длинная история: ступень не трогаем,
+            # агенту — стандартное переполнение, он сожмёт историю сам (01.10 вечер)
+            st.update(rung=r0, floor=fl0); del st["tried"][nt0:]
+            lad = ESC.ladder(st["base"], st.get("aware", False))
+            lim = max((PROFILES.get(x["model"], {}).get("ctx", 0) for x in lad[r0:]), default=0) - CFG.get("max_tokens_cap", 8192)
+            rec.update(status=400, note=f"переполнение ~{est // 1000}K > {lim // 1000}K — агент сжимает сам", sec=0, rung=r0, model=model, rule=rule)
+            JOURNAL.write(rec)
+            return overflow_reply(anthropic, est, max(lim, 1))
         if spec is None:
             return stop("СТОП: задача не поддаётся ни одной ступени (модели, рассуждение и полный агент перепробованы). Нужна помощь человека; "
                         f"можно отправить вопрос ночному консультанту в ЦУП. Что было: {'; '.join(st['tried'])}.", "вершина лестницы")
@@ -1100,6 +1149,12 @@ async def proxy(full: str, request: Request):
         if st["rung"] > 0:
             rule += f" · эскалация: ступень {st['rung']}" + (f" ({spec['agent']})" if spec.get("agent") and aware else "")
     orig = body
+    # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
+    lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
+    if client == "agent" and not console and not rec.get("service") and lim > 0 and est > lim:
+        rec.update(status=400, note=f"переполнение ~{est // 1000}K > {model} {lim // 1000}K — агент сжимает сам", sec=0, model=model, rule=rule)
+        JOURNAL.write(rec)
+        return overflow_reply(anthropic, est, lim)
 
     # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
     age = GUARD.relief()
@@ -1158,6 +1213,12 @@ async def proxy(full: str, request: Request):
     url = UP + up_path + q
     held = [model]          # модель, под которую сейчас взята очередь (при эскалации меняется)
 
+    # оценка задачи НЕ входит в телеметрию шага: часы запроса (t0) и начало шага — после неё; её keep-alive не считаются
+    def after_pre():
+        nonlocal t0
+        if pre:
+            t0 = time.monotonic()
+
     async def wait_pre():
         """оценка задачи — до запроса агента (очередь модели уже наша); кэш агента переживает её (--cache-ram)"""
         if pre:
@@ -1165,14 +1226,15 @@ async def proxy(full: str, request: Request):
                 await pre
             except Exception:
                 pass
+        after_pre()
 
     async def ka_pre():
         """то же для потока: заголовки ушли, пока идёт оценка — keep-alive-комментарии SSE"""
         while pre and not pre.done():
             done, _ = await asyncio.wait({pre}, timeout=KA)
             if not done:
-                rec["keepalives"] += 1
                 yield b": keep-alive (FUJION: task triage)\n\n"
+        after_pre()
 
     async def switch_model(new):
         if new != held[0]:

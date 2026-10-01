@@ -102,6 +102,13 @@ class Sessions:
         for kind, prefixes in (ad.get("service_system_prefixes") or {}).items():
             if any(sys_t.startswith(p) or p in sys_t[:400] for p in prefixes):
                 service = kind
+        if not service and msgs:
+            # 01.10 вечер: запрос сжатия истории (claude-code / kimi кладут просьбу в последнее сообщение, hermes — в системное)
+            last = msgs[-1].get("content")
+            last = last if isinstance(last, str) else " ".join(b.get("text", "") for b in last or [] if isinstance(b, dict))
+            for kind, marks in (ad.get("service_text_markers") or {}).items():
+                if any(mk in last[:3000] or mk in sys_t[:600] for mk in marks):
+                    service = kind
         if not service and not body.get("tools") and isinstance(body.get("max_tokens"), int) and body["max_tokens"] <= ad.get("service_max_tokens", 0):
             service = "короткий без инструментов"
         # ---- последнее настоящее сообщение пользователя (служебные «продолжай» — мимо)

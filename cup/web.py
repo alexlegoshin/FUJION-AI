@@ -172,6 +172,24 @@ def open_terminal(agent, project, rid, profile="auto", resume=False, perms="norm
            # python3 …/cup.py, а не `cup`: правка через \\wsl.localhost сбрасывает флаг исполнения (01.10 «Permission denied»)
            "-u", "phoenix", "--", "bash", "-lc", f"python3 ~/fujion/cup/cup.py agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
     subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    place_windows(rid)
+
+
+WINPLACE = None
+
+
+def place_windows(rid):
+    """01.10 вечер (Алексей): ЦУП — левая половина, агент — правая (один монитор); разные мониторы — оба развёрнуты.
+    cup/winplace.ps1 ждёт окно агента (до 20 с) по процессу wsl.exe с --rid; не мешает, если не нашёл"""
+    global WINPLACE
+    try:
+        if not WINPLACE:
+            WINPLACE = subprocess.run(["wslpath", "-w", os.path.join(os.path.dirname(os.path.abspath(__file__)), "winplace.ps1")],
+                                      capture_output=True, text=True, timeout=5).stdout.strip()
+        subprocess.Popen([cup.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", WINPLACE, "-Rid", rid],
+                         cwd="/mnt/c/Windows", stdout=open("/tmp/cup_winplace.log", "a"), stderr=subprocess.STDOUT)
+    except Exception:
+        pass
 
 
 async def current_perms():

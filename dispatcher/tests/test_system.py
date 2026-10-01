@@ -142,13 +142,30 @@ class Live(unittest.TestCase):
         os.makedirs(os.path.join(d, ".git")); open(os.path.join(d, ".git", "big"), "w").write("y" * 5_000_000)
         e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "opencode", "rid": "es1", "project": d, "message": "сделай"}).json()
         self.assertEqual(e["project"]["files"], 1)
-        self.assertEqual(e["model"], "omni-q6")                                            # ~95K → Q6 (≤ 120K)
+        self.assertEqual(e["model"], "omni-q4")                                            # 01.10 вечер: старт всегда Q4 (Q6 — эскалация)
         self.assertFalse(e["gen_reachable"])
         n0 = n_events()
         httpx.post(f"{T1.U}/a/opencode/es1/v1/chat/completions", json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
-        self.assertEqual(events_since(n0)[0][1], "omni-q6")
+        self.assertEqual(events_since(n0)[0][1], "omni-q4")
         e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "kimi", "message": "коротко", "parallel": True}).json()
-        self.assertEqual(e["model"], "omni-q6x2")                                          # параллельно и влезает в слот 64K
+        self.assertEqual(e["model"], "omni-q4x2")                                          # параллельно и влезает в слот 80K
+
+    def test_overflow_is_standard_error_and_compaction_is_service(self):
+        big = "слово " * int(155000 * 3.3 / 6)
+        r = httpx.post(f"{T1.U}/a/opencode/ov1/v1/chat/completions", timeout=30,
+                       json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": big}]})
+        self.assertEqual(r.status_code, 400); self.assertEqual(r.json()["error"]["code"], "context_length_exceeded")   # opencode сожмёт
+        r = httpx.post(f"{T1.U}/a/claude/ov2/v1/messages", timeout=30,
+                       json={"model": "auto", "max_tokens": 4000, "tools": [{"name": "Bash"}], "messages": [{"role": "user", "content": big}]})
+        self.assertEqual(r.status_code, 400); self.assertIn("prompt is too long", r.json()["error"]["message"])       # claude сожмёт
+        # запрос сжатия (kimi): вся история — служебный, в модель, которая её вмещает (Q4), без шага и без «переполнения»
+        hist = "строка " * int(125000 * 3.3 / 7)
+        n0 = n_events()
+        r = httpx.post(f"{T1.U}/a/kimi/cp1/v1/chat/completions", timeout=30, json={"model": "auto", "messages": [
+            {"role": "user", "content": hist}, {"role": "user", "content": "You are about to run out of context. Create a handoff summary for the next session."}]})
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        self.assertEqual(events_since(n0)[0][1], "omni-q4")
+        self.assertEqual(httpx.get(f"{T1.U}/admin/steps", params={"addr": "kimi:cp1"}).json(), [])
 
     def test_consult_readonly(self):
         d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
@@ -206,6 +223,8 @@ class Live(unittest.TestCase):
         httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m3}, timeout=30)
         S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:st1"}).json()
         self.assertEqual(len(S), 2); self.assertEqual(S[1]["user_score"], 2); self.assertEqual(S[1]["user_complexity"], 6)
+        self.assertEqual(httpx.post(f"{T1.U}/admin/step/rate", json={"step_id": S[1]["id"], "score": 7}).status_code, 409)   # шаг закрыт
+        self.assertEqual((S[0]["open"], S[1]["open"]), (True, False))
         # режим «вручную»: нет escalate, оценка не двигает ступень, ступень выбирает человек
         try:
             self.assertEqual(httpx.post(f"{T1.U}/admin/settings", json={"mode": "manual"}).json()["mode"], "manual")

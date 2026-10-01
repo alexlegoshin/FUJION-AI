@@ -552,7 +552,8 @@ async function stepsDrawer(rid){
       · контекст Диспетчера ${fmt(s.ctx_score)}/10 (запрос ~${fmt(per(s.ctx_request, 1000))}K, проект ~${fmt(per(s.project_tokens, 1000))}K)<br>
       время ${fmt(per(s.dur_s, 60), 1)} мин (модель ${fmt(per(s.model_s, 60), 1)}) · запросов ${fmt(s.requests)} · вызовов ${fmt(s.tool_calls)} (ошибок ${fmt(s.tool_errors)})
       · токены ${fmt(per(s.tokens_in, 1000), 1)}K ввод + ${fmt(per(s.tokens_cached, 1000), 1)}K из кэша, ${fmt(s.tokens_out)} вывод · ${fmt(s.tps_in)} / ${fmt(s.tps_out)} ток/с</div>
-    <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div></div>`).join("");
+    ${s.open ? `<div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div>`
+      : `<div class="faint" style="font-size:.82rem">шаг закрыт · оценка: ${s.user_score ? esc(s.user_label) : "NaN"} · твоя сложность: ${s.user_complexity ?? "NaN"}</div>`}</div>`).join("");
 }
 /* вопрос консультанту: черновик с контекстом сессии — правится перед отправкой */
 async function askDraft(rid){

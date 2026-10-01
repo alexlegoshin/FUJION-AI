@@ -48,13 +48,15 @@ def estimate(agent, rid, project):
         return None
 
 
-def configs(cfgdir, url, default="omni-q6"):
+def configs(cfgdir, url, default="omni-q4"):
     os.makedirs(cfgdir, exist_ok=True)
     json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"fujion/{default}", "small_model": f"fujion/{default}",
                "provider": {"fujion": {"npm": "@ai-sdk/openai-compatible", "name": "FUJION", "options": {"baseURL": f"{url}/v1"},
                                        "models": {m: {"name": m, "attachment": m == "gen", "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
               open(f"{cfgdir}/opencode.json", "w"))
-    open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n')
+    # context_length: hermes сжимает историю по нему (порог % окна); у нашего /v1/models окна нет — без него угадывал (01.10 вечер)
+    open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n'
+                                             f'  context_length: {MODELS.get(default, 131072)}\n')
     open(f"{cfgdir}/kimi.toml", "w").write(f'default_model = "{default}"\n[providers.fujion]\ntype = "openai"\nbase_url = "{url}/v1"\napi_key = "local"\n'
                                            + "".join(f'[models."{m}"]\nprovider = "fujion"\nmodel = "{m}"\nmax_context_size = {c}\n' for m, c in MODELS.items()))
     json.dump({"providers": {"fujion": {"baseUrl": f"{url}/v1", "api": "openai-completions", "apiKey": "local",
@@ -126,9 +128,14 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     elif agent == "prime":
         over = [(f"{cfgdir}/prime.json", f"{HOME}/.prime/agent/models.json")]
     elif agent == "claude":
-        env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL="omni-q6", ANTHROPIC_SMALL_FAST_MODEL="omni-q6",
-                   ANTHROPIC_DEFAULT_HAIKU_MODEL="omni-q6", ANTHROPIC_DEFAULT_SONNET_MODEL="omni-q6", ANTHROPIC_DEFAULT_OPUS_MODEL="omni-q6",
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072")
+        # через Диспетчер — "auto" (модель и ступень выбирает он; старт — Q4), напрямую в llama-swap — omni-q4
+        m = "auto" if url.startswith(DISP) else "omni-q4"
+        env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=m, ANTHROPIC_SMALL_FAST_MODEL=m,
+                   ANTHROPIC_DEFAULT_HAIKU_MODEL=m, ANTHROPIC_DEFAULT_SONNET_MODEL=m, ANTHROPIC_DEFAULT_OPUS_MODEL=m,
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072",
+                   # 01.10 вечер: автосжатие claude-code считает от окна модели; имя не Anthropic -> он думал 200K и не сжимал вовремя.
+                   # 131072 = окно Q6 (самая узкая модель лестницы, кроме генералиста — его ступени Диспетчер пропускает сам)
+                   CLAUDE_CODE_AUTO_COMPACT_WINDOW="131072")
     bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
           # 01.10: без этого агент запускал cmd.exe / reg.exe напрямую (WSL interop) — в обход моста и подтверждений ЦУП.
           # Сокеты interop живут в /run/WSL: пустая tmpfs поверх — Windows-программы из песочницы не запускаются, Windows — только мостом.
@@ -185,7 +192,7 @@ def main():
         CMD[agent] = ([CMD[agent][0], "--continue"] + CMD[agent][1:]) if agent == "hermes" else CMD[agent] + CONTINUE[agent]
     url, how, shapes = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
-    configs(cfgdir, url, default="auto" if how == "Диспетчер" else "omni-q6")
+    configs(cfgdir, url, default="auto" if how == "Диспетчер" else "omni-q4")     # 01.10 вечер: без Диспетчера — тоже Q4
     # Диспетчер с лестницей полноты сам задаёт форму агента (core → slim → full) — агент запускается как есть
     level = "stock" if ("--stock" in sys.argv or (shapes and "--slim" not in sys.argv and "--core" not in sys.argv)) else \
             ("core" if "--core" in sys.argv else "slim")

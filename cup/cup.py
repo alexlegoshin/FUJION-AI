@@ -117,7 +117,8 @@ def status(header=True):
     meter = get("http://127.0.0.1:8089/_stats")   # 01.10: счётчик стенда переехал на :8089
     if meter:
         line("ok", "счётчик стенда", f":8089, прогон {meter.get('id')}, запросов {meter.get('requests')}")
-    g = sh("nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv,noheader,nounits -i 0")
+    # полный путь: у служб systemd в PATH нет /usr/lib/wsl/lib — лампа TITAN X пропадала (01.10)
+    g = sh("/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv,noheader,nounits -i 0")
     if g:
         u, t, util, temp, pw = [x.strip() for x in g.split(",")]
         line("warn" if int(temp) >= 80 else "ok", "TITAN X", f"VRAM {int(u) / 1024:.1f}/{int(t) / 1024:.0f} ГБ, загрузка {util} %, {temp} °C, {float(pw):.0f} Вт")

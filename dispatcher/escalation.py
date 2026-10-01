@@ -241,8 +241,8 @@ class Escalation:
         s = self.state(session)
         lad = self.ladder(s["base"], s.get("aware", False)) if s["base"] else []
         rung = max(0, min(int(rung), max(len(lad) - 1, 0)))
-        if rung != s["rung"]:
-            s["tried"].append(f"{why}: ступень {s['rung']} → {rung}")
+        # не в tried: tried уходит модели заметкой «предыдущая попытка не удалась» — выбор человека ей знать не нужно
+        s.setdefault("human", []).append(f"{why}: ступень {s['rung']} → {rung}")
         s.update(rung=rung, attempts=[], rep=0, requests=0, floor=(rung, time.time()))
         return rung
 

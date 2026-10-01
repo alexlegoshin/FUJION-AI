@@ -64,8 +64,10 @@ escalation:
   ladder:
     omni-q6:   [{model: omni-q6, think: true, agent: core}, {model: omni-q6, think: false, agent: slim}, {model: omni-q6, think: true, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
     omni-q6x2: [{model: omni-q6x2, think: true, agent: core}, {model: omni-q6x2, think: false, agent: slim}, {model: omni-q6x2, think: true, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: slim}, {model: omni-q4, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: slim}, {model: omni-q4x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    # 01.10 вечер (Алексей, «мб временно»): старт — всегда Q4 (быстрее грузится и отвечает), Q6 — ступень эскалации:
+    # на ступени полного агента вместо «Q4 · думает · full» — Q6 (двойной Q4 — двойной Q6). Длина лестницы прежняя (0–6).
+    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
     gen:       [{model: gen, think: true, agent: core}, {model: gen, think: false, agent: slim}, {model: gen, think: true, agent: slim}, {model: gen, think: true, agent: full}]
   # Полностью по базам (окно → под контекст при запасе 8K): omni-q6 128K→~120K, omni-q6x2 2×64K→~56K, omni-q4 160K→~152K,
   # omni-q4x2 2×80K→~72K, gen 64K→~56K. Ступени 5–6 (gen) при контексте > ~56K пропускаются. Вбок (та же ступень):
@@ -120,6 +122,13 @@ adapters:
     session_headers: []
     parent_headers: []
     service_max_tokens: 0            # эвристика «короткий без инструментов = служебный» выключена по умолчанию
+    # 01.10 вечер: сжатие истории агентом — служебный запрос: не новый ход, без оценки шага и без «переполнения» в ответ
+    # (иначе петля: агент сжимает -> Диспетчер «слишком длинно» -> снова сжимает); маршрут — в модель, что вмещает всю историю
+    service_text_markers:
+      compaction:
+        - "Your task is to create a detailed summary of"                      # claude-code
+        - "You are a summarization agent creating a context checkpoint"       # hermes
+        - "You are about to run out of context. Create a handoff summary"     # kimi-code
   opencode:                          # проверено по коду 30.09: session/llm/request.ts, agent/prompt/*.txt, session/compaction.ts
     session_headers: [x-session-affinity, X-Session-Id]
     parent_headers: [x-parent-session-id]
@@ -133,11 +142,13 @@ adapters:
 
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:
-  default: omni-q6
+  default: omni-q4                # 01.10 вечер: старт — Q4 (Q6 — эскалация); было omni-q6
   long_context_tokens: 120000     # запрос длиннее -> omni-q4 (1×160K)
   # переход вбок, когда контекст перерос слот (не ступень лестницы): двойные -> одинарные -> Q4
   wider: {omni-q6x2: [omni-q6, omni-q4], omni-q4x2: [omni-q4], omni-q6: [omni-q4]}
   parallel_window_s: 300          # «работают параллельно»: другая сессия агента слала запросы за последние N с
   refuse_tokens: 150000           # длиннее -> честный отказ «разбей задачу»
-  keep_loaded: [omni-q6, omni-q4, omni-q6x2, omni-q4x2]   # инерция: уже загружена и влезает -> она
+  keep_loaded: [omni-q4, omni-q4x2]   # инерция: уже загружена и влезает -> она (01.10 вечер: только Q4 — новый шаг всегда с Q4)
+  start_order: [omni-q4]              # база по контексту (по порядку, первая вмещающая); параллельно — сначала двойные
+  start_order_parallel: [omni-q4x2, omni-q4]
   chars_per_token: 3.3            # грубая оценка размера запроса без /tokenize
