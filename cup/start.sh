@@ -3,7 +3,10 @@
 # «держателем» (fujion-holder): пока он жив, WSL не гасит службы. Вывод — /tmp/cup_stack.log. Выключить всё — FUJION_стоп.cmd.
 . /etc/profile.d/cuda.sh; export PATH=~/.local/bin:/usr/lib/wsl/lib:$PATH
 echo "[1/5] диск моделей"; models-up >/dev/null && echo "      /mnt/models подключён" || echo "      НЕ подключён"
-echo "[2/5] llama-swap"; systemctl is-active -q llama-swap || sudo -n systemctl start llama-swap; systemctl is-active llama-swap
+echo "[2/5] llama-swap"
+# ComfyUI держит видеокарту (медиа в ЦУП или тесты) — llama-swap не поднимаем, его вернёт сам выход из ComfyUI (01.10)
+if pgrep -f '[m]ain.py --listen 127.0.0.1 --port 8188' >/dev/null; then echo "      пропущен: работает ComfyUI"
+else systemctl is-active -q llama-swap || sudo -n systemctl start llama-swap; systemctl is-active llama-swap; fi
 echo "[3/5] Диспетчер"
 # 01.10: запускается всегда; политика — dispatcher.yaml → policy.name (рабочая — fujion)
 systemctl is-active -q dispatcher || sudo -n systemctl start dispatcher; systemctl is-active dispatcher

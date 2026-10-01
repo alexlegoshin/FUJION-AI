@@ -4,32 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ЦУП FUJION</title>
-<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="icon" type="image/png" href="/favicon.png?v=2">
 <style>
 /* ЦУП v1 (01.10). Стиль Алексея: «серый матовый, как картон, красиво и минималистично», шрифт Stolzl (заголовки — Thin).
-   Две темы: тёмная — тёмно-серая (палитра темы Karton для ImageGlass), светлая — почти белая. Матово: без теней и бликов. */
+   Две темы: тёмная — тёмно-серая, светлая — почти белая. Матово: без теней и бликов.
+   01.10 вечер (Алексей): обе темы — НЕЙТРАЛЬНЫЕ серые (без желтизны прежней палитры Karton), акцент — приглушённый
+   серо-бордовый (в тон бордового акцента Windows 107 16 50), фон — еле заметный градиент от угла к углу. */
 :root{
-  --bg:#F6F4F0; --panel:#EEEBE5; --card:#FBFAF7; --hover:#E5E0D7; --line:rgba(60,52,40,.13); --line2:rgba(60,52,40,.22);
-  --ink:#262420; --muted:#6E685E; --faint:#9A9387; --accent:#8A7F6C; --soft:rgba(138,127,108,.14);
-  --ok:#3F6B3A; --ok-bg:rgba(63,107,58,.12); --warn:#8A5A12; --warn-bg:rgba(138,90,18,.12); --bad:#8A3B32; --bad-bg:rgba(138,59,50,.12);
+  --bg:#F5F5F6; --bg2:#F1EEF0; --panel:#EDEDEF; --card:#FAFAFB; --hover:#E4E3E6; --line:rgba(40,36,42,.12); --line2:rgba(40,36,42,.21);
+  --ink:#232224; --muted:#67646A; --faint:#98949B; --accent:#7A5560; --soft:rgba(122,85,96,.11);
+  --ok:#3E6A45; --ok-bg:rgba(62,106,69,.11); --warn:#8A5A12; --warn-bg:rgba(138,90,18,.11); --bad:#8E2F45; --bad-bg:rgba(142,47,69,.11);
+  --sel:rgba(107,16,50,.82); --sel-ink:#FFFFFF;
   --font:"Stolzl","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
   color-scheme:light;
 }
 /* тёмная: явно выбрана — или «авто» при тёмной теме Windows */
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
-  --bg:#1C1B19; --panel:#232220; --card:#2B2926; --hover:#3A3834; --line:rgba(200,191,174,.12); --line2:rgba(200,191,174,.22);
-  --ink:#E8E2D6; --muted:#A8A195; --faint:#7A746A; --accent:#C8BFAE; --soft:rgba(200,191,174,.12);
-  --ok:#9CC28F; --ok-bg:rgba(156,194,143,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D99084; --bad-bg:rgba(217,144,132,.13);
+  --bg:#1C1C1D; --bg2:#201C1E; --panel:#222223; --card:#29292B; --hover:#363538; --line:rgba(222,216,224,.11); --line2:rgba(222,216,224,.2);
+  --ink:#E6E4E7; --muted:#A6A2A8; --faint:#77737A; --accent:#B78C98; --soft:rgba(183,140,152,.13);
+  --ok:#94BE98; --ok-bg:rgba(148,190,152,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D58A9B; --bad-bg:rgba(213,138,155,.13);
+  --sel:rgba(140,30,70,.85); --sel-ink:#FFFFFF;
   color-scheme:dark; } }
 :root[data-theme="dark"]{
-  --bg:#1C1B19; --panel:#232220; --card:#2B2926; --hover:#3A3834; --line:rgba(200,191,174,.12); --line2:rgba(200,191,174,.22);
-  --ink:#E8E2D6; --muted:#A8A195; --faint:#7A746A; --accent:#C8BFAE; --soft:rgba(200,191,174,.12);
-  --ok:#9CC28F; --ok-bg:rgba(156,194,143,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D99084; --bad-bg:rgba(217,144,132,.13);
+  --bg:#1C1C1D; --bg2:#201C1E; --panel:#222223; --card:#29292B; --hover:#363538; --line:rgba(222,216,224,.11); --line2:rgba(222,216,224,.2);
+  --ink:#E6E4E7; --muted:#A6A2A8; --faint:#77737A; --accent:#B78C98; --soft:rgba(183,140,152,.13);
+  --ok:#94BE98; --ok-bg:rgba(148,190,152,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D58A9B; --bad-bg:rgba(213,138,155,.13);
+  --sel:rgba(140,30,70,.85); --sel-ink:#FFFFFF;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}     /* hidden сильнее любых display (01.10: .row перебивал — строка «первый кадр» не пряталась) */
+::selection{background:var(--sel);color:var(--sel-ink)}     /* выделение текста — бордовое, как в Windows */
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14.5px;line-height:1.5;font-weight:300;display:flex;flex-direction:column}
+body{background:var(--bg) linear-gradient(135deg,var(--bg) 0%,var(--bg2) 100%) fixed;color:var(--ink);font-family:var(--font);font-size:14.5px;line-height:1.5;font-weight:300;display:flex;flex-direction:column}
 button,input,select,textarea{font:inherit;color:inherit}
 button{font-size:.82rem;font-weight:400;padding:6px 13px;border-radius:5px;border:1px solid var(--line2);background:var(--card);cursor:pointer}
 button:hover{background:var(--hover)} button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -102,7 +109,7 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 .rate.done button{opacity:.4} .rate.done button.sel{opacity:1}
 .composer{border-top:1px solid var(--line);padding:12px 26px 16px;display:flex;flex-direction:column;gap:8px;flex:none}
 .composer textarea{min-height:64px;max-height:40vh}
-.composer.drag{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--soft)}
+.composer.drag,.drag{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--soft)}
 .chk{display:inline-flex;gap:5px;align-items:center;font-size:.84rem;color:var(--muted);cursor:pointer;white-space:nowrap}
 .chk input{margin:0}
 #c-mic.rec{color:var(--bad);border-color:var(--bad)}
@@ -208,7 +215,7 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="composer" id="c-drop">
           <textarea id="c-text" placeholder="Сообщение… Ctrl+Enter — отправить. Файлы можно перетащить сюда — лягут в папку Offline"></textarea>
           <div class="row">
-            <select id="c-mdl" title="Модель"><option value="auto">авто (лестница)</option><option value="free-qwen">без цензуры · Qwen</option><option value="free-gemma">без цензуры · Gemma</option></select>
+            <select id="c-mdl" title="Модель: авто — лестница Диспетчера, остальные — напрямую"><option value="auto">авто (лестница)</option></select>
             <label class="chk" title="Модель рассуждает перед ответом (дольше)"><input type="checkbox" id="c-think"> думает</label>
             <label class="chk" title="Модель видит папку E:\Documents\Agents\Offline: список, чтение, поиск (только чтение)"><input type="checkbox" id="c-files" checked> файлы Offline</label>
             <span class="grow"></span>
@@ -266,8 +273,20 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="muted" style="font-size:.84rem">ComfyUI занимает всю видеокарту: на время работы языковые модели выключены, агенты и чат получают «модели недоступны».</div>
         <div class="card" style="display:flex;flex-direction:column;gap:8px">
           <div class="row"><select id="m-kind"></select><span class="muted" id="m-eta" style="font-size:.82rem"></span></div>
+          <div class="row" id="m-imgrow" hidden>
+            <label class="chk"><input type="file" id="m-img" accept="image/*" hidden><button class="ghost" id="m-imgbtn" type="button">Выбрать картинку — первый кадр</button></label>
+            <span class="muted" id="m-imgname" style="font-size:.84rem">или перетащи её сюда</span>
+          </div>
           <textarea id="m-text" rows="2" placeholder="Что создать (лучше по-английски): a cardboard robot on a desk, soft light"></textarea>
           <div class="row"><button id="m-go">Создать</button><span class="est" id="m-status"></span></div>
+        </div>
+      </section>
+      <section>
+        <div class="row"><h2 style="margin:0">Вырезать фон</h2><span class="muted" style="font-size:.84rem">BiRefNet, без ComfyUI — языковые модели не выключаются</span></div>
+        <div class="card row" id="m-cutdrop">
+          <input type="file" id="m-cut" accept="image/*" hidden><button id="m-cutbtn" type="button">Выбрать картинку</button>
+          <span class="muted" style="font-size:.84rem">или перетащи сюда — результат (PNG с прозрачным фоном) появится в «Готовом»</span>
+          <span class="est" id="m-cutstatus"></span>
         </div>
       </section>
       <section><h2>Готовое</h2><div class="gallery" id="m-gallery"></div></section>
@@ -433,6 +452,9 @@ const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span clas
 /* ---------- ЧАТ ---------- */
 let C = null;
 const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
+// все модели чата (01.10): авто — лестница, остальные напрямую; список — с пульта
+j("/api/chat/models").then(L => { if(!L) return; const keep = store.get("c-mdl") || "auto";
+  $("c-mdl").innerHTML = L.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(""); $("c-mdl").value = keep; if(!$("c-mdl").value) $("c-mdl").value = "auto"; });
 // настройки чата помнятся (модель, думает, файлы, озвучка, голос)
 ["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
 ["c-think", "c-files"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });
@@ -446,9 +468,10 @@ $("c-list").onclick = async e => {
   const del = e.target.closest("[data-cdel]");
   if(del){                                     // удаление насовсем — вторым нажатием
     if(!del.dataset.sure){ del.dataset.sure = 1; del.textContent = "удалить?"; setTimeout(() => { if(del.isConnected){ delete del.dataset.sure; del.textContent = "×"; } }, 4000); return; }
-    await fetch(`/api/chats/${del.dataset.cdel}`, {method: "DELETE"});
+    const fr = await j(`/api/chats/${del.dataset.cdel}`, {method: "DELETE"});
     if(C && C.id === del.dataset.cdel){ C = newConv(); renderConv(); }
-    toast("Разговор удалён"); chatsList(); return;
+    toast(fr && fr.ok ? `Разговор удалён насовсем (у Диспетчера: транскриптов ${fr.transcripts}, записей журнала ${fr.requests})` : (fr && fr.error) || "удалён из списка, Диспетчер не ответил");
+    chatsList(); return;
   }
   const li = e.target.closest("[data-c]"); if(!li) return;
   const c = await j(`/api/chats/${li.dataset.c}`); if(!c) return;
@@ -474,7 +497,8 @@ let estT, OFFN = null;
 async function offCount(){ const L = await j("/api/offline"); OFFN = L ? L.length : null; estimate(false); }
 async function estimate(preload){
   const text = $("c-text").value, off = $("c-files").checked && OFFN != null ? ` · в Offline ${OFFN} файл.` : "";
-  if($("c-mdl").value !== "auto" || !text){ $("c-est").textContent = (($("c-mdl").value !== "auto" ? "без цензуры, без сети" : "") + off).replace(/^ · /, ""); return; }
+  const md = $("c-mdl").value;
+  if(md !== "auto" || !text){ $("c-est").textContent = ((md.startsWith("free-") ? "без цензуры, без сети" : md !== "auto" ? `напрямую ${md}, без лестницы` : "") + off).replace(/^ · /, ""); return; }
   const e = await post("/api/d/estimate", {agent: "cup", rid: C.id, message: text, preload});
   if(!e || e.error){ $("c-est").textContent = e ? e.error : "Диспетчер недоступен"; return; }
   $("c-est").textContent = `~${Math.round(e.need_tokens/1000)}K токенов → ${e.model}${e.preloading ? " · загружается" : ""}` + off;
@@ -772,16 +796,40 @@ $("q-add").onclick = async () => {
 };
 
 /* ---------- МЕДИА ---------- */
-let M = {running: false}, genT;
+let M = {running: false, kinds: {}}, genT, MIMG = null;
 async function media(){
   const m = await j("/api/media"); if(!m) return; M = m;
-  if(!$("m-kind").options.length) $("m-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("");
-  $("m-eta").textContent = (m.kinds[$("m-kind").value] || {}).eta || "";
+  const keep = $("m-kind").value || store.get("m-kind");       // виды — по моделям на диске (докачается Pony — появится)
+  const sig = Object.keys(m.kinds).join(",");
+  if($("m-kind").dataset.sig !== sig){ $("m-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("");
+    $("m-kind").dataset.sig = sig; if(keep && m.kinds[keep]) $("m-kind").value = keep; }
+  const k = m.kinds[$("m-kind").value] || {};
+  $("m-eta").textContent = k.eta || "";
+  $("m-imgrow").hidden = !k.image;
   $("m-state").className = "pill " + (m.running ? "p-ok" : ""); $("m-state").textContent = m.running ? "ComfyUI работает · языковые модели выключены" : "выключено";
   $("m-toggle").textContent = m.running ? "Выключить (вернуть языковые модели)" : "Запустить ComfyUI";
   $("m-go").disabled = !m.running;
 }
-$("m-kind").onchange = media;
+$("m-kind").onchange = () => { store.set("m-kind", $("m-kind").value); media(); };
+// входная картинка (видео из картинки) и вырезание фона: кнопкой или перетаскиванием
+async function mediaImage(f){
+  $("m-imgname").textContent = `загружаю ${f.name}…`;
+  const r = await j(`/api/media/upload?name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+  if(r && r.ok){ MIMG = r.image; $("m-imgname").textContent = `первый кадр: ${f.name}`; } else { MIMG = null; $("m-imgname").textContent = (r && r.error) || "не загрузилась"; }
+}
+async function cutImage(f){
+  $("m-cutstatus").textContent = `вырезаю фон: ${f.name}… (видеокарта, если свободна, иначе процессор — до пары минут)`;
+  const r = await j(`/api/media/cutout?name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+  $("m-cutstatus").textContent = r && r.ok ? `готово за ${r.sec} с · ${r.file.split("/").pop()}` : (r && r.error) || "не вышло";
+  gallery();
+}
+$("m-imgbtn").onclick = () => $("m-img").click(); $("m-img").onchange = e => e.target.files[0] && mediaImage(e.target.files[0]);
+$("m-cutbtn").onclick = () => $("m-cut").click(); $("m-cut").onchange = e => e.target.files[0] && cutImage(e.target.files[0]);
+for(const [zone, fn] of [["m-imgrow", mediaImage], ["m-cutdrop", cutImage]]){
+  $(zone).addEventListener("dragover", e => { e.preventDefault(); $(zone).classList.add("drag"); });
+  $(zone).addEventListener("dragleave", () => $(zone).classList.remove("drag"));
+  $(zone).addEventListener("drop", e => { e.preventDefault(); $(zone).classList.remove("drag"); const f = e.dataTransfer.files[0]; if(f) fn(f); });
+}
 $("m-toggle").onclick = async () => {
   const b = $("m-toggle"); b.disabled = true;
   if(M.running){ await post("/api/media/stop"); toast("ComfyUI выключен, языковые модели вернулись"); }
@@ -790,7 +838,9 @@ $("m-toggle").onclick = async () => {
   b.disabled = false; media(); status();
 };
 $("m-go").onclick = async () => {
-  const r = await post("/api/media/gen", {kind: $("m-kind").value, prompt: $("m-text").value});
+  const k = M.kinds[$("m-kind").value] || {};
+  if(k.image && !MIMG){ toast("Сначала выбери картинку — первый кадр видео"); return; }
+  const r = await post("/api/media/gen", {kind: $("m-kind").value, prompt: $("m-text").value, image: k.image ? MIMG : undefined});
   if(!r || r.error){ toast((r && r.error) || "не вышло"); return; }
   $("m-go").disabled = true; clearInterval(genT);
   genT = setInterval(async () => {

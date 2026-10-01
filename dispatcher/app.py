@@ -696,6 +696,47 @@ async def admin_ladder():
     return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global"), "mode": SETTINGS["mode"], "perms": SETTINGS["perms"]}
 
 
+@app.post("/admin/forget")
+async def admin_forget(request: Request):
+    """удалить разговор чата ЦУП насовсем (решение Алексея 01.10): {chat: <id>} — сессии *cup:<id> (авто, явная модель,
+    без цензуры): транскрипт, строки журнала, старые оценки-советы, состояние лестницы; в оценках человека стирается текст
+    (сама оценка без текста остаётся для статистики). Только чат — сессии агентов так не удаляются."""
+    cid = re.sub(r"[^\w\-]", "", str((await request.json()).get("chat") or ""))
+    if not cid:
+        return JSONResponse({"error": "нужен chat"}, status_code=400)
+    pat = f"%cup:{cid}"
+    sess = {s for s in list(ESC.st) + list(ADDR) + list(SESS.snapshot()) if s.endswith(f"cup:{cid}")}
+    gone = {"transcripts": 0}
+    if os.path.isdir(TRANS_DIR):
+        for fn in os.listdir(TRANS_DIR):
+            p = os.path.join(TRANS_DIR, fn)
+            try:
+                s = json.load(open(p)).get("session") or ""
+            except Exception:
+                continue
+            if s.endswith(f"cup:{cid}"):
+                os.remove(p); gone["transcripts"] += 1
+    with JOURNAL.lock:
+        db = JOURNAL.db
+        gone["requests"] = db.execute("DELETE FROM requests WHERE session LIKE ?", (pat,)).rowcount
+        try:
+            gone["advice"] = db.execute("DELETE FROM advice WHERE session LIKE ?", (pat,)).rowcount
+        except sqlite3.OperationalError:
+            gone["advice"] = 0
+        JOURNAL._ratings_table()
+        gone["ratings_text"] = db.execute("UPDATE ratings SET user_preview=NULL, note=NULL, user_hash=NULL WHERE session LIKE ?", (pat,)).rowcount
+        db.commit()
+    for s in sess:
+        for d in (ESC.st, ADDR, SEEN, STEP_OF):
+            d.pop(s, None)
+        with SESS.lock:
+            SESS.s.pop(s, None)
+    for k in [k for k in HINTS if k.endswith(f":{cid}")]:
+        HINTS.pop(k, None)
+    save_state()
+    return {"ok": True, "chat": cid, **gone}
+
+
 @app.get("/admin/settings")
 async def admin_settings_get():
     return SETTINGS

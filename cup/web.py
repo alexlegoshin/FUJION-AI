@@ -48,7 +48,8 @@ async def status():
     for n in STICKY:
         if n not in names and n in _last:
             ts, it = _last[n]
-            it["text"] += f" · {now - ts:.0f} с назад"; it["stale"] = True
+            # КОПИЯ: раньше приписка дописывалась в сохранённое значение и копилась («64 с назад · 64 с назад · …», 01.10)
+            it = dict(it, text=it["text"] + f" · {now - ts:.0f} с назад", stale=True)
             items.append(it)
     order = ["WSL", "FX-8320", "TITAN X", "RAM Windows", "RAM WSL", "сторож", "диск моделей", "llama-swap", "Диспетчер", "Offline-папка"]
     items.sort(key=lambda i: order.index(i["name"]) if i["name"] in order else 99)
@@ -176,6 +177,18 @@ CHAT_TOOLS = [
 CHAT_SYS = ("У тебя есть папка пользователя с файлами (Offline): инструменты list_dir, read_file, grep — только чтение. "
             "Если вопрос про файлы — сначала посмотри их. Отвечай по-русски.")
 FREE = ("free-qwen", "free-gemma")
+# выбор модели в чате (01.10): авто — лестница; остальные — напрямую. Двойные (x2) — два слота одной модели: два чата
+# параллельно или чат рядом с агентом без перезагрузки модели
+CHAT_MODELS = {"auto": "авто (лестница)", "omni-q4": "OmniCoder 9B · Q4", "omni-q6": "OmniCoder 9B · Q6",
+               "omni-q4x2": "OmniCoder 9B · Q4 x2 (2 слота по 80K — чат + агент / два чата)",
+               "omni-q6x2": "OmniCoder 9B · Q6 x2 (2 слота по 64K — чат + агент / два чата)",
+               "gen": "Генералист Qwen3.6-35B", "monster": "Монстр 122B (очень медленно, ~0.15 ток/с)",
+               "free-qwen": "без цензуры · Qwen3.6-35B", "free-gemma": "без цензуры · Gemma-4-26B"}
+
+
+@app.get("/api/chat/models")
+async def chat_models():
+    return [{"id": k, "name": v} for k, v in CHAT_MODELS.items()]
 
 
 @app.post("/api/chat/{sid}")
@@ -185,7 +198,13 @@ async def chat(sid: str, request: Request):
     Инструменты (01.10 вечер): только чтение папки Offline — сюда же падают файлы, перетащенные в чат. Цикл вызовов — здесь."""
     body = await request.json()
     model = body.get("model") or "auto"
-    url = f"{DISP}/offline/v1/chat/completions" if model in FREE else f"{DISP}/a/cup/{sid}/v1/chat/completions"
+    if model not in CHAT_MODELS:
+        model = "auto"
+    # auto — лестница Диспетчера (/a/cup/…); явная модель — напрямую (/v1, без лестницы); без цензуры — /offline (без сети).
+    # Заголовок сессии = разговор: удаление разговора находит и эти следы (/admin/forget)
+    url = (f"{DISP}/offline/v1/chat/completions" if model in FREE else f"{DISP}/v1/chat/completions" if model != "auto"
+           else f"{DISP}/a/cup/{sid}/v1/chat/completions")
+    hdr = {} if model == "auto" else {"X-Fujion-Session": f"cup:{sid}"}
     msgs = list(body.get("messages") or [])
     use_files = body.get("files", True)
     if use_files:
@@ -200,7 +219,7 @@ async def chat(sid: str, request: Request):
                 if use_files:
                     req["tools"] = CHAT_TOOLS
                 calls, content, buf = {}, "", b""
-                async with HC.stream("POST", url, json=req) as r:
+                async with HC.stream("POST", url, json=req, headers=hdr) as r:
                     async for chunk in r.aiter_raw():
                         buf += chunk
                         while b"\n" in buf:
@@ -559,9 +578,14 @@ async def chat_hide(cid: str):
 
 @app.delete("/api/chats/{cid}")
 async def chat_delete(cid: str):
-    """удалить разговор с концами (решение Алексея 01.10: чат — да, насовсем)"""
+    """удалить разговор с концами (решение Алексея 01.10: чат — да, насовсем): реестр пульта + все следы у Диспетчера
+    (транскрипт, журнал запросов, текст в оценках, состояние лестницы)"""
     registry.delete_chat(cid)
-    return {"ok": True}
+    try:
+        r = (await HC.post(f"{DISP}/admin/forget", json={"chat": cid}, timeout=20)).json()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"из пульта удалён, у Диспетчера — нет: {e}"}, status_code=502)
+    return r
 
 
 @app.get("/api/offline")
@@ -579,7 +603,7 @@ import media  # noqa: E402  (фото и видео: ComfyUI)
 
 @app.get("/api/media")
 async def media_state():
-    return {"running": await asyncio.to_thread(media.running), "kinds": media.KINDS}
+    return {"running": await asyncio.to_thread(media.running), "kinds": media.kinds()}    # виды — по моделям на диске (Pony докачается — появится)
 
 
 @app.post("/api/media/start")
@@ -595,14 +619,35 @@ async def media_stop():
 @app.post("/api/media/gen")
 async def media_gen(request: Request):
     j = await request.json()
-    if j.get("kind") not in media.KINDS or not (j.get("prompt") or "").strip():
+    if j.get("kind") not in media.kinds() or not (j.get("prompt") or "").strip():
         return JSONResponse({"error": "нужны вид и описание"}, status_code=400)
     if not await asyncio.to_thread(media.running):
         return JSONResponse({"error": "ComfyUI не запущен — нажми «Запустить»"}, status_code=409)
     try:
-        return {"id": await asyncio.to_thread(media.submit, j["kind"], j["prompt"].strip())}
+        return {"id": await asyncio.to_thread(media.submit, j["kind"], j["prompt"].strip(), j.get("image"))}
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=500)
+
+
+@app.post("/api/media/upload")
+async def media_upload(request: Request, name: str):
+    """входная картинка для «видео из картинки» -> папка input ComfyUI"""
+    data = await request.body()
+    if not data or len(data) > 50 * 1024 * 1024:
+        return JSONResponse({"error": "картинка пустая или больше 50 МБ"}, status_code=400)
+    return {"ok": True, "image": await asyncio.to_thread(media.save_input, name, data)}
+
+
+@app.post("/api/media/cutout")
+async def media_cutout(request: Request, name: str):
+    """вырезать фон (BiRefNet, без ComfyUI): картинка -> PNG с прозрачным фоном в F:\\Pictures\\FUJION"""
+    data = await request.body()
+    if not data or len(data) > 50 * 1024 * 1024:
+        return JSONResponse({"error": "картинка пустая или больше 50 МБ"}, status_code=400)
+    try:
+        return dict(ok=True, **await asyncio.to_thread(media.cutout, name, data))
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:400]}, status_code=500)
 
 
 @app.get("/api/media/job/{pid}")

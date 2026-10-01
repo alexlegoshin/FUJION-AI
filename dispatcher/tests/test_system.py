@@ -254,6 +254,21 @@ class Live(unittest.TestCase):
         self.assertGreaterEqual(g["step"]["requests"], 2)
         self.assertIn("NaN", httpx.get(f"{T1.U}/admin/steps.csv").text)
 
+    def test_forget_chat_completely(self):
+        httpx.post(f"{T1.U}/a/cup/fg1/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "секрет фг1"}]}, timeout=30)
+        httpx.post(f"{T1.U}/v1/chat/completions", headers={"X-Fujion-Session": "cup:fg1"}, timeout=30,
+                   json={"model": "omni-q4", "messages": [{"role": "user", "content": "секрет фг1 напрямую"}]})
+        httpx.post(f"{T1.U}/admin/rate", json={"session": "cup:fg1", "verdict": "good"})
+        log = lambda: [r for r in httpx.get(f"{T1.U}/admin/log?n=500").json() if (r.get("session") or "").endswith("cup:fg1")]
+        self.assertGreaterEqual(len(log()), 2)
+        r = httpx.post(f"{T1.U}/admin/forget", json={"chat": "fg1"}).json()
+        self.assertTrue(r["ok"]); self.assertGreaterEqual(r["requests"], 2)
+        self.assertEqual(log(), [])
+        self.assertEqual(httpx.get(f"{T1.U}/admin/transcript", params={"session": "cup:fg1"}).status_code, 404)
+        rt = [x for x in httpx.get(f"{T1.U}/admin/ratings").json() if x["session"] == "cup:fg1"]
+        self.assertTrue(rt and all(x["user_preview"] is None for x in rt))          # оценка осталась, текста нет
+        self.assertNotIn("cup:fg1", httpx.get(f"{T1.U}/admin/ladder").json()["sessions"])
+
     def test_rating_saved_with_context_and_summary(self):
         httpx.post(f"{T1.U}/a/opencode/rs1/v1/chat/completions", timeout=30,
                    json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "сделай отчёт"}]})

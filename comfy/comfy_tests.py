@@ -28,10 +28,21 @@ def opts(node, inp):
 
 
 def vram():
-    return int(subprocess.run("nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i 0", shell=True, capture_output=True, text=True).stdout.strip() or 0)
+    return int(subprocess.run("/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i 0", shell=True, capture_output=True, text=True).stdout.strip() or 0)
+
+
+def free():
+    """выгрузить модели ComfyUI из VRAM и RAM (01.10: SDXL + umt5 + VACE разом в RAM -> WSL упёрлась в 23.5 ГБ, подкачка на HDD, зависла)"""
+    try:
+        urllib.request.urlopen(urllib.request.Request(C + "/free", json.dumps({"unload_models": True, "free_memory": True}).encode(),
+                                                      {"Content-Type": "application/json"}), timeout=60).read()
+        time.sleep(3)
+    except Exception as e:
+        print("free:", e, flush=True)
 
 
 def run(name, wf, dest, timeout=3600):
+    free()
     peak = [0]; stop = threading.Event()
     def mon():
         while not stop.is_set():
@@ -115,13 +126,14 @@ for lt, kind in (("layer", "Attention"), ("layerconv", "Conv")):
 
 if "qwen" in tests and has("UnetLoaderGGUF"):
     un = [u for u in opts("UnetLoaderGGUF", "unet_name") if "qwen-image" in u.lower()]
-    te = [c for c in opts("CLIPLoaderGGUF", "clip_name") if "Qwen3-VL" in c]
-    types = opts("CLIPLoaderGGUF", "type"); vae = [v for v in opts("VAELoader", "vae_name") if "qwen_image" in v]
-    qt = next((t for t in types if "qwen" in t.lower()), None)
-    print("qwen-image: unet", un, "te", te, "типы", [t for t in types if "qwen" in t.lower()], "vae", vae, flush=True)
+    # 01.10: энкодер — официальный safetensors Comfy-Org (GGUF-энкодер Qwen3-VL нода раскладывала неверно: 12288 вместо 4096)
+    te = [c for c in opts("CLIPLoader", "clip_name") if c.startswith("qwen3vl_8b")]
+    types = opts("CLIPLoader", "type"); vae = [v for v in opts("VAELoader", "vae_name") if "qwen_image" in v]
+    qt = "qwen_image" if "qwen_image" in types else None
+    print("qwen-image: unet", un, "te", te, "тип", qt, "vae", vae, flush=True)
     if un and te and vae and qt:
         wf = {"1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": un[0]}},
-              "2": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": te[0], "type": qt}},
+              "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": te[0], "type": qt}},
               "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae[0]}},
               "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3.1}},
               "5": {"class_type": "CLIPTextEncode", "inputs": {"text": 'A neat hand-painted wooden sign on a brick wall that says "FUJION", soft daylight, photo', "clip": ["2", 0]}},
@@ -153,4 +165,53 @@ if "wan" in tests:
               "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
               "10": {"class_type": "SaveAnimatedWEBP", "inputs": {"images": ["9", 0], "filename_prefix": "fujion_wan", "fps": 16, "lossless": False, "quality": 85, "method": "default"}}}
         run("wan_t2v_480p_33f", wf, VID, timeout=5400)
+def vace_i2v(unet, te, vae, image_name, prompt, w=832, h=480, length=33, steps=20, seed=5, prefix="fujion_vace"):
+    """Wan 2.1 VACE 1.3B: видео из картинки — картинка = первый кадр, остальное дорисовывается.
+    control_video = [картинка, серые кадры…], control_masks = [0 (держать), 1 (дорисовать)…]; без 14B-модели i2v"""
+    return {"1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": te, "type": "wan"}},
+            "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+            "4": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry, low quality, static, distorted, morphing", "clip": ["2", 0]}},
+            "11": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+            "12": {"class_type": "ImageScale", "inputs": {"image": ["11", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}},
+            "13": {"class_type": "EmptyImage", "inputs": {"width": w, "height": h, "batch_size": length - 1, "color": 0x7F7F7F}},
+            "14": {"class_type": "ImageBatch", "inputs": {"image1": ["12", 0], "image2": ["13", 0]}},
+            "15": {"class_type": "EmptyImage", "inputs": {"width": w, "height": h, "batch_size": 1, "color": 0x000000}},
+            "16": {"class_type": "EmptyImage", "inputs": {"width": w, "height": h, "batch_size": length - 1, "color": 0xFFFFFF}},
+            "17": {"class_type": "ImageBatch", "inputs": {"image1": ["15", 0], "image2": ["16", 0]}},
+            "18": {"class_type": "ImageToMask", "inputs": {"image": ["17", 0], "channel": "red"}},
+            "7": {"class_type": "WanVaceToVideo", "inputs": {"positive": ["5", 0], "negative": ["6", 0], "vae": ["3", 0], "width": w, "height": h,
+                                                             "length": length, "batch_size": 1, "strength": 1.0, "control_video": ["14", 0],
+                                                             "control_masks": ["18", 0]}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "seed": seed, "steps": steps, "cfg": 6.0, "sampler_name": "uni_pc", "scheduler": "simple",
+                                                       "positive": ["7", 0], "negative": ["7", 1], "latent_image": ["7", 2], "denoise": 1.0}},
+            "19": {"class_type": "TrimVideoLatent", "inputs": {"samples": ["8", 0], "trim_amount": ["7", 3]}},
+            "9": {"class_type": "VAEDecode", "inputs": {"samples": ["19", 0], "vae": ["3", 0]}},
+            "10": {"class_type": "SaveAnimatedWEBP", "inputs": {"images": ["9", 0], "filename_prefix": prefix, "fps": 16, "lossless": False, "quality": 85,
+                                                                "method": "default"}}}
+
+
+if "layerdbg" in tests and ck and has("LayeredDiffusionApply"):
+    # 01.10: альфа не доходит до файла — сохраняем сырую маску декодера (LayeredDiffusionDecode) и картинку VAE отдельно
+    cfg = next((c for c in opts("LayeredDiffusionApply", "config") if "SDXL" in c and "Conv" in c), None)
+    wf = base_sdxl(ck[0], "masterpiece, best quality, a single red apple with a green leaf, studio product shot", "lowres, worst quality, background",
+                   1024, 1024, 25, 7, "fujion_ldbg_vae", extra_model=["10", 0])
+    wf["10"] = {"class_type": "LayeredDiffusionApply", "inputs": {"model": ["1", 0], "config": cfg, "weight": 1.0}}
+    wf["11"] = {"class_type": "LayeredDiffusionDecode", "inputs": {"samples": ["5", 0], "images": ["6", 0], "sd_version": "SDXL", "sub_batch_size": 16}}
+    wf["12"] = {"class_type": "MaskToImage", "inputs": {"mask": ["11", 1]}}
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": "fujion_ldbg_mask"}}
+    wf["14"] = {"class_type": "SaveImage", "inputs": {"images": ["11", 0], "filename_prefix": "fujion_ldbg_fg"}}
+    run("layerdiffuse_debug_mask", wf, PIC)
+
+if "vace" in tests:
+    un = [u for u in opts("UNETLoader", "unet_name") if "vace" in u.lower()]
+    te = [c for c in opts("CLIPLoader", "clip_name") if "umt5" in c]; vae = [v for v in opts("VAELoader", "vae_name") if "wan_2.1_vae" in v]
+    src = "/mnt/f/Pictures/FUJION/fujion_cup_00001_.png"                     # картонный робот Алексея
+    shutil.copy(src, os.path.expanduser("~/engines/ComfyUI/input/fujion_vace_in.png"))
+    print("vace: unet", un, "te", te, "vae", vae, flush=True)
+    if un and te and vae:
+        run("wan_vace_i2v_480p_33f", vace_i2v(un[0], te[0], vae[0], "fujion_vace_in.png",
+                                              "the cardboard robot slowly turns its head and waves, soft daylight from the window, gentle camera push-in"), VID, timeout=5400)
 print("журнал:", LOG)
