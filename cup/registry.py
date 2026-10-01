@@ -43,6 +43,12 @@ def save_chat(cid, messages, title=None, project=None):
         db.commit()
 
 
+def delete_chat(cid):
+    """насовсем (Алексей 01.10: разговоры чата удалять с концами)"""
+    with LOCK:
+        db.execute("DELETE FROM chats WHERE id=?", (cid,)); db.commit()
+
+
 def hide_chat(cid):
     with LOCK:
         db.execute("UPDATE chats SET hidden=1 WHERE id=?", (cid,)); db.commit()

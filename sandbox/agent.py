@@ -55,8 +55,11 @@ def configs(cfgdir, url, default="omni-q4"):
                                        "models": {m: {"name": m, "attachment": m == "gen", "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
               open(f"{cfgdir}/opencode.json", "w"))
     # context_length: hermes сжимает историю по нему (порог % окна); у нашего /v1/models окна нет — без него угадывал (01.10 вечер)
+    # background_review: после хода hermes сам гонял «обзор навыков» (до 16 запросов к модели от имени пользователя) —
+    # на локальных моделях это минуты впустую и мусорные «шаги» в таблице (01.10 вечер) — выключен
     open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n'
-                                             f'  context_length: {MODELS.get(default, 131072)}\n')
+                                             f'  context_length: {MODELS.get(default, 131072)}\n'
+                                             'auxiliary:\n  background_review:\n    enabled: false\n')
     open(f"{cfgdir}/kimi.toml", "w").write(f'default_model = "{default}"\n[providers.fujion]\ntype = "openai"\nbase_url = "{url}/v1"\napi_key = "local"\n'
                                            + "".join(f'[models."{m}"]\nprovider = "fujion"\nmodel = "{m}"\nmax_context_size = {c}\n' for m, c in MODELS.items()))
     json.dump({"providers": {"fujion": {"baseUrl": f"{url}/v1", "api": "openai-completions", "apiKey": "local",

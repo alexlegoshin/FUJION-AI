@@ -185,6 +185,19 @@ async def pending():
     return [{k: v for k, v in it.items() if k != "event"} for it in ITEMS.values() if it["state"] == "pending"]
 
 
+@app.get("/session_ok")
+async def session_ok():
+    """кому сейчас разрешено «на эту сессию» (win_cmd без вопроса)"""
+    return [{"agent": a, "session": s} for a, s in sorted(SESSION_OK)]
+
+
+@app.post("/session_ok/clear")
+async def session_ok_clear():
+    """ЦУП: отозвать все «на эту сессию» — следующая команда каждого агента снова ждёт решения (01.10 вечер)"""
+    n = len(SESSION_OK); SESSION_OK.clear()
+    return {"ok": True, "cleared": n}
+
+
 @app.get("/history")
 async def history(n: int = 30):
     with LOCK:

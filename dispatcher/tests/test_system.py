@@ -122,7 +122,8 @@ class Live(unittest.TestCase):
         n0 = n_events()
         httpx.post(f"{T1.U}/a/cup/c1/v1/chat/completions", timeout=30,
                    json={"model": "auto", "messages": [{"role": "user", "content": "вопрос 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "не то"}]})
-        self.assertTrue(events_since(n0)[0][3]["think"])                                # консоль: ступень 1 = рассуждение
+        ev = events_since(n0)[0]
+        self.assertIn(ev[1], ("omni-q6", "omni-q6x2")); self.assertFalse(ev[3]["think"])  # консоль (без форм): ступень 1 = Q6 быстро
 
     def test_pin(self):
         r = httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:pn1", "model": "gen", "think": True}).json()
@@ -216,7 +217,7 @@ class Live(unittest.TestCase):
         self.assertEqual((s["model_start"], s["rung_start"], s["tokens_in"], s["tokens_cached"]), ("omni-q6", 0, 240, 1800))
         self.assertIsNone(s["user_score"])                                                # нет оценки — NULL (NaN)
         r = httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 2, "complexity": 6}).json()
-        self.assertEqual((r["label"], r["effect"]), ("Очень плохо", "ступень 1"))          # авто: «плохо» и ниже — ступень вверх
+        self.assertEqual((r["label"], r["effect"]), ("Очень плохо", "ступень 3: omni-q4 · думает · core"))   # база Q6: следующий пролёт — Q4 думает
         self.assertEqual(httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 9}).status_code, 400)
         # новый ход человека = новый шаг
         m3 = m2 + [{"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь напиши README"}]
@@ -235,11 +236,11 @@ class Live(unittest.TestCase):
             self.assertNotIn("escalate", st[0][3]["tools"])
             r = httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 1}).json()
             self.assertEqual(r["effect"], "записано")
-            r = httpx.post(f"{T1.U}/admin/rung", json={"addr": "opencode:st1", "rung": 3}).json()
-            self.assertEqual(r["rung"], 3)
+            r = httpx.post(f"{T1.U}/admin/rung", json={"addr": "opencode:st1", "rung": 7}).json()
+            self.assertEqual(r["rung"], 7)
             n0 = n_events()
             httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m4 + [{"role": "assistant", "content": "x"}, {"role": "user", "content": "дальше"}]}, timeout=30)
-            self.assertTrue(events_since(n0)[0][3]["think"])                              # ступень 3 = думает · slim
+            self.assertTrue(events_since(n0)[0][3]["think"])                              # ступень 7 = Q4 · думает · slim
             self.assertEqual(httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:st1"}).json()[0]["mode"], "manual")
         finally:
             httpx.post(f"{T1.U}/admin/settings", json={"mode": "auto"})
@@ -283,6 +284,27 @@ class Live(unittest.TestCase):
     def test_ladder_view(self):
         j = httpx.get(f"{T1.U}/admin/ladder").json()
         self.assertEqual(j["policy"], "fujion")
+
+
+class Spans(unittest.TestCase):
+    """лестница пролётами (01.10 вечер): Q4 быстро → Q6 быстро → Q4 думает → Q6 думает → gen быстро → gen думает, × формы"""
+    def esc(self):
+        sp = {"omni-q4": [["omni-q4", False], ["omni-q6", False], ["omni-q4", True], ["omni-q6", True], ["gen", False], ["gen", True]]}
+        return E.Escalation(dict(spans=sp, forms=["core", "slim", "full"], ladder_kind="full+agent"))
+
+    def test_order_and_jumps(self):
+        es = self.esc()
+        lad = es.ladder("omni-q4", aware=True)
+        self.assertEqual(len(lad), 18)
+        self.assertEqual([(x["model"], x["think"], x["agent"]) for x in lad[:4]],
+                         [("omni-q4", False, "core"), ("omni-q4", False, "slim"), ("omni-q4", False, "full"), ("omni-q6", False, "core")])
+        self.assertEqual((lad[12]["model"], lad[12]["think"]), ("gen", False))
+        s = es.state("s"); s.update(base="omni-q4", aware=True, rung=1)
+        self.assertEqual(es.jump("s", "span", "x"), 3)      # Очень плохо: Q4 быстро → Q6 быстро
+        self.assertEqual(es.jump("s", "span", "x"), 6)      # Q6 быстро → Q4 думает
+        self.assertEqual(es.jump("s", "gen", "x"), 12)      # Провал: сразу gen быстрый
+        self.assertEqual(es.jump("s", "gen", "x"), 15)      # уже gen быстрый — следующий пролёт
+        self.assertEqual(len(es.ladder("omni-q4", aware=False)), 6)   # без форм — 6 ступеней
 
 
 class ConsultWindow(unittest.TestCase):

@@ -692,7 +692,7 @@ async def admin_ladder():
         step = STEPS.get(STEP_OF[s]) if s in STEP_OF else None
         out[s] = {"rung": st["rung"], "base": st["base"], "turn": st["turn"], "tried": st["tried"], "aware": st.get("aware", False),
                   "ladder": lad, "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
-                  "step": {k: step[k] for k in STEP_BRIEF} if step else None}
+                  "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None}
     return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global"), "mode": SETTINGS["mode"], "perms": SETTINGS["perms"]}
 
 
@@ -742,8 +742,9 @@ async def admin_step_rate(request: Request):
     if not step:
         return JSONResponse({"error": "шага нет — агент ещё не обращался к моделям"}, status_code=404)
     score, cx = j.get("score"), j.get("complexity")
-    if score is not None and score not in ST.SCORES or cx is not None and not (isinstance(cx, int) and 1 <= cx <= 10):
-        return JSONResponse({"error": "score 1–7, complexity 1–10"}, status_code=400)
+    # сложность человека — 0–10 (01.10 вечер: ползунок рождается ровно по центру, на 5)
+    if score is not None and score not in ST.SCORES or cx is not None and not (isinstance(cx, int) and 0 <= cx <= 10):
+        return JSONResponse({"error": "score 1–7, complexity 0–10"}, status_code=400)
     s = s or step.get("session")
     # 01.10 вечер (Алексей): оценка шага — только ДО следующего шага; написал агенту новое сообщение — шаг закрыт, пусто = NaN
     if step["kind"] == "agent" and STEP_OF.get(step.get("session")) != sid:
@@ -753,7 +754,13 @@ async def admin_step_rate(request: Request):
     live = step["kind"] == "agent" and s and STEP_OF.get(s) == sid      # эскалация — только по текущему шагу
     if score is not None and live and SETTINGS["mode"] == "auto" and not POL["passive"] and POL["escalation"] and s in ESC.st:
         if score <= 3:
-            ESC.up(s, "человека не устроил результат"); effect = f"ступень {ESC.state(s)['rung']}"   # без баллов — модели они ни к чему
+            # без баллов в причине — модели они ни к чему. Плохо — ступень; Очень плохо — следующий пролёт; Провал — gen быстрый
+            why = "человека не устроил результат"
+            if score == 3:
+                ESC.up(s, why)
+            else:
+                ESC.jump(s, "gen" if score == 1 else "span", why)
+            effect = f"ступень {ESC.state(s)['rung']}: {rung_label(s, ESC.state(s)['rung'])}"
         else:
             ESC.state(s)["floor"] = (0, 0); effect = "записано, память провала сброшена"
     if score is not None:      # и в общую таблицу оценок (совместимость: good/ok/bad)
@@ -774,8 +781,9 @@ async def admin_steps(session: str = "", addr: str = "", n: int = 100):
     addrs = [a for a in addr.split(",") if a]
     sessions = {session} | {s for s, a in ADDR.items() if a in addrs}
     rows = STEPS.list(sessions, addrs, min(n, 1000))
-    for r in rows:      # open — шаг ещё можно оценить (текущий шаг сессии; консультант — всегда)
+    for r in rows:      # open — шаг ещё можно оценить (текущий шаг сессии; консультант — всегда); n — номер шага в сессии
         r["open"] = r["kind"] == "consult" or STEP_OF.get(r["session"]) == r["id"]
+        r["n"] = STEPS.ordinal(r["session"], r["id"]) if r["kind"] == "agent" else None
     return rows
 
 
@@ -1093,8 +1101,9 @@ async def proxy(full: str, request: Request):
     pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
     if pin:
         esc_on = ladder_on = False                           # фиксация в ЦУП выключает лестницу этой сессии
-    if esc_on and ESC.tool_enabled() and body.get("tools"):
-        E.inject_tool(body, anthropic)
+    esc_tool = False
+    if esc_on and ESC.tool_enabled() and body.get("tools") and not console:    # чату ЦУП escalate не нужен (эскалация — кнопками)
+        E.inject_tool(body, anthropic); esc_tool = True
     raw_body = body                                          # после escalate, до ступени и формы агента
 
     def build(spec, rung, tried):
@@ -1184,7 +1193,10 @@ async def proxy(full: str, request: Request):
     pre = None
     if agent_turn and not console and not rec.get("service"):
         s_ = rec.get("session")
-        if (rec.get("turn_new") and not rec.get("retry")) or s_ not in STEP_OF:
+        # новый шаг = сменился ход сессии (а не флаг «первый запрос хода»): первый запрос хода мог уйти в «переполнение»,
+        # агент сжал историю и повторил — это всё тот же новый шаг (01.10 вечер: шаг потерялся после сжатия opencode)
+        cur_step = STEPS.get(STEP_OF[s_]) if s_ in STEP_OF else None
+        if cur_step is None or (cur_step.get("turn") != rec.get("turn") and not rec.get("retry")):
             info = dict(addr=f"{agent}:{sid}" if sid else None, mode=SETTINGS["mode"], perms=SETTINGS["perms"], policy=POL["name"],
                         pinned=int(bool(pin)), pin_scope=(pin or {}).get("scope"), pin_model=(pin or {}).get("model"),
                         pin_think=int(bool((pin or {}).get("think"))) if pin else None, pin_form=(pin or {}).get("agent"),
@@ -1287,8 +1299,9 @@ async def proxy(full: str, request: Request):
 
     top_text = "СТОП: модель просит помощи, а выше ступеней нет (или лимит внутренних повторов). Нужна помощь человека."
 
-    # ---- эскалация или проверка «готово»: ответ модели буферизуется целиком (иначе не вырезать), keep-alive идёт
-    if esc_on or done_on:
+    # ---- эскалация или проверка «готово»: ответ модели буферизуется целиком (иначе не вырезать), keep-alive идёт.
+    # Буфер — только когда есть что вырезать (escalate подмешан или проверка «готово»); чат ЦУП идёт потоком (01.10 вечер)
+    if esc_tool or done_on:
         if not body.get("stream"):
             cur, hops = body, 0
             try:

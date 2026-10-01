@@ -189,7 +189,7 @@ class Ratings(unittest.TestCase):
         n0 = n_events()
         post("rt1", [{"role": "user", "content": "задача 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "переделай"}])
         st = starts_since(n0)
-        self.assertEqual((st[0][1], st[0][3]["think"]), ("omni-q6", True))     # ступень 1 = та же модель с рассуждением
+        self.assertEqual((st[0][1], st[0][3]["think"]), ("omni-q4", True))     # база Q6, без форм: ступень 1 = Q4 думает (пролёты)
         self.assertEqual(self.rate(sess, "good").json()["effect"], "память провала сброшена")
         n0 = n_events()
         post("rt1", [{"role": "user", "content": "задача 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "переделай"},

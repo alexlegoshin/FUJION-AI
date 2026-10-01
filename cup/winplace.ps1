@@ -3,7 +3,7 @@
 # Different monitors: both maximized. Agent window is found via its process: wsl.exe with "--rid <id>" ->
 # conhost.exe child of it -> its ConsoleWindowClass window (titles change, processes do not).
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File winplace.ps1 -Rid r1234abcd [-Mode tile|max]
-param([string]$Rid = "", [string]$Mode = "tile", [int]$WaitSec = 20)
+param([string]$Rid = "", [string]$Mode = "tile", [int]$WaitSec = 20, [string]$Icon = "")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
@@ -19,6 +19,8 @@ public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int s);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr hi, string name, uint type, int cx, int cy, uint fl);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
@@ -57,6 +59,11 @@ $cup = Find-Cup
 $agent = [IntPtr]::Zero
 if ($Rid) {
   for ($i = 0; $i -lt ($WaitSec * 4) -and $agent -eq [IntPtr]::Zero; $i++) { $agent = Find-Agent $Rid; if ($agent -eq [IntPtr]::Zero) { [Threading.Thread]::Sleep(250) } }
+}
+# agent window icon (instead of the WSL penguin): WM_SETICON small + big from the .ico file
+if ($Icon -and $agent -ne [IntPtr]::Zero -and (Test-Path $Icon)) {
+  $big = [W]::LoadImage([IntPtr]::Zero, $Icon, 1, 32, 32, 0x10); $small = [W]::LoadImage([IntPtr]::Zero, $Icon, 1, 16, 16, 0x10)
+  [void][W]::SendMessage($agent, 0x80, [IntPtr]1, $big); [void][W]::SendMessage($agent, 0x80, [IntPtr]0, $small)
 }
 if ($Mode -eq 'max' -or $agent -eq [IntPtr]::Zero) {      # only CUP (start) or agent not found: maximize what we have
   if ($cup -ne [IntPtr]::Zero) { [void][W]::ShowWindow($cup, 3) }

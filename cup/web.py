@@ -17,6 +17,12 @@ async def index():
     return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-store"})
 
 
+@app.get("/favicon.png")
+async def favicon():
+    """иконка ЦУП (картинка Алексея fujion_cup_00002_) — Chrome-приложение ставит её на панель задач"""
+    return FileResponse(os.path.join(HERE, "static", "favicon.png"))
+
+
 @app.get("/work")
 async def work():
     """01.10: пульт снова одностраничный — старый адрес ведёт на главную"""
@@ -93,7 +99,19 @@ BRIDGE = "http://127.0.0.1:7010"
 async def bridge_state():
     p = await asyncio.to_thread(cup.get, BRIDGE + "/pending", 2)
     h = await asyncio.to_thread(cup.get, BRIDGE + "/history?n=15", 2)
-    return {"up": p is not None, "pending": p or [], "history": h or []}
+    so = await asyncio.to_thread(cup.get, BRIDGE + "/session_ok", 2)
+    return {"up": p is not None, "pending": p or [], "history": h or [], "session_ok": so or []}
+
+
+@app.post("/api/bridge/clear")
+async def bridge_clear():
+    """отозвать все «на эту сессию»"""
+    import urllib.request
+    try:
+        r = await asyncio.to_thread(lambda: json.load(urllib.request.urlopen(urllib.request.Request(BRIDGE + "/session_ok/clear", b"", method="POST"), timeout=5)))
+        return r
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
 
 
 @app.post("/api/bridge/decide/{iid}")
@@ -140,20 +158,163 @@ async def disp(path: str, request: Request):
         return JSONResponse({"error": f"Диспетчер недоступен: {e}"}, status_code=502)
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dispatcher"))
+from consult import Jail  # noqa: E402  (тот же «тюремный» доступ к папке, что у консультанта: только список/чтение/поиск)
+
+OFFLINE_WIN = "/mnt/e/Documents/Agents/Offline"            # сюда кладутся файлы из чата (перетаскивание)
+OFFLINE_RO = "/mnt/offline" if os.path.ismount("/mnt/offline") else OFFLINE_WIN   # модели читают отсюда (только чтение)
+CHAT_TOOLS = [
+    {"type": "function", "function": {"name": "list_dir", "description": "List files in the user's Offline folder (relative path).",
+                                      "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
+    {"type": "function", "function": {"name": "read_file", "description": "Read lines of a file from the Offline folder (relative path, up to 200 lines).",
+                                      "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "start": {"type": "integer"},
+                                                                                     "lines": {"type": "integer"}}, "required": ["path"]}}},
+    {"type": "function", "function": {"name": "grep", "description": "Search a regular expression in the Offline folder files.",
+                                      "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}},
+                                                     "required": ["pattern"]}}},
+]
+CHAT_SYS = ("У тебя есть папка пользователя с файлами (Offline): инструменты list_dir, read_file, grep — только чтение. "
+            "Если вопрос про файлы — сначала посмотри их. Отвечай по-русски.")
+FREE = ("free-qwen", "free-gemma")
+
+
 @app.post("/api/chat/{sid}")
 async def chat(sid: str, request: Request):
-    """консоль ЦУП → Диспетчер /a/cup/<sid>/v1 (поток SSE как есть): модель auto, эскалация — по кнопкам оценки"""
+    """чат ЦУП (поток SSE как есть, по мере генерации). {messages, model: auto | free-qwen | free-gemma, think, files: bool}
+    auto — Диспетчер /a/cup/<sid>/v1 (лестница, эскалация кнопками); free-* — /offline/v1 (без цензуры, без сети).
+    Инструменты (01.10 вечер): только чтение папки Offline — сюда же падают файлы, перетащенные в чат. Цикл вызовов — здесь."""
     body = await request.json()
-    body.update(stream=True, model=body.get("model") or "auto")
+    model = body.get("model") or "auto"
+    url = f"{DISP}/offline/v1/chat/completions" if model in FREE else f"{DISP}/a/cup/{sid}/v1/chat/completions"
+    msgs = list(body.get("messages") or [])
+    use_files = body.get("files", True)
+    if use_files:
+        msgs = [{"role": "system", "content": CHAT_SYS}] + [m for m in msgs if m.get("role") != "system"]
+    jail = Jail(OFFLINE_RO)
+    ev = lambda o: ("data: " + json.dumps(o, ensure_ascii=False) + "\n\n").encode()
 
     async def gen():
         try:
-            async with HC.stream("POST", f"{DISP}/a/cup/{sid}/v1/chat/completions", json=body) as r:
-                async for chunk in r.aiter_raw():
-                    yield chunk
+            for _ in range(8):                                # до 8 кругов инструментов
+                req = {"model": model, "messages": msgs, "stream": True, "chat_template_kwargs": {"enable_thinking": bool(body.get("think"))}}
+                if use_files:
+                    req["tools"] = CHAT_TOOLS
+                calls, content, buf = {}, "", b""
+                async with HC.stream("POST", url, json=req) as r:
+                    async for chunk in r.aiter_raw():
+                        buf += chunk
+                        while b"\n" in buf:
+                            line, buf = buf.split(b"\n", 1)
+                            s = line.strip()
+                            if not s.startswith(b"data:") or s[5:].strip() == b"[DONE]":
+                                continue
+                            try:
+                                o = json.loads(s[5:])
+                            except Exception:
+                                continue
+                            d = ((o.get("choices") or [{}])[0].get("delta") or {}) if isinstance(o, dict) else {}
+                            for tc in d.get("tool_calls") or []:            # вызовы копим, наружу не шлём
+                                c = calls.setdefault(tc.get("index", 0), {"id": tc.get("id"), "name": "", "args": ""})
+                                f = tc.get("function") or {}
+                                c["id"] = c["id"] or tc.get("id"); c["name"] += f.get("name") or ""; c["args"] += f.get("arguments") or ""
+                            content += d.get("content") or ""
+                            if d.get("content") or d.get("reasoning_content") or o.get("error") or o.get("model") and not d.get("tool_calls"):
+                                yield ev(o)
+                if not calls:
+                    break
+                msgs.append({"role": "assistant", "content": content, "tool_calls": [
+                    {"id": c["id"] or f"c{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}} for i, c in calls.items()]})
+                for i, c in calls.items():
+                    res = await asyncio.to_thread(jail.call, c["name"], c["args"] or "{}")
+                    msgs.append({"role": "tool", "tool_call_id": c["id"] or f"c{i}", "content": res})
+                    yield ev({"fujion_tool": {"name": c["name"], "args": c["args"][:200], "result": res[:300]}})
         except Exception as e:
-            yield ("data: " + json.dumps({"error": {"message": f"Диспетчер недоступен: {e}"}}, ensure_ascii=False) + "\n\n").encode()
-    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+            yield ev({"error": {"message": f"Диспетчер недоступен: {e}"}})
+        yield b"data: [DONE]\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------- голос (01.10 вечер): ввод — whisper.cpp large-v3-turbo, вывод — Piper (4 русских голоса)
+TTS = "http://127.0.0.1:5100"
+WHISPER = "/home/phoenix/engines/whisper.cpp/build/bin/whisper-cli"
+WHISPER_M = "/mnt/models/audio/whisper/ggml-large-v3-turbo-q8_0.bin"
+
+
+async def tts_up():
+    """сервер озвучки — по требованию (голоса грузятся один раз, CPU)"""
+    try:
+        await HC.get(TTS + "/voices", timeout=1); return True
+    except Exception:
+        pass
+    subprocess.Popen(["/home/phoenix/engines/piper/.venv/bin/python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tts_server.py")],
+                     stdout=open("/tmp/cup_tts.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        try:
+            await HC.get(TTS + "/voices", timeout=1); return True
+        except Exception:
+            continue
+    return False
+
+
+@app.get("/api/voice/voices")
+async def voice_list():
+    if not await tts_up():
+        return JSONResponse({"error": "озвучка не запустилась — /tmp/cup_tts.log"}, status_code=502)
+    return (await HC.get(TTS + "/voices", timeout=3)).json()
+
+
+@app.post("/api/voice/tts")
+async def voice_tts(request: Request, voice: str = "irina", rate: float = 1.0):
+    from fastapi.responses import Response
+    if not await tts_up():
+        return JSONResponse({"error": "озвучка не запустилась — /tmp/cup_tts.log"}, status_code=502)
+    r = await HC.post(TTS + "/tts", params={"voice": voice, "rate": rate}, content=await request.body(), timeout=120)
+    return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "audio/wav"))
+
+
+@app.post("/api/voice/stt")
+async def voice_stt(request: Request):
+    """WAV 16 кГц моно (пишет страница) -> текст. Видеокарта, если свободно ≥ 2 ГБ VRAM (иначе CPU, медленнее — модели не трогаем)"""
+    import tempfile
+    data = await request.body()
+    if len(data) < 2000:
+        return JSONResponse({"error": "пустая запись"}, status_code=400)
+    f = tempfile.NamedTemporaryFile(suffix=".wav", delete=False); f.write(data); f.close()
+    try:
+        free = await asyncio.to_thread(cup.sh, "/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i 0")
+        gpu = free.strip().isdigit() and int(free) >= 2000
+        cmd = f". /etc/profile.d/cuda.sh; export CUDA_VISIBLE_DEVICES=0; {WHISPER} -m {WHISPER_M} -l ru -nt -np -t 6 {'' if gpu else '-ng'} -f {f.name}"
+        t0 = time.time()
+        p = await asyncio.to_thread(subprocess.run, ["bash", "-c", cmd], capture_output=True, text=True, timeout=300)
+        text = " ".join(x.strip() for x in p.stdout.splitlines() if x.strip())
+        if not text and p.returncode:
+            return JSONResponse({"error": (p.stderr or "whisper упал")[-300:]}, status_code=500)
+        return {"text": text, "sec": round(time.time() - t0, 1), "gpu": gpu}
+    finally:
+        os.unlink(f.name)
+
+
+@app.post("/api/offline/upload")
+async def chat_upload(request: Request, name: str):
+    """перетащенный в чат файл -> папка Offline (E:\\Documents\\Agents\\Offline); существующий не затираем — имя с номером"""
+    base = os.path.basename(name).strip() or "file"
+    if base.startswith("."):
+        base = "_" + base
+    os.makedirs(OFFLINE_WIN, exist_ok=True)
+    root, ext = os.path.splitext(base)
+    dst, k = os.path.join(OFFLINE_WIN, base), 1
+    while os.path.exists(dst):
+        dst = os.path.join(OFFLINE_WIN, f"{root} ({k}){ext}"); k += 1
+    size = 0
+    with open(dst, "wb") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > 300 * 1024 * 1024:
+                f.close(); os.remove(dst)                    # наш недописанный кусок, не файл пользователя
+                return JSONResponse({"error": "больше 300 МБ — положи в папку вручную"}, status_code=413)
+            f.write(chunk)
+    return {"ok": True, "name": os.path.basename(dst), "kb": size // 1024, "folder": "E:\\Documents\\Agents\\Offline"}
 
 
 import re  # noqa: E402
@@ -186,7 +347,8 @@ def place_windows(rid):
         if not WINPLACE:
             WINPLACE = subprocess.run(["wslpath", "-w", os.path.join(os.path.dirname(os.path.abspath(__file__)), "winplace.ps1")],
                                       capture_output=True, text=True, timeout=5).stdout.strip()
-        subprocess.Popen([cup.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", WINPLACE, "-Rid", rid],
+        subprocess.Popen([cup.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", WINPLACE, "-Rid", rid,
+                          "-Icon", "E:\\Documents\\Claude Code\\_outside\\icons\\fujion_agent.ico"],   # иконка окна агента вместо пингвина WSL
                          cwd="/mnt/c/Windows", stdout=open("/tmp/cup_winplace.log", "a"), stderr=subprocess.STDOUT)
     except Exception:
         pass
@@ -393,6 +555,23 @@ async def chat_save(cid: str, request: Request):
 async def chat_hide(cid: str):
     registry.hide_chat(cid)
     return {"ok": True}
+
+
+@app.delete("/api/chats/{cid}")
+async def chat_delete(cid: str):
+    """удалить разговор с концами (решение Алексея 01.10: чат — да, насовсем)"""
+    registry.delete_chat(cid)
+    return {"ok": True}
+
+
+@app.get("/api/offline")
+async def offline_list():
+    """что лежит в папке Offline (для чата)"""
+    try:
+        return sorted(({"name": f, "kb": os.path.getsize(os.path.join(OFFLINE_WIN, f)) // 1024} for f in os.listdir(OFFLINE_WIN)
+                       if os.path.isfile(os.path.join(OFFLINE_WIN, f))), key=lambda x: x["name"].lower())
+    except OSError:
+        return []
 
 
 import media  # noqa: E402  (фото и видео: ComfyUI)

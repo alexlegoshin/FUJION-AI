@@ -240,6 +240,11 @@ class Steps:
                        triage_model=f"шаг {parent}", _types=(p["types"] or "").split(",") if p["types"] else [])
         return self._insert(row)
 
+    def ordinal(self, session, sid):
+        """номер шага внутри сессии (1, 2, 3…) — а не id строки общей таблицы"""
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM agent_steps WHERE session=? AND kind='agent' AND id<=?", (session, sid)).fetchone()[0]
+
     def by_consult(self, cid):
         with self.lock:
             r = self.db.execute("SELECT id FROM agent_steps WHERE consult_id=? ORDER BY id DESC LIMIT 1", (cid,)).fetchone()

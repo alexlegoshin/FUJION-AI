@@ -55,23 +55,19 @@ escalation:
   turn_budget_requests: 40
   memory_s: 1800              # память провала: новый ход сессии не ниже достигнутой ступени
   max_hops: 2                 # внутренних повторов на один запрос агента («рано» / подъём)
-  # Ступени ПОСЛЕ базовой (база = модель по контексту: Q6 или Q4; ступень 0 = база · быстро · core). Три оси (01.10):
-  # усилие (быстро → рассуждение; почти даром) → полнота агента (core → slim → full; перечитать контекст) → модель
-  # (генералист; загрузка + перечитать). Контекст — фильтр: ступень, чья модель не вмещает текущий контекст, пропускается
-  # (генералист — 64K). Для политик без формы агента (P0–P7) ступени, отличающиеся только agent, сливаются — лестница прежняя.
-  # Порядок (Алексей 01.10): core быстро → core думает → slim быстро → slim думает → full сразу думает → генералист быстро →
-  # генералист думает (полный агент). База генералист: думает·core → быстро·slim → думает·slim → думает·full.
-  ladder:
-    omni-q6:   [{model: omni-q6, think: true, agent: core}, {model: omni-q6, think: false, agent: slim}, {model: omni-q6, think: true, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q6x2: [{model: omni-q6x2, think: true, agent: core}, {model: omni-q6x2, think: false, agent: slim}, {model: omni-q6x2, think: true, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    # 01.10 вечер (Алексей, «мб временно»): старт — всегда Q4 (быстрее грузится и отвечает), Q6 — ступень эскалации:
-    # на ступени полного агента вместо «Q4 · думает · full» — Q6 (двойной Q4 — двойной Q6). Длина лестницы прежняя (0–6).
-    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    gen:       [{model: gen, think: true, agent: core}, {model: gen, think: false, agent: slim}, {model: gen, think: true, agent: slim}, {model: gen, think: true, agent: full}]
-  # Полностью по базам (окно → под контекст при запасе 8K): omni-q6 128K→~120K, omni-q6x2 2×64K→~56K, omni-q4 160K→~152K,
-  # omni-q4x2 2×80K→~72K, gen 64K→~56K. Ступени 5–6 (gen) при контексте > ~56K пропускаются. Вбок (та же ступень):
-  # q6x2 → q6 → q4, q4x2 → q4, q6 → q4. monster — не ступень (ночной консультант). free-* — агентам нельзя.
+  # Старый явный список ступеней (ladder, 0–6) — до 01.10 вечера; в git. Вбок (та же ступень, контекст): q6x2 → q6 → q4,
+  # q4x2 → q4, q6 → q4. Окна под контекст (запас 8K): q6 ~120K, q6x2 ~56K, q4 ~152K, q4x2 ~72K, gen ~56K.
+  # 01.10 вечер (Алексей): лестница «пролётами» — заменяет ladder для этих баз. Пролёт = модель × рассуждение, внутри — все
+  # формы агента core → slim → full. Q4 быстро → Q6 быстро → Q4 думает → Q6 думает → gen быстро → gen думает (18 ступеней).
+  # Сигналы Диспетчера и «Плохо» — ступень вверх; «Очень плохо» — в начало следующего пролёта; «Провал» — сразу gen быстрый.
+  # Без формы агента (консоль, prime) формы сливаются — 6 ступеней. Контекст — фильтр (gen 64K пропускается при > ~56K).
+  forms: [core, slim, full]
+  spans:
+    omni-q4:   [[omni-q4, false], [omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
+    omni-q4x2: [[omni-q4x2, false], [omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]
+    omni-q6:   [[omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
+    omni-q6x2: [[omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]
+    gen:       [[gen, false], [gen, true]]
   think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
 
 # Политики (01.10, эксперимент по статье): все варианты — флагами в ОДНОМ коде. Выбор: env DISPATCHER_POLICY > name.
@@ -137,6 +133,11 @@ adapters:
       compaction: ["You are a context summarization agent"]
       summary: ["Summarize what was done in this conversation"]
     continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."]
+  hermes:                            # 01.10 вечер: hermes кладёт служебное от имени пользователя — это не шаги человека
+    continue_markers: ["You've reached the maximum number of tool-calling iterations"]   # лимит итераций — тот же шаг
+    service_text_markers:
+      skill_review: ["Review the conversation above and update the skill library"]       # фоновый обзор навыков
+      compaction: ["You are a summarization agent creating a context checkpoint"]
   claude:                            # claude-code шлёт короткие боковые запросы без инструментов (заголовки, классификация)
     service_max_tokens: 1024
 

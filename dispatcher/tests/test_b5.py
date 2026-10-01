@@ -86,13 +86,18 @@ class B5(unittest.TestCase):
             h += [call(i, f"try{i}"), res(i, "Traceback (most recent call last):\nAssertionError")]
             self.post("stall", h)
         e = self.events()[-1]
-        self.assertEqual((e[1], e[3]["think"], e[3]["note"]), ("omni-q6", True, True))
+        # 01.10 вечер, лестница пролётами (база Q6, без форм): Q6 быстро → Q4 думает → Q6 думает → gen
+        self.assertEqual((e[1], e[3]["think"], e[3]["note"]), ("omni-q4", True, True))
         for i in range(3, 6):
             h += [call(i, f"try{i}"), res(i, "FAILED test_x")]
             r = self.post("stall", h)
-        self.assertEqual(self.events()[-1][1], "gen")
-        self.assertEqual(r.json()["choices"][0]["message"]["content"], "ok-gen")
+        self.assertEqual((self.events()[-1][1], self.events()[-1][3]["think"]), ("omni-q6", True))
         self.assertEqual(self.journal()[-1]["rung"], 2)
+        for i in range(6, 9):                                 # ещё 3 неудачи — генералист
+            h += [call(i, f"try{i}"), res(i, "FAILED test_y")]
+            r = self.post("stall", h)
+        self.assertEqual(r.json()["choices"][0]["message"]["content"], "ok-gen")
+        self.assertEqual(self.journal()[-1]["rung"], 3)
 
     def test_repeat_same_call(self):
         h = [SYS, {"role": "user", "content": "что-то"}]

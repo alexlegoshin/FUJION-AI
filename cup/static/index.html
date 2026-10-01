@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ЦУП FUJION</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
 /* ЦУП v1 (01.10). Стиль Алексея: «серый матовый, как картон, красиво и минималистично», шрифт Stolzl (заголовки — Thin).
    Две темы: тёмная — тёмно-серая (палитра темы Karton для ImageGlass), светлая — почти белая. Матово: без теней и бликов. */
@@ -101,10 +102,22 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 .rate.done button{opacity:.4} .rate.done button.sel{opacity:1}
 .composer{border-top:1px solid var(--line);padding:12px 26px 16px;display:flex;flex-direction:column;gap:8px;flex:none}
 .composer textarea{min-height:64px;max-height:40vh}
+.composer.drag{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--soft)}
+.chk{display:inline-flex;gap:5px;align-items:center;font-size:.84rem;color:var(--muted);cursor:pointer;white-space:nowrap}
+.chk input{margin:0}
+#c-mic.rec{color:var(--bad);border-color:var(--bad)}
+.convs li{position:relative} .convs li .del{position:absolute;right:4px;top:6px;padding:1px 7px;font-size:.72rem;opacity:0} .convs li:hover .del{opacity:1}
+.msg .tools{font-family:var(--mono);font-size:.72rem;color:var(--faint);display:flex;flex-direction:column;gap:2px}
+.msg .say{padding:1px 8px;font-size:.72rem}
 .est{font-family:var(--mono);font-size:.72rem;color:var(--faint)}
 
 /* агенты */
-.launch{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+/* поля форм: подпись одной строкой над полем, все поля и кнопка — по нижней линии (01.10 вечер: поля «плавали») */
+.launch{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(160px,1.4fr) minmax(150px,1fr) minmax(170px,1.1fr) auto;gap:10px;align-items:end}
+@media (max-width:1100px){.launch{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field>span{font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.field>input,.field>select{width:100%}
 .ses{display:flex;flex-direction:column;gap:8px}
 .ses .hd{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
 .ses .hd b{font-weight:400}
@@ -147,6 +160,7 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
 /* управление */
 .models{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
 .model{display:flex;flex-direction:column;gap:6px} .model.on{border-color:var(--accent)}
+.model>button,.model>.pill{margin-top:auto;align-self:stretch;text-align:center}   /* кнопки — по нижнему краю, в ряд */
 .model .id{font-family:var(--mono);font-size:.84rem}
 
 /* транскрипт */
@@ -191,11 +205,16 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
       </div>
       <div class="chat">
         <div class="msgs" id="c-msgs"></div>
-        <div class="composer">
-          <textarea id="c-text" placeholder="Сообщение… Ctrl+Enter — отправить"></textarea>
+        <div class="composer" id="c-drop">
+          <textarea id="c-text" placeholder="Сообщение… Ctrl+Enter — отправить. Файлы можно перетащить сюда — лягут в папку Offline"></textarea>
           <div class="row">
-            <input id="c-proj" class="grow" placeholder="папка проекта (необязательно), путь в WSL">
-            <span class="pill" id="c-model">модель выберет Диспетчер</span>
+            <select id="c-mdl" title="Модель"><option value="auto">авто (лестница)</option><option value="free-qwen">без цензуры · Qwen</option><option value="free-gemma">без цензуры · Gemma</option></select>
+            <label class="chk" title="Модель рассуждает перед ответом (дольше)"><input type="checkbox" id="c-think"> думает</label>
+            <label class="chk" title="Модель видит папку E:\Documents\Agents\Offline: список, чтение, поиск (только чтение)"><input type="checkbox" id="c-files" checked> файлы Offline</label>
+            <span class="grow"></span>
+            <button class="ghost" id="c-mic" title="Голосовой ввод: нажми — говори — нажми ещё раз">Голос</button>
+            <select id="c-tts" title="Озвучка ответов"><option value="off">озвучка: выкл</option><option value="after">озвучка: после ответа</option><option value="live">озвучка: по ходу</option></select>
+            <select id="c-voice" title="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
             <button id="c-send">Отправить</button>
           </div>
           <div class="est" id="c-est"></div>
@@ -208,25 +227,25 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
       <section>
         <h2>Запустить агента</h2>
         <div class="card launch">
-          <label class="label">агент<br><select id="a-agent" style="width:100%"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
-          <label class="label">проект (папка в E:\Documents\Agents)<br><input id="a-proj" placeholder="scratch" style="width:100%"></label>
-          <label class="label">фиксация формы агента<br><select id="a-prof" style="width:100%">
+          <label class="field"><span>агент</span><select id="a-agent"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
+          <label class="field" title="папка в E:\Documents\Agents (нет — создастся)"><span>проект</span><input id="a-proj" placeholder="папка в E:\Documents\Agents"></label>
+          <label class="field"><span>форма агента</span><select id="a-prof">
             <option value="auto">нет — лестница</option><option value="core">core</option>
             <option value="slim">slim</option><option value="stock">full (как есть)</option></select></label>
-          <label class="label">фиксация модели<br><select id="a-pin" style="width:100%"><option value="">нет — лестница</option></select></label>
-          <div style="display:flex;align-items:flex-end"><button id="a-start" style="width:100%">Запустить в окне терминала</button></div>
+          <label class="field"><span>модель</span><select id="a-pin"><option value="">нет — лестница</option></select></label>
+          <button id="a-start">Запустить в окне терминала</button>
         </div>
       </section>
       <section>
-        <div class="row"><h2 style="margin:0">Сессии</h2><span class="muted" style="font-size:.84rem">ступени: 0 быстро·core → 1 думает·core → 2 быстро·slim → 3 думает·slim → 4 думает·full → 5 ген. быстро → 6 ген. думает → человек</span></div>
+        <div class="row"><h2 style="margin:0">Сессии</h2><span class="muted" style="font-size:.84rem" title="в каждом пролёте — формы агента core → slim → full">лестница: Q4 быстро → Q6 быстро → Q4 думает → Q6 думает → gen быстро → gen думает → человек</span></div>
         <div id="a-list"></div>
       </section>
       <section>
         <div class="row"><h2 style="margin:0">Ночной консультант</h2><span class="pill" id="q-night"></span></div>
-        <div class="card row">
-          <span class="muted" style="font-size:.84rem">окно с</span><input id="q-start" type="time" style="width:auto">
-          <span class="muted" style="font-size:.84rem">до</span><select id="q-end" style="width:auto"></select>
-          <button id="q-save">Сохранить окно</button>
+        <div class="card row" style="gap:12px">
+          <span class="muted" style="font-size:.86rem">Работает ночью с</span><select id="q-start" class="hours"></select>
+          <span class="seg" id="q-mode"><button data-qm="hours">до часа</button><button data-qm="done" title="с начала окна — пока не разберёт всю очередь">до победного</button></span>
+          <select id="q-end" class="hours"></select>
           <span class="grow"></span>
           <button id="q-drain">Выполнить очередь сейчас</button>
         </div>
@@ -280,7 +299,7 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="card row pins">
           <select id="g-pm"></select>
           <select id="g-pt"><option value="">быстро</option><option value="1">думает</option></select>
-          <select id="g-pa"><option value="">форма: по лестнице</option><option>core</option><option>slim</option><option>full</option></select>
+          <select id="g-pa"><option value="">форма: лестница</option><option>core</option><option>slim</option><option>full</option></select>
           <button id="g-pin">Зафиксировать для всех</button><button id="g-unpin">Снять</button>
           <span class="muted" id="g-pinstate" style="font-size:.84rem"></span>
         </div>
@@ -290,7 +309,8 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="card" id="g-disp"></div>
       </section>
       <section>
-        <h2>Команды Windows</h2>
+        <div class="row"><h2 style="margin:0">Команды Windows</h2><span class="muted" id="g-sok" style="font-size:.84rem"></span>
+          <button id="g-sok-clear">Сбросить «на эту сессию»</button></div>
         <div class="card tbl" id="g-bridge"></div>
       </section>
     </div>
@@ -381,97 +401,197 @@ const SCORES = {1: "Провал", 2: "Очень плохо", 3: "Плохо", 
 const UI = {drag: false};
 let SCALES = {types: {}, axes: {}};
 j("/api/d/steps/scales").then(s => { if(s && !s.error) SCALES = s; });
-const pos = (v, lo, hi) => `calc(8px + (100% - 16px) * ${(v - lo) / (hi - lo)})`;
+// подпись над бегунком: у краёв прижимается внутрь (не вылезает за ползунок), посередине — по центру
+const pos = (v, lo, hi) => { const f = (v - lo) / (hi - lo); return `calc(8px + (100% - 16px) * ${f});transform:translateX(${-f * 100}%)`; };
 const scoreBox = (step, v) => `<div class="score ${v ? "rated" : "unset"}" data-step="${step}" title="Твоя оценка шага">
   <output class="bubble" style="left:${pos(v || 4, 1, 7)}">${v ? SCORES[v] : "оцени шаг"}</output>
   <input type="range" min="1" max="7" step="1" value="${v || 4}" aria-label="Оценка шага"><div class="cap"><span>Провал</span><span>Блестяще</span></div></div>`;
-const cxBox = (step, v) => `<div class="score cx ${v ? "rated" : "unset"}" data-step="${step}" style="width:160px" title="Насколько сложной задача была для тебя (необязательно)">
-  <output class="bubble" style="left:${pos(v || 5, 1, 10)}">${v ? "сложность " + v : "твоя сложность?"}</output>
-  <input type="range" min="1" max="10" step="1" value="${v || 5}" aria-label="Сложность задачи"><div class="cap"><span>1</span><span>10</span></div></div>`;
-document.addEventListener("pointerdown", e => { if(e.target.closest(".score")) UI.drag = true; });
-document.addEventListener("pointerup", () => setTimeout(() => UI.drag = false, 1500));
+// сложность человека — 0–10, бегунок рождается ровно по центру (5); нет касания — NaN
+const cxBox = (step, v) => `<div class="score cx ${v != null ? "rated" : "unset"}" data-step="${step}" style="width:170px" title="Насколько сложной задача была для тебя (необязательно)">
+  <output class="bubble" style="left:${pos(v ?? 5, 0, 10)}">${v != null ? "сложность " + v : "твоя сложность?"}</output>
+  <input type="range" min="0" max="10" step="1" value="${v ?? 5}" aria-label="Сложность задачи"><div class="cap"><span>0</span><span>10</span></div></div>`;
+// оценка = КАСАНИЕ (отпустил мышь / нажал клавишу), а не «значение изменилось»: взял бегунок на 5 и отпустил на 5 — это 5,
+// а не NaN (01.10 вечер: change не срабатывал, если значение не сдвинулось)
+async function commitScore(box){
+  const cx = box.classList.contains("cx"), v = +box.querySelector("input").value;
+  const r = await post("/api/d/step/rate", cx ? {step_id: +box.dataset.step, complexity: v} : {step_id: +box.dataset.step, score: v});
+  if(r && r.ok){ box.classList.remove("unset", "active"); box.classList.add("rated"); }
+  toast(r && r.ok ? (cx ? `Твоя сложность ${v} записана` : `${r.label}: ${r.effect}`) : (r && r.error) || "Диспетчер недоступен");
+}
+let SC_BOX = null;
+document.addEventListener("pointerdown", e => { if(e.target.matches && e.target.matches(".score input[type=range]")){ UI.drag = true; SC_BOX = e.target.closest(".score"); } });
+document.addEventListener("pointerup", () => { if(SC_BOX){ const b = SC_BOX; SC_BOX = null; commitScore(b); } setTimeout(() => UI.drag = false, 1500); });
+document.addEventListener("keyup", e => { const box = e.target.closest && e.target.closest(".score");
+  if(box && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Enter", " "].includes(e.key)) commitScore(box); });
 document.addEventListener("input", e => {
   const box = e.target.closest(".score"); if(!box) return;
   const cx = box.classList.contains("cx"), v = +e.target.value, b = box.querySelector(".bubble");
-  box.classList.add("active"); b.style.left = cx ? pos(v, 1, 10) : pos(v, 1, 7); b.textContent = cx ? "сложность " + v : SCORES[v];
-});
-document.addEventListener("change", async e => {
-  const box = e.target.closest(".score"); if(!box) return;
-  const cx = box.classList.contains("cx"), v = +e.target.value;
-  const r = await post("/api/d/step/rate", cx ? {step_id: +box.dataset.step, complexity: v} : {step_id: +box.dataset.step, score: v});
-  box.classList.remove("unset", "active"); box.classList.add("rated");
-  toast(r && r.ok ? (cx ? `Сложность ${v} записана` : `${r.label}: ${r.effect}`) : (r && r.error) || "Диспетчер недоступен");
+  box.classList.add("active"); b.setAttribute("style", "left:" + (cx ? pos(v, 0, 10) : pos(v, 1, 7))); b.textContent = cx ? "сложность " + v : SCORES[v];
 });
 const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span class="pill" title="${esc(SCALES.types[x] || "")}">${esc(x)}</span>`).join(" ");
 
 /* ---------- ЧАТ ---------- */
 let C = null;
-const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false, project: ""});
+const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
+// настройки чата помнятся (модель, думает, файлы, озвучка, голос)
+["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
+["c-think", "c-files"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });
 async function chatsList(){
   const L = await j("/api/chats") || [];
-  $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}">${esc(c.title)}<small>${ago(c.updated)} · ${c.n} сообщ.</small></li>`).join("")
+  $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}">${esc(c.title)}<small>${ago(c.updated)} · ${c.n} сообщ.</small>
+      <button class="ghost del" data-cdel="${c.id}" title="Удалить разговор насовсем">×</button></li>`).join("")
     : '<li class="faint" style="cursor:default">пока пусто</li>';
 }
 $("c-list").onclick = async e => {
+  const del = e.target.closest("[data-cdel]");
+  if(del){                                     // удаление насовсем — вторым нажатием
+    if(!del.dataset.sure){ del.dataset.sure = 1; del.textContent = "удалить?"; setTimeout(() => { if(del.isConnected){ delete del.dataset.sure; del.textContent = "×"; } }, 4000); return; }
+    await fetch(`/api/chats/${del.dataset.cdel}`, {method: "DELETE"});
+    if(C && C.id === del.dataset.cdel){ C = newConv(); renderConv(); }
+    toast("Разговор удалён"); chatsList(); return;
+  }
   const li = e.target.closest("[data-c]"); if(!li) return;
   const c = await j(`/api/chats/${li.dataset.c}`); if(!c) return;
-  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false, project: c.project || ""};
-  $("c-proj").value = C.project; renderConv(); chatsList();
+  SAY.reset();
+  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false};
+  renderConv(true); chatsList();
 };
-$("c-new").onclick = () => { C = newConv(); $("c-proj").value = ""; $("c-est").textContent = ""; $("c-model").textContent = "модель выберет Диспетчер"; renderConv(); chatsList(); };
-function renderConv(){
+$("c-new").onclick = () => { SAY.reset(); C = newConv(); $("c-est").textContent = ""; renderConv(); chatsList(); };
+function renderConv(force){
   const el = $("c-msgs");
-  if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор. Модель выберет Диспетчер по длине сообщения и папке проекта.<br>Под ответом — оценка: «не справилась» поднимает ступень (рассуждение → генералист).</div>'; return; }
+  const atBottom = force || el.scrollHeight - el.scrollTop - el.clientHeight < 90;   // читаешь выше — не дёргаем вниз
+  if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор. «Авто» — модель выбирает Диспетчер; «без цензуры» — Qwen или Gemma, без сети.<br>Перетащи файлы в поле ввода — модель прочитает их из папки Offline. Под ответом «авто» — оценка.</div>'; return; }
   const last = C.msgs.length - 1;
   el.innerHTML = C.msgs.map((m, i) => m.role === "user" ? `<div class="msg u"><div class="t">${esc(m.content)}</div></div>` :
-    `<div class="msg a">${m.reasoning ? `<details><summary>рассуждение · ${m.reasoning.length} симв.</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
-     <div class="t">${esc(m.content || "…")}</div><div class="meta">${esc(m.meta || "")}</div>${m.done && i === last ? rateBox("cup:" + C.id) : ""}</div>`).join("");
-  el.scrollTop = el.scrollHeight;
+    `<div class="msg a">${m.reasoning ? `<details ${m.done ? "" : "open"}><summary>рассуждение · ${m.reasoning.length} симв.</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
+     ${m.tools && m.tools.length ? `<div class="tools">${m.tools.map(t => `<span>→ ${esc(t.name)} ${esc(t.args)}</span>`).join("")}</div>` : ""}
+     <div class="t">${esc(m.content || "…")}</div>
+     <div class="row" style="gap:6px"><span class="meta">${esc(m.meta || "")}</span>${m.done && m.content ? `<button class="ghost say" data-say="${i}" title="Озвучить / остановить">▶</button>` : ""}</div>
+     ${m.done && i === last && (m.model || "auto") === "auto" ? rateBox("cup:" + C.id) : ""}</div>`).join("");
+  if(atBottom) el.scrollTop = el.scrollHeight;
 }
-let estT;
+let estT, OFFN = null;
+async function offCount(){ const L = await j("/api/offline"); OFFN = L ? L.length : null; estimate(false); }
 async function estimate(preload){
-  const text = $("c-text").value, proj = $("c-proj").value.trim();
-  if(!text && !proj){ $("c-est").textContent = ""; return; }
-  const e = await post("/api/d/estimate", {agent: "cup", rid: C.id, message: text, project: proj || undefined, preload});
+  const text = $("c-text").value, off = $("c-files").checked && OFFN != null ? ` · в Offline ${OFFN} файл.` : "";
+  if($("c-mdl").value !== "auto" || !text){ $("c-est").textContent = (($("c-mdl").value !== "auto" ? "без цензуры, без сети" : "") + off).replace(/^ · /, ""); return; }
+  const e = await post("/api/d/estimate", {agent: "cup", rid: C.id, message: text, preload});
   if(!e || e.error){ $("c-est").textContent = e ? e.error : "Диспетчер недоступен"; return; }
-  const p = e.project ? ` · проект ${e.project.files} файлов ~${Math.round(e.project.tokens/1000)}K` : "";
-  $("c-est").textContent = `~${Math.round(e.need_tokens/1000)}K токенов${p} → ${e.model}${e.preloading ? " · загружается" : ""}${e.gen_reachable ? "" : " · генералист не вместит"}`;
-  $("c-model").textContent = e.model;
+  $("c-est").textContent = `~${Math.round(e.need_tokens/1000)}K токенов → ${e.model}${e.preloading ? " · загружается" : ""}` + off;
 }
 $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTimeout(() => { estimate(!C.estimated); C.estimated = true; }, 700); });
-$("c-proj").addEventListener("change", () => estimate(false));
+["c-mdl", "c-files"].forEach(id => $(id).addEventListener("change", () => estimate(false)));
 $("c-text").addEventListener("keydown", e => { if(e.key === "Enter" && e.ctrlKey) send(); });
 $("c-send").onclick = send;
-const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta}) => ({role, content, reasoning, meta})), project: $("c-proj").value.trim() || null});
+const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta, tools, model}) => ({role, content, reasoning, meta, tools, model}))});
 async function send(){
   const text = $("c-text").value.trim(); if(!text || C.busy) return;
-  C.busy = true; $("c-send").disabled = true; $("c-text").value = "";
+  const model = $("c-mdl").value;
+  C.busy = true; $("c-send").disabled = true; $("c-text").value = ""; SAY.reset();
   C.msgs.push({role: "user", content: text, done: true});
-  const a = {role: "assistant", content: "", reasoning: "", meta: "жду модель…", done: false}; C.msgs.push(a); renderConv();
-  const t0 = Date.now(); let model = "";
+  const a = {role: "assistant", content: "", reasoning: "", meta: "жду модель…", done: false, tools: [], model}; C.msgs.push(a); renderConv(true);
+  const t0 = Date.now(); let mname = "";
   try{
     const r = await fetch(`/api/chat/${C.id}`, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({messages: C.msgs.filter(m => m !== a).map(m => ({role: m.role, content: m.content}))})});
+      body: JSON.stringify({model, think: $("c-think").checked, files: $("c-files").checked,
+                            messages: C.msgs.filter(m => m !== a).map(m => ({role: m.role, content: m.content}))})});
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
-    for(;;){
+    for(;;){                                   // поток — по мере генерации (буфер Диспетчера для чата снят)
       const {value, done} = await rd.read(); if(done) break;
       buf += dec.decode(value, {stream: true});
       let k; while((k = buf.indexOf("\n")) >= 0){
         const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
         if(!line.startsWith("data:") || line === "data: [DONE]") continue;
         try{
-          const o = JSON.parse(line.slice(5)); if(o.error){ a.content += `\n[ошибка: ${o.error.message}]`; continue; }
-          model = (o.model || "").split("/").pop().replace(/\.gguf$/, "") || model;
+          const o = JSON.parse(line.slice(5));
+          if(o.error){ a.content += `\n[ошибка: ${o.error.message}]`; continue; }
+          if(o.fujion_tool){ a.tools.push(o.fujion_tool); continue; }
+          mname = (o.model || "").split("/").pop().replace(/\.gguf$/, "") || mname;
           const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
           a.content += d.content || ""; a.reasoning += d.reasoning_content || "";
         }catch(_){}
       }
-      a.meta = `${model || "…"} · ${((Date.now() - t0)/1000).toFixed(0)} с`; renderConv();
+      a.meta = `${mname || "…"} · ${((Date.now() - t0)/1000).toFixed(0)} с`;
+      if($("c-tts").value === "live") SAY.feed(a.content, false);
+      renderConv();
     }
   }catch(e){ a.content += `\n[ошибка связи: ${e}]`; }
-  a.done = true; C.busy = false; $("c-send").disabled = false; $("c-model").textContent = model || "—";
+  a.done = true; C.busy = false; $("c-send").disabled = false;
+  if($("c-tts").value === "live") SAY.feed(a.content, true); else if($("c-tts").value === "after") SAY.say(a.content);
   renderConv(); await saveConv(); chatsList();
 }
+// ---- файлы: перетащил в чат -> папка Offline (E:\Documents\Agents\Offline), модель читает их оттуда
+const chatBox = document.querySelector("#v-chat .chat");
+["dragenter", "dragover"].forEach(t => chatBox.addEventListener(t, e => { if([...(e.dataTransfer.types || [])].includes("Files")){ e.preventDefault(); $("c-drop").classList.add("drag"); } }));
+["dragleave", "drop"].forEach(t => chatBox.addEventListener(t, e => { if(t === "drop" || !chatBox.contains(e.relatedTarget)) $("c-drop").classList.remove("drag"); }));
+chatBox.addEventListener("drop", async e => {
+  const files = [...((e.dataTransfer && e.dataTransfer.files) || [])]; if(!files.length) return;
+  e.preventDefault();
+  for(const f of files){
+    toast(`Кладу в Offline: ${f.name}…`);
+    const r = await j(`/api/offline/upload?name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+    if(r && r.ok){ const t = $("c-text"); t.value += (t.value ? "\n" : "") + `[файл в папке Offline: ${r.name}]`; toast(`В Offline: ${r.name} (${r.kb} КБ)`); }
+    else toast((r && r.error) || "не вышло положить файл");
+  }
+  $("c-files").checked = true; store.set("c-files", "1"); offCount();
+});
+// ---- озвучка (Piper): после ответа — целиком, по ходу — законченными предложениями; ▶ у ответа — озвучить/остановить
+const SAY = {q: [], playing: false, pos: 0, audio: null, gen: 0,
+  clean: t => t.replace(/```[\s\S]*?```/g, " (фрагмент кода) ").replace(/`([^`]*)`/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+               .replace(/https?:\/\/\S+/g, " (ссылка) ").replace(/[*_#>|~]/g, "").replace(/\s+/g, " ").trim(),
+  reset(){ this.gen++; this.q = []; this.pos = 0; if(this.audio){ this.audio.pause(); this.audio = null; } this.playing = false; },
+  chunks(t){ const out = []; let cur = ""; for(const s of t.split(/(?<=[.!?…])\s+/)){ if((cur + " " + s).length > 400 && cur){ out.push(cur); cur = s; } else cur = cur ? cur + " " + s : s; } if(cur) out.push(cur); return out; },
+  say(text){ this.reset(); this.chunks(this.clean(text)).forEach(c => this.enqueue(c)); },
+  feed(text, final){                           // по ходу: только законченные предложения, незакрытый ``` — ждём
+    let rest = text.slice(this.pos);
+    if((rest.match(/```/g) || []).length % 2 && !final) return;
+    let cut = final ? rest.length : 0;
+    if(!final){ const m = [...rest.matchAll(/[.!?…](\s|\n)/g)]; if(m.length) cut = m[m.length - 1].index + 1; }
+    if(cut <= 0) return;
+    const part = this.clean(rest.slice(0, cut)); this.pos += cut;
+    this.chunks(part).forEach(c => this.enqueue(c));
+  },
+  enqueue(t){ if(!t) return; const g = this.gen;
+    this.q.push(fetch(`/api/voice/tts?voice=${encodeURIComponent($("c-voice").value)}`, {method: "POST", body: t}).then(r => r.ok ? r.blob() : null).catch(() => null));
+    this.pump(g); },
+  async pump(g){ if(this.playing) return; this.playing = true;
+    while(this.q.length && g === this.gen){ const b = await this.q.shift(); if(!b || g !== this.gen) continue;
+      await new Promise(res => { this.audio = new Audio(URL.createObjectURL(b)); this.audio.onended = res; this.audio.onerror = res; this.audio.play().catch(res); }); }
+    if(g === this.gen) this.playing = false; }
+};
+document.addEventListener("click", e => { const b = e.target.closest("[data-say]"); if(!b) return;
+  if(SAY.playing){ SAY.reset(); return; } SAY.say(C.msgs[+b.dataset.say].content); });
+// ---- голосовой ввод: запись WAV 16 кГц прямо на странице -> whisper.cpp (large-v3-turbo) -> текст в поле
+const MIC = {rec: false};
+function toWav(chunks, rate){
+  const n = chunks.reduce((s, c) => s + c.length, 0), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for(let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44; for(const c of chunks) for(let i = 0; i < c.length; i++, o += 2){ const s = Math.max(-1, Math.min(1, c[i])); v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return new Blob([buf], {type: "audio/wav"});
+}
+$("c-mic").onclick = async () => {
+  if(!MIC.rec){
+    try{ MIC.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}}); }
+    catch(e){ toast("Микрофон недоступен: " + e.message); return; }
+    SAY.reset();
+    MIC.ctx = new AudioContext({sampleRate: 16000}); MIC.src = MIC.ctx.createMediaStreamSource(MIC.stream);
+    MIC.proc = MIC.ctx.createScriptProcessor(4096, 1, 1); MIC.bufs = [];
+    MIC.proc.onaudioprocess = e => MIC.bufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    MIC.src.connect(MIC.proc); MIC.proc.connect(MIC.ctx.destination);
+    MIC.rec = true; $("c-mic").classList.add("rec"); $("c-mic").textContent = "● запись — нажми ещё раз";
+    return;
+  }
+  MIC.rec = false; $("c-mic").classList.remove("rec"); $("c-mic").textContent = "Голос";
+  MIC.proc.disconnect(); MIC.src.disconnect(); MIC.stream.getTracks().forEach(t => t.stop());
+  const rate = MIC.ctx.sampleRate; await MIC.ctx.close();
+  $("c-est").textContent = "распознаю речь…"; $("c-mic").disabled = true;
+  const r = await j("/api/voice/stt", {method: "POST", body: toWav(MIC.bufs, rate)});
+  $("c-mic").disabled = false;
+  if(r && r.text){ const t = $("c-text"); t.value += (t.value ? " " : "") + r.text; t.focus(); $("c-est").textContent = `распознано за ${r.sec} с (${r.gpu ? "видеокарта" : "процессор — видеокарта занята моделью"})`; }
+  else $("c-est").textContent = (r && r.error) || "речь не распознана";
+};
 
 /* ---------- АГЕНТЫ ---------- */
 $("a-pin").innerHTML += MODELS.map(m => `<option value="${m}">${m} · быстро</option><option value="${m}|1">${m} · думает</option>`).join("");
@@ -484,34 +604,38 @@ async function launches(){
   // не перерисовывать под рукой: тянешь ползунок или открыт список
   const ae = document.activeElement;
   if(UI.drag || (ae && $("a-list").contains(ae) && ["SELECT", "INPUT"].includes(ae.tagName))) return;
+  if(Date.now() - (UI.pinDirty || 0) < 60000) return;      // выбрал фиксацию, но ещё не нажал — не сбрасывать выбор
   const [L, S] = await Promise.all([j("/api/agent/launches"), j("/api/d/settings")]);
   if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
   if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
   const manual = S && S.mode === "manual";
   $("a-list").innerHTML = L.map(x => {
     const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin, st = v && v.step;
-    const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
+    const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
         ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err ? `<span class="pill" title="${esc(st.triage_err)}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
       <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(st.id, st.user_score)}${cxBox(st.id, st.user_complexity)}<button class="ghost" data-steps="${x.rid}">Все шаги</button></div>` : "";
     const rungSel = manual && v && lad.length && !pin ? `<label class="row" style="font-size:.84rem">ступень (вручную)
         <select data-rung="${esc(v.session)}">${lad.map((s, i) => `<option value="${i}" ${i === v.rung ? "selected" : ""}>${i}: ${esc(rungLabel(s))}</option>`).join("")}</select></label>` : "";
-    const steps = lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${esc(rungLabel(lad[i]))}"></i>`).join("");
-    const state = !v ? '<span class="pill">ещё не обращался к моделям</span>' :
-      `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">${pin ? "фиксация: " + esc(rungLabel(pin)) : "ступень " + v.rung + ": " + esc(rungLabel(cur))}</span>`;
+    // зафиксировано руками — лестница не работает, её не рисуем (01.10 вечер: сбивало с толку)
+    const steps = pin ? "" : lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${i}: ${esc(rungLabel(lad[i]))}"></i>`).join("");
+    const pinTxt = p => `${p.model || "модель по лестнице"} · ${p.think ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""}`;
+    const state = pin ? `<span class="pill p-warn">фиксация: ${esc(pinTxt(pin))}</span>` : !v ? '<span class="pill">ещё не обращался к моделям</span>' :
+      `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">ступень ${v.rung}/${lad.length - 1}: ${esc(rungLabel(cur))}</span>`;
+    const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
     const n = (x.chain || []).length;
     return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${x.perms === "bypass" ? '<span class="pill p-bad" title="запущен в режиме bypass">bypass</span>' : ""}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
       ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}
-      ${v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
+      ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
       ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
         <button class="ghost" data-ask="${x.rid}">Консультанту</button>
         <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
-      <div class="row pins"><select data-pm><option value="">модель: по лестнице</option>${MODELS.map(m => `<option>${m}</option>`).join("")}</select>
-        <select data-pt><option value="">быстро</option><option value="1">думает</option></select>
-        <select data-pa><option value="">форма: по лестнице</option><option>core</option><option>slim</option><option>full</option></select>
-        <button data-pin="${x.rid}">Зафиксировать</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></div>`;
+      <div class="row pins"><select data-pm><option value="">модель: лестница</option>${MODELS.map(m => `<option ${sel(pin && pin.model, m)}>${m}</option>`).join("")}</select>
+        <select data-pt><option value="">быстро</option><option value="1" ${pin && pin.think ? "selected" : ""}>думает</option></select>
+        <select data-pa><option value="">форма: лестница</option>${["core", "slim", "full"].map(f => `<option ${sel(pin && pin.agent, f)}>${f}</option>`).join("")}</select>
+        <button data-pin="${x.rid}">${pin ? "Изменить фиксацию" : "Зафиксировать"}</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></div>`;
   }).join("");
 }
 document.addEventListener("click", async e => {
@@ -541,7 +665,7 @@ async function stepsDrawer(rid){
   const fmt = (v, d = 0) => v == null ? '<span class="faint">NaN</span>' : (+v).toFixed(d);
   const per = (v, k) => v == null ? null : v / k;
   $("d-body").innerHTML = S.map(s => `<div class="card" style="display:flex;flex-direction:column;gap:6px">
-    <div class="row"><b style="font-weight:400">${s.kind === "consult" ? "Консультант" : "Шаг"} #${s.id}</b><span class="faint mono">${new Date(s.ts_start * 1000).toLocaleString("ru")}</span>
+    <div class="row"><b style="font-weight:400">${s.kind === "consult" ? "Консультант" : "Шаг " + (s.n || "")}</b><span class="faint mono">${new Date(s.ts_start * 1000).toLocaleString("ru")}</span>
       ${s.mode ? `<span class="pill">${s.mode === "manual" ? "вручную" : "авто"}</span>` : ""}${s.perms === "bypass" ? '<span class="pill p-bad">bypass</span>' : ""}${s.pinned ? '<span class="pill p-warn">фиксация</span>' : ""}</div>
     <div class="q" style="overflow-wrap:anywhere">${esc((s.user_preview || "").slice(0, 400))}</div>
     <div class="stepinfo">${typePills(s.types)}<span class="pill">сложность ${fmt(s.complexity)}/10</span>
@@ -591,12 +715,16 @@ async function consults(){
   const live = c.force ? " · выполняет очередь сейчас" : c.draining ? " · до победного" : c.in_night ? " · окно открыто" : "";
   $("q-night").textContent = `окно ${c.night}${live}${c.running ? " · идёт №" + c.running : ""}`;
   const s = c.settings || {};
-  if(!$("q-end").options.length) $("q-end").innerHTML = Array.from({length: 24}, (_, h) => `<option value="${String(h).padStart(2, "0")}:00">${String(h).padStart(2, "0")}:00</option>`).join("")
-    + '<option value="done">до победного</option>';
-  if(document.activeElement !== $("q-start") && document.activeElement !== $("q-end") && !consults.dirty){
-    $("q-start").value = s.start || "01:00";
-    if(s.end && ![...$("q-end").options].some(o => o.value === s.end)) $("q-end").insertAdjacentHTML("afterbegin", `<option>${esc(s.end)}</option>`);
-    $("q-end").value = s.end || "08:00";
+  // окно: начало и конец — одинаковые списки часов; «до победного» — отдельный переключатель (конец тогда не нужен)
+  document.querySelectorAll("select.hours").forEach(sel => { if(!sel.options.length)
+    sel.innerHTML = Array.from({length: 24}, (_, h) => { const v = String(h).padStart(2, "0") + ":00"; return `<option value="${v}">${v}</option>`; }).join(""); });
+  if(![$("q-start"), $("q-end")].includes(document.activeElement)){
+    const add = (sel, v) => { if(v && ![...sel.options].some(o => o.value === v)) sel.insertAdjacentHTML("beforeend", `<option value="${esc(v)}">${esc(v)}</option>`); sel.value = v; };
+    add($("q-start"), s.start || "01:00");
+    add($("q-end"), s.end && s.end !== "done" ? s.end : "08:00");     // при «до победного» — 08:00 на случай возврата к часам
+    const done = s.end === "done";
+    document.querySelectorAll("#q-mode button").forEach(b => b.classList.toggle("on", (b.dataset.qm === "done") === done));
+    $("q-end").hidden = done;
   }
   const queued = c.items.filter(x => x.status === "queued").length;
   $("q-drain").textContent = c.force ? "Остановить после текущего" : `Выполнить очередь сейчас${queued ? ` (${queued})` : ""}`;
@@ -610,11 +738,15 @@ async function consults(){
        <td class="row" style="flex-wrap:nowrap">${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-edit="${x.id}">Изменить</button><button data-run="${x.id}">Сейчас</button><button class="ghost" data-cancel="${x.id}">Убрать</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   consults.items = c.items;
 }
-$("q-start").onchange = $("q-end").onchange = () => consults.dirty = true;
-$("q-save").onclick = async () => {
-  const r = await post("/api/d/consult/settings", {start: $("q-start").value, end: $("q-end").value});
-  consults.dirty = false; toast(r && r.ok ? `Окно консультанта: ${r.night}` : (r && r.error) || "не вышло"); consults();
-};
+async function saveWindow(done){       // сохраняется сразу при изменении — без кнопки «Сохранить»
+  if(done === undefined) done = !!document.querySelector('#q-mode button[data-qm="done"].on');
+  if(!done && $("q-end").value === $("q-start").value){ toast("Начало и конец окна совпадают — выбери другой час"); return; }
+  const r = await post("/api/d/consult/settings", {start: $("q-start").value, end: done ? "done" : $("q-end").value});
+  toast(r && r.ok ? `Консультант: ${r.night}` : (r && r.error) || "не вышло"); $("q-start").blur(); $("q-end").blur(); consults();
+}
+$("q-start").onchange = () => saveWindow();
+$("q-end").onchange = () => saveWindow(false);
+$("q-mode").onclick = e => { const b = e.target.closest("[data-qm]"); if(b) saveWindow(b.dataset.qm === "done"); };
 $("q-drain").onclick = async () => {
   const on = !$("q-drain").dataset.on;
   const r = await post("/api/d/consult/drain", {on});
@@ -694,17 +826,24 @@ $("g-perms").onclick = async e => { const b = e.target.closest("[data-perms]"); 
   if(b.dataset.perms === "bypass" && !b.classList.contains("on") && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Нажми ещё раз"; $("g-perms-txt").textContent = PERMS_TXT.bypass; return; }
   b.textContent = b.dataset.perms === "bypass" ? "Bypass" : "Обычные";
   const r = await post("/api/d/settings", {perms: b.dataset.perms}); toast(r && r.ok ? (r.perms === "bypass" ? "Bypass включён" : "Обычные разрешения") : (r && r.error) || "не вышло"); modes(); };
-$("g-pm").innerHTML = '<option value="">модель: по лестнице</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
+$("g-pm").innerHTML = '<option value="">модель: лестница</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
 async function manage(){
+  const ae = document.activeElement;                       // открыт список — не перерисовывать под рукой
+  if(ae && $("v-manage").contains(ae) && ae.tagName === "SELECT") return;
   modes();
   const [m, st, L, b] = await Promise.all([j("/api/models"), j("/api/d/state"), j("/api/d/ladder"), j("/api/bridge")]);
+  const so = (b && b.session_ok) || [];
+  $("g-sok").textContent = so.length ? `без вопроса (на сессию): ${so.map(x => x.agent + " · " + x.session).join(", ")}` : "разрешений «на сессию» нет";
+  $("g-sok-clear").disabled = !so.length;
   const busy = m && m.find(x => x.loading);      // пока одна грузится — остальные кнопки заблокированы (иначе перебьют друг друга)
   if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>
     ${x.loaded ? '<span class="pill p-ok">загружена</span>' : x.loading ? '<span class="pill p-warn">загружается…</span>'
       : `<button data-load="${esc(x.id)}" ${busy ? `disabled title="Ждём ${esc(busy.id)}"` : ""}>Загрузить</button>`}</div>`).join("");
   clearTimeout(manage.t); if(busy && store.get("tab") === "manage") manage.t = setTimeout(() => { manage(); status(); }, 3000);
   const gp = L && L.global_pin;
-  $("g-pinstate").textContent = gp ? `сейчас: ${rungLabel(gp)}` : "сейчас нет — у каждой сессии своя лестница";
+  $("g-pinstate").textContent = gp ? `сейчас: ${gp.model || "модель по лестнице"} · ${gp.think ? "думает" : "быстро"}${gp.agent ? " · " + gp.agent : ""}` : "сейчас нет — у каждой сессии своя лестница";
+  if(Date.now() - (UI.pinDirty || 0) >= 60000){             // списки = текущая фиксация (если не выбираешь сейчас)
+    $("g-pm").value = (gp && gp.model) || ""; $("g-pt").value = gp && gp.think ? "1" : ""; $("g-pa").value = (gp && gp.agent) || ""; }
   if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
     <span class="muted" style="font-size:.84rem">загружена: ${esc(st.running || "—")} · сессий ${Object.keys(st.sessions || {}).length}
     · ${st.yielding_to_windows ? "УСТУПИЛ WINDOWS" : "Windows хватает памяти"} · консультант: ${st.consult_running ? "работает" : "ждёт ночи"}</span></div>`;
@@ -726,13 +865,17 @@ $("g-pin").onclick = async () => {
   toast(r && r.ok ? "Зафиксировано для всех сессий — лестница выключена" : (r && r.error) || "не вышло"); manage();
 };
 $("g-unpin").onclick = async () => { await post("/api/d/pin", {clear: true}); toast("Фиксация снята"); manage(); };
+document.addEventListener("change", e => { if(e.target.closest && e.target.closest(".pins")) UI.pinDirty = Date.now(); });
+document.addEventListener("click", e => { if(e.target.closest && e.target.closest("[data-pin],[data-unpin],#g-pin,#g-unpin")) UI.pinDirty = 0; }, true);
+$("g-sok-clear").onclick = async () => { const r = await post("/api/bridge/clear"); toast(r && r.ok ? `Отозвано разрешений: ${r.cleared} — каждая команда снова спросит` : (r && r.error) || "не вышло"); manage(); };
 
 /* ---------- старт ---------- */
-C = newConv(); renderConv();
+C = newConv(); renderConv(); offCount();
 tab((location.hash || "").slice(1) || store.get("tab") || "chat");
 status(); bridge();
-setInterval(status, 8000); setInterval(bridge, 3000);
-setInterval(() => { const t = store.get("tab"); if(t === "agents"){ launches(); consults(); } if(t === "manage") manage(); }, 12000);
+// частота (01.10 вечер: чаще; открытые списки/ползунок не перерисовываются — проверки в launches() и manage())
+setInterval(status, 4000); setInterval(bridge, 2000);
+setInterval(() => { const t = store.get("tab"); if(t === "agents"){ launches(); consults(); } if(t === "manage") manage(); }, 5000);
 let evT; try{ const es = new EventSource("/api/events");
   es.onmessage = () => { clearTimeout(evT); evT = setTimeout(() => { if(store.get("tab") === "agents") launches(); }, 800); }; }catch(_){}
 </script>

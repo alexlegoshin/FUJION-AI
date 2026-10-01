@@ -154,7 +154,7 @@ class Escalation:
         """ladder_kind (политики, 01.10): full — усилие, потом модель; model_only — только смена модели (как LiteLLM);
         effort_only — только рассуждение той же модели (как Ares); full+agent — усилие → полнота агента → модель
         (aware — Диспетчер умеет менять форму этого агента: core ↔ полный, dispatcher/shape.py)."""
-        rungs = [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
+        rungs = self._rungs(base)
         kind = self.cfg.get("ladder_kind", "full")
         if kind == "full+agent" and aware:
             return [{"model": base, "think": False, "agent": "core"}] + [dict(x, agent=x.get("agent", "full")) for x in rungs]
@@ -173,6 +173,36 @@ class Escalation:
         elif kind == "effort_only":
             rungs = [x for x in rungs if x["model"] == base]
         return [{"model": base, "think": False}] + rungs
+
+    def _rungs(self, base):
+        """ступени после базовой. spans (01.10 вечер, Алексей): пролёты «модель × рассуждение», в каждом — все формы агента
+        (core → slim → full); иначе — явный список ladder (старый формат, тесты)."""
+        spans = (self.cfg.get("spans") or {}).get(base)
+        if spans:
+            forms = self.cfg.get("forms") or ["core", "slim", "full"]
+            full = [{"model": m, "think": bool(t), "agent": f} for m, t in spans for f in forms]
+            return full[1:]                                   # первая — сама база (база · быстро · core)
+        return [dict(x) for x in self.cfg.get("ladder", {}).get(base, [])]
+
+    def jump(self, session, kind, why):
+        """прыжок по оценке человека (01.10 вечер): span — в начало следующего пролёта (Q4 → Q6, Q6 → Q4 думает,
+        Q6 думает → gen быстро); gen — сразу gen быстрый («Провал»; если уже там или выше — следующий пролёт)"""
+        s = self.state(session)
+        lad = self.ladder(s["base"], s.get("aware", False)) if s["base"] else []
+        if not lad:
+            return self.up(session, why)
+        r = min(s["rung"], len(lad) - 1)
+        key = lambda i: (lad[i]["model"], bool(lad[i].get("think")))
+        nxt = next((i for i in range(r + 1, len(lad)) if key(i) != key(r)), len(lad))
+        if kind == "gen":
+            g = next((i for i in range(len(lad)) if lad[i]["model"] == "gen" and not lad[i].get("think")), None)
+            if g is not None and g > r:
+                nxt = g
+        s["rung"] = nxt
+        s["attempts"], s["rep"], s["requests"] = [], 0, 0
+        s["floor"] = (s["rung"], time.time())
+        s["tried"].append(why)
+        return s["rung"]
 
     def step(self, session, turn, turn_new, base_model, tool_errors, delta_calls, last_call_hash, manual=False):
         """учесть запрос хода; вернуть (ступень, причина подъёма или None).
