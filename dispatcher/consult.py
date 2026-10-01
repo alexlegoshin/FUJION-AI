@@ -17,12 +17,66 @@ TOOLS = [
                                       "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}},
                                                      "required": ["pattern"]}}},
 ]
+TR_TOOL = {"type": "function", "function": {"name": "transcript", "description": "Read lines of the agent session transcript "
+                                           "(what the user asked, what the agent did and saw). Max 200 lines per call.",
+                                           "parameters": {"type": "object", "properties": {"start": {"type": "integer"}, "lines": {"type": "integer"}}}}}
 SYSTEM = ("Ты — ночной консультант. Тебе передают задачу, с которой не справились агенты днём. Ты можешь только СМОТРЕТЬ файлы "
-          "проекта инструментами list_dir, read_file, grep; ничего не меняешь и ничего не запускаешь. Работай экономно: каждое слово "
+          "проекта инструментами list_dir, read_file, grep (и переписку агента — transcript, если она приложена); ничего не меняешь "
+          "и ничего не запускаешь. Работай экономно: каждое слово "
           "дорого. Посмотри только нужное. Итог дай по-русски, коротко, тремя разделами:\n"
           "1. Диагноз — почему не получалось.\n2. План — шаги исправления с файлами и строками.\n3. Риски — что проверить после.")
 COLS = ["id", "ts", "session", "project", "question", "status", "started", "finished", "steps", "report", "note", "attempts"]
 OUT_CAP = 8000
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def _text(c):
+    """текст сообщения в формате OpenAI или Anthropic (без tool_result и <system-reminder>)"""
+    if isinstance(c, str):
+        return REMINDER.sub("", c).strip()
+    return "\n".join(REMINDER.sub("", b.get("text", "")).strip() for b in (c or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+
+
+def render_transcript(t, res_cap=600):
+    """переписка сессии (как её видела модель) -> читаемый текст для консультанта; системный промпт агента опущен"""
+    out = [f"# сессия {t.get('session')} · модель {t.get('model')} · ступень {t.get('rung')} · форма {t.get('form') or '—'}",
+           "(системный промпт агента и описания инструментов опущены)", ""]
+    for m in t.get("messages") or []:
+        role, c = m.get("role"), m.get("content")
+        if role == "system":
+            continue
+        txt = _text(c)
+        if role == "tool":
+            out.append(f"← результат: {txt[:res_cap]}")
+            continue
+        if txt:
+            out.append(f"[{'человек' if role == 'user' else 'агент'}] {txt}")
+        for b in (c if isinstance(c, list) else []):
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                out.append(f"→ {b.get('name')} {json.dumps(b.get('input'), ensure_ascii=False)[:400]}")
+            elif b.get("type") == "tool_result":
+                r = b.get("content")
+                out.append(f"← результат{' (ОШИБКА)' if b.get('is_error') else ''}: {(_text(r) if not isinstance(r, str) else r)[:res_cap]}")
+        for tc in m.get("tool_calls") or []:
+            f = tc.get("function") or {}
+            out.append(f"→ {f.get('name')} {str(f.get('arguments'))[:400]}")
+    return "\n".join(out)
+
+
+def brief(t, tried=None):
+    """короткий контекст для вопроса (у монстра 16K): задача человека, последние шаги агента, что пробовали; полное — инструментом"""
+    users = [x for x in (_text(m.get("content")) for m in t.get("messages") or [] if m.get("role") == "user") if x]
+    lines = render_transcript(t, 200).splitlines()
+    calls = [l for l in lines if l.startswith(("→", "← результат (ОШИБКА)"))]
+    last_agent = next((l for l in reversed(lines) if l.startswith("[агент]")), "")
+    return (f"Первое сообщение человека:\n{users[0][:1500] if users else '(нет)'}\n\n"
+            + (f"Последнее сообщение человека:\n{users[-1][:1500]}\n\n" if len(users) > 1 else "")
+            + f"Агент сделал вызовов инструментов: {sum(1 for l in lines if l.startswith('→'))}. Последние шаги:\n" + "\n".join(calls[-12:])[:2500]
+            + (f"\n\nПоследний ответ агента:\n{last_agent[:1500]}" if last_agent else "")
+            + (f"\n\nЛестница Диспетчера (что пробовали): {'; '.join(tried)}" if tried else "")
+            + f"\n\nПолная переписка — инструмент transcript ({len(lines)} строк).")
 
 
 class Jail:
@@ -94,6 +148,58 @@ class Consults:
         self.dir = self.cfg.get("dir") or os.path.join(os.path.dirname(db_path) or ".", "consults")
         os.makedirs(self.dir, exist_ok=True)
         self.running = None
+        # окно из ЦУП (01.10): начало HH:MM, конец HH:MM или "done" — «до победного» (пока очередь не опустеет)
+        self.settings_path = os.path.join(self.dir, "settings.json")
+        a, b = (self.cfg.get("night") or "01:00-08:00").split("-")
+        self.settings = {"start": a, "end": b}
+        try:
+            self.settings.update(json.load(open(self.settings_path)))
+        except Exception:
+            pass
+        self.draining = False      # «до победного» началось — работает, пока есть очередь
+        self.armed_day = None
+        self.force = False         # «выполнить очередь сейчас» — без окна и без ожидания тишины
+
+    @property
+    def night(self):
+        s = self.settings
+        return f"{s['start']}–{'до победного' if s['end'] == 'done' else s['end']}"
+
+    def set_window(self, start, end):
+        ok = re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", start or "") and (end == "done" or re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", end or ""))
+        if not ok or start == end:
+            raise ValueError("начало HH:MM, конец HH:MM или done")
+        self.settings = {"start": start, "end": end}
+        json.dump(self.settings, open(self.settings_path, "w"))
+
+    def cancel(self, cid):
+        """убрать из очереди (запись остаётся — статус cancelled; навсегда ничего не удаляем)"""
+        c = self.get(cid)
+        if not c or c["status"] != "queued":
+            return False
+        self.set(cid, status="cancelled", finished=time.time(), note="убрано из очереди в ЦУП")
+        return True
+
+    def edit(self, cid, question):
+        c = self.get(cid)
+        if not c or c["status"] != "queued" or not (question or "").strip():
+            return False
+        self.set(cid, question=question.strip())
+        return True
+
+    def tr_path(self, cid):
+        return os.path.join(self.dir, f"{cid}.transcript.txt")
+
+    def attach(self, cid, text):
+        open(self.tr_path(cid), "w", encoding="utf-8").write(text)
+
+    def _tr_call(self, tr, args):
+        """transcript(start, lines) — чтение приложенной переписки (только этот файл)"""
+        try:
+            a = json.loads(args or "{}") if isinstance(args, str) else (args or {})
+            return Jail(self.dir).read_file(os.path.basename(tr), a.get("start", 1), a.get("lines", 200))[:OUT_CAP]
+        except Exception as e:
+            return f"ошибка: {e}"
 
     def add(self, session, project, question):
         with self.lock:
@@ -123,9 +229,20 @@ class Consults:
             return r[0] if r else None
 
     def in_night(self, now=None):
-        a, b = (self.cfg.get("night") or "01:00-08:00").split("-")
-        t = (now or dt.datetime.now()).strftime("%H:%M")
+        now = now or dt.datetime.now()
+        a, b = self.settings["start"], self.settings["end"]
+        t = now.strftime("%H:%M")
+        if b == "done":
+            # «до победного»: в течение часа после начала окно взводится (раз в сутки) и держится, пока очередь не пуста
+            st = dt.datetime.combine(now.date(), dt.time(*map(int, a.split(":"))))
+            if st <= now < st + dt.timedelta(hours=1) and self.armed_day != now.date():
+                self.armed_day, self.draining = now.date(), True
+            return self.draining
         return (a <= t < b) if a < b else (t >= a or t < b)
+
+    def queue_empty(self):
+        """очередь кончилась — «до победного» и «сейчас» выключаются"""
+        self.draining = self.force = False
 
     async def run_one(self, client, up, acquire, release, publish=lambda *a, **k: None, cid=None):
         """один вопрос из очереди: монстр + инструменты только на чтение. -> id или None"""
@@ -133,7 +250,11 @@ class Consults:
         if not cid or self.running:
             return None
         c = self.get(cid)
+        if not c or c["status"] not in ("queued", "failed"):
+            return None
         model = self.cfg.get("model", "monster")
+        tr = self.tr_path(cid) if os.path.exists(self.tr_path(cid)) else None
+        tools = TOOLS + ([TR_TOOL] if tr else [])
         self.running = cid
         self.set(cid, status="running", started=time.time(), attempts=(c["attempts"] or 0) + 1)
         publish("consult", {"id": cid, "status": "running"})
@@ -148,7 +269,7 @@ class Consults:
                     last = steps >= self.cfg.get("max_steps", 8)
                     body = {"model": model, "messages": msgs, "max_tokens": self.cfg.get("max_tokens", 2048), "temperature": 0.3, "stream": False}
                     if not last:
-                        body["tools"] = TOOLS
+                        body["tools"] = tools
                     r = await client.post(up + "/v1/chat/completions", json=body, timeout=None)
                     if r.status_code >= 400:
                         raise RuntimeError(f"upstream {r.status_code}: {r.text[:200]}")
@@ -158,7 +279,8 @@ class Consults:
                         msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
                         for tc in calls:
                             f = tc.get("function") or {}
-                            msgs.append({"role": "tool", "tool_call_id": tc.get("id"), "content": jail.call(f.get("name"), f.get("arguments"))})
+                            res = self._tr_call(tr, f.get("arguments")) if f.get("name") == "transcript" and tr else jail.call(f.get("name"), f.get("arguments"))
+                            msgs.append({"role": "tool", "tool_call_id": tc.get("id"), "content": res})
                         steps += 1
                         self.set(cid, steps=steps)
                         continue

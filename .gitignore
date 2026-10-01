@@ -16,3 +16,6 @@ dispatcher/consults/
 dispatcher/pins.json
 dispatcher/transcripts/
 cup/cup.db
+dispatcher/state.json
+dispatcher/consults/settings.json
+dispatcher/consults/*.transcript.txt

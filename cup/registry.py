@@ -60,7 +60,11 @@ def launches(n=60):
     return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6]} for r in rows]
 
 
-def launch(rid):
+def launch(rid, hidden=False):
+    if hidden:     # и скрытые — для цепочек «Продолжить» (начало цепочки могли скрыть)
+        with LOCK:
+            r = db.execute("SELECT rid, agent, project, profile, pin, created, parent FROM launches WHERE rid=?", (rid,)).fetchone()
+        return {"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6]} if r else None
     return next((x for x in launches(10000) if x["rid"] == rid), None)
 
 

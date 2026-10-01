@@ -67,11 +67,20 @@ async def log(n: int = 40):
 @app.post("/api/load")
 async def load(request: Request):
     m = (await request.json()).get("model")
-    ids = [x["id"] for x in cup.models_data()]
-    if m not in ids:
-        return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
-    t0 = time.time()
-    err = await asyncio.to_thread(cup.load, m)
+    if cup.LOADING:      # проверка и отметка без await между ними — двойной клик не пройдёт
+        return JSONResponse({"error": f"уже грузится {cup.LOADING['model']} — дождись, иначе загрузки перебьют друг друга"}, status_code=409)
+    cup.LOADING.update(model=m, ts=time.time())
+    try:
+        data = await asyncio.to_thread(cup.models_data)
+        if m not in [x["id"] for x in data]:
+            return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
+        busy = next((x["id"] for x in data if x["loading"] and x["id"] != m), None)    # грузит Диспетчер (запрос агента)
+        if busy:
+            return JSONResponse({"error": f"уже грузится {busy} — дождись, иначе загрузки перебьют друг друга"}, status_code=409)
+        t0 = time.time()
+        err = await asyncio.to_thread(cup._load, m)
+    finally:
+        cup.LOADING.clear()
     if err:
         return JSONResponse({"error": f"{err} — загрузку перебил другой запрос или выгрузка, попробуй ещё раз"}, status_code=502)
     return {"ok": True, "model": m, "sec": round(time.time() - t0)}
@@ -113,7 +122,8 @@ from fastapi.responses import StreamingResponse  # noqa: E402
 
 DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
-ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript"}
+ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
+            "consult/settings", "consult/drain", "consult/cancel", "consult/edit"}
 
 
 @app.api_route("/api/d/{path:path}", methods=["GET", "POST"])
@@ -202,10 +212,32 @@ async def agent_resume(rid: str):
     return {"ok": True, "rid": new, "agent": old["agent"], "project": old["project"]}
 
 
+def chains(L):
+    """«Продолжить» создаёт новый запуск с parent — для ЦУП это одна сессия: показываем только последний запуск цепочки,
+    chain = [последний, …, первый]"""
+    by, kids = {x["rid"]: x for x in L}, {x.get("parent") for x in L if x.get("parent")}
+    out = []
+    for x in L:
+        if x["rid"] in kids:
+            continue
+        ch, p = [x["rid"]], x.get("parent")
+        while p and p not in ch:
+            ch.append(p)
+            p = (by.get(p) or registry.launch(p, hidden=True) or {}).get("parent")
+        first = by.get(ch[-1]) or registry.launch(ch[-1], hidden=True) or x
+        out.append(dict(x, chain=ch, created_first=first["created"]))
+    return out
+
+
+def addrs_of(agent, chain):
+    return [f"{agent}:{r}" for r in chain]
+
+
 @app.get("/api/agent/launches")
 async def agent_launches():
-    """запуски из реестра + живое состояние из Диспетчера (ступень, лестница, что пробовали) по адресу «агент:rid»"""
-    L = registry.launches()
+    """запуски из реестра (цепочки «Продолжить» — одной карточкой) + живое состояние из Диспетчера
+    (ступень, лестница, что пробовали) по адресам «агент:rid» цепочки"""
+    L = chains(registry.launches())
     lad = {}
     try:
         r = await HC.get(f"{DISP}/admin/ladder", timeout=5)
@@ -215,7 +247,7 @@ async def agent_launches():
     except Exception:
         pass
     for x in L:
-        x["live"] = lad.get(f"{x['agent']}:{x['rid']}")
+        x["live"] = next((lad[a] for a in addrs_of(x["agent"], x["chain"]) if a in lad), None)
     return L
 
 
@@ -234,25 +266,58 @@ async def agent_pin(rid: str, request: Request):
     return {"ok": True}
 
 
-async def agent_launches_one(rid):
+async def agent_launches_one(rid, full=False):
     for x in await agent_launches():
-        if x["rid"] == rid:
-            return x["live"]
+        if x["rid"] == rid or rid in x["chain"]:
+            return x if full else x["live"]
     return None
 
 
 @app.get("/api/agent/transcript/{rid}")
 async def agent_transcript(rid: str):
-    old = registry.launch(rid)
-    if not old:
+    x = await agent_launches_one(rid, full=True)
+    if not x:
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
-    r = await HC.get(f"{DISP}/admin/transcript", params={"addr": f"{old['agent']}:{rid}"}, timeout=10)
+    p = {"addr": ",".join(addrs_of(x["agent"], x["chain"]))}
+    if x.get("live"):
+        p["session"] = x["live"]["session"]
+    r = await HC.get(f"{DISP}/admin/transcript", params=p, timeout=10)
+    return JSONResponse(r.json(), status_code=r.status_code)
+
+
+def project_path(p):
+    return p if p.startswith("/") else f"/mnt/e/Documents/Agents/{p}"
+
+
+@app.get("/api/agent/consult/{rid}")
+async def agent_consult_draft(rid: str):
+    """черновик вопроса консультанту: контекст сессии (задача, шаги агента, лестница) — человек правит и отправляет"""
+    x = await agent_launches_one(rid, full=True)
+    if not x:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    r = await HC.post(f"{DISP}/admin/consult/brief", json={"session": (x.get("live") or {}).get("session"),
+                                                          "addrs": addrs_of(x["agent"], x["chain"])}, timeout=20)
+    return dict(r.json(), project=project_path(x["project"]))
+
+
+@app.post("/api/agent/consult/{rid}")
+async def agent_consult(rid: str, request: Request):
+    """{question, transcript: bool} -> в очередь консультанта с перепиской сессии"""
+    j = await request.json()
+    x = await agent_launches_one(rid, full=True)
+    if not x:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    r = await HC.post(f"{DISP}/admin/consult", json={"project": project_path(x["project"]), "question": j.get("question"),
+                                                    "session": (x.get("live") or {}).get("session"), "transcript": j.get("transcript", True),
+                                                    "addrs": addrs_of(x["agent"], x["chain"])}, timeout=30)
     return JSONResponse(r.json(), status_code=r.status_code)
 
 
 @app.post("/api/agent/hide/{rid}")
 async def agent_hide(rid: str):
-    registry.hide_launch(rid)
+    x = await agent_launches_one(rid, full=True)
+    for r in (x["chain"] if x else [rid]):     # цепочка «Продолжить» скрывается целиком
+        registry.hide_launch(r)
     return {"ok": True}
 
 

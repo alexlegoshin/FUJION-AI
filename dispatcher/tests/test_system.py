@@ -160,6 +160,26 @@ class Live(unittest.TestCase):
         self.assertIn("main.py", c["text"])                                               # монстр посмотрел папку
         self.assertEqual(os.listdir(d), ["main.py"])                                      # и ничего не изменил
 
+    def test_consult_queue_and_transcript(self):
+        d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
+        httpx.post(f"{T1.U}/a/claude/cq1/v1/chat/completions", timeout=30,
+                   json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "почини сборку"}]})
+        r = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "почему?", "addrs": ["claude:cq1"]}).json()
+        self.assertTrue(r["transcript"], r)                                               # переписка приложена
+        c = httpx.get(f"{T1.U}/admin/consult/{r['id']}").json()
+        self.assertIn("почини сборку", c["question"])
+        self.assertTrue(httpx.post(f"{T1.U}/admin/consult/edit", json={"id": r["id"], "question": "новый вопрос"}).json()["ok"])
+        self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{r['id']}").json()["question"], "новый вопрос")
+        self.assertTrue(httpx.post(f"{T1.U}/admin/consult/cancel", json={"id": r["id"]}).json()["ok"])
+        self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{r['id']}").json()["status"], "cancelled")  # запись осталась
+        self.assertEqual(httpx.post(f"{T1.U}/admin/consult/cancel", json={"id": r["id"]}).status_code, 400)
+        self.assertEqual(httpx.post(f"{T1.U}/admin/consult/run", json={"id": r["id"], "wait": True}, timeout=30).json().get("ok"), True)
+        self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{r['id']}").json()["status"], "cancelled")  # убранный не запускается
+        s = httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "23:00", "end": "done"}).json()
+        self.assertIn("до победного", s["night"])
+        self.assertEqual(httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "25:00", "end": "08:00"}).status_code, 400)
+        httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "01:00", "end": "08:00"})
+
     def test_rating_saved_with_context_and_summary(self):
         httpx.post(f"{T1.U}/a/opencode/rs1/v1/chat/completions", timeout=30,
                    json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "сделай отчёт"}]})
@@ -190,6 +210,34 @@ class Live(unittest.TestCase):
     def test_ladder_view(self):
         j = httpx.get(f"{T1.U}/admin/ladder").json()
         self.assertEqual(j["policy"], "fujion")
+
+
+class ConsultWindow(unittest.TestCase):
+    def test_until_done(self):
+        import datetime as dt
+        from consult import Consults
+        c = Consults(os.path.join(tempfile.mkdtemp(), "j.db"), {"night": "01:00-08:00"})
+        c.set_window("01:00", "done")
+        day = dt.date(2026, 10, 2)
+        at = lambda h, m=0: dt.datetime.combine(day, dt.time(h, m))
+        self.assertFalse(c.in_night(at(0, 30)))
+        self.assertTrue(c.in_night(at(1, 10)))            # взвелось в начале окна
+        self.assertTrue(c.in_night(at(14, 0)))            # и держится днём, пока очередь не пуста
+        c.queue_empty()
+        self.assertFalse(c.in_night(at(14, 0)))
+        self.assertFalse(c.in_night(at(1, 20)))           # в те же сутки второй раз не взводится
+        self.assertEqual(c.night, "01:00–до победного")
+
+    def test_render_transcript(self):
+        from consult import render_transcript, brief
+        t = {"session": "s", "model": "omni-q6", "rung": 2, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "почини тест"}, {"type": "text", "text": "<system-reminder>x</system-reminder>"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "смотрю"}, {"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "is_error": True, "content": "FAILED test_a"}]}]}
+        r = render_transcript(t)
+        self.assertIn("[человек] почини тест", r); self.assertNotIn("system-reminder", r)
+        self.assertIn('→ Bash {"command": "pytest"}', r); self.assertIn("(ОШИБКА): FAILED test_a", r)
+        self.assertIn("почини тест", brief(t, ["подъём"]))
 
 
 class TurnsClaude(unittest.TestCase):

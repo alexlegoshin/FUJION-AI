@@ -66,8 +66,8 @@ def collect_status():
 def models_data():
     import yaml
     cfg = yaml.safe_load(open(f"{HOME}/fujion/models/llama-swap.yaml"))
-    r, s = running() or [], running("starting") or []
-    return [{"id": k, "name": v.get("name", ""), "loaded": k in r, "loading": k in s, "ttl": v.get("ttl")} for k, v in cfg["models"].items()]
+    r, s = running() or [], (running("starting") or []) + ([LOADING["model"]] if LOADING else [])
+    return [{"id": k, "name": v.get("name", ""), "loaded": k in r and k not in s, "loading": k in s, "ttl": v.get("ttl")} for k, v in cfg["models"].items()]
 
 
 def bench_data(name=None):
@@ -105,7 +105,7 @@ def status(header=True):
     mnt = sh("findmnt -n -o SIZE,USED /mnt/models")
     line("ok" if mnt else "bad", "диск моделей", f"/mnt/models {mnt}" if mnt else "НЕ подключён → models-up")
     act = sh("systemctl is-active llama-swap")
-    r, s = running(), running("starting")
+    r, s = running(), list(dict.fromkeys((running("starting") or []) + ([LOADING["model"]] if LOADING else [])))
     txt = f"{act}, загружена: {', '.join(r) if r else '—'}" + (f", загружается: {', '.join(s)}…" if s else "")
     line(("warn" if s else "ok") if act == "active" else "bad", "llama-swap", txt if act == "active" else act)
     d = get(DISP + "/admin/state")
@@ -173,7 +173,18 @@ def models():
         print(f"  {k:<11} {v.get('name', '')[:70]:<70} {mark}")
 
 
+LOADING = {}   # пульт: {"model", "ts"} пока идёт загрузка с кнопки — статус не слетает между опросами llama-swap
+
+
 def load(p):
+    LOADING.update(model=p, ts=time.time())
+    try:
+        return _load(p)
+    finally:
+        LOADING.clear()
+
+
+def _load(p):
     t = time.time()
     body = json.dumps({"model": p, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}).encode()
     try:

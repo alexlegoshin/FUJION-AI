@@ -186,6 +186,7 @@ def publish(kind, data):
 
 
 from consult import Consults    # noqa: E402  (ночной консультант, 01.10)
+import consult as C             # noqa: E402  (переписка сессии для консультанта)
 CONS = Consults(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]), CFG.get("consult"))
 LAST_AGENT = [0.0]                # время последнего запроса агента — консультант ночью ждёт тишины
 from triage import Triage       # noqa: E402  (B3)
@@ -207,21 +208,73 @@ async def night_loop():
     """ночной консультант: окно consult.night, тишина у агентов, Windows не просит память — по одному вопросу"""
     cc = CFG.get("consult") or {}
     while True:
-        await asyncio.sleep(cc.get("poll_s", 300))
+        try:   # «выполнить сейчас» будит цикл сразу (CONS_WAKE), иначе — опрос раз в poll_s
+            await asyncio.wait_for(CONS_WAKE.wait(), cc.get("poll_s", 300) if not (CONS.force or CONS.draining) else 15)
+        except asyncio.TimeoutError:
+            pass
+        CONS_WAKE.clear()
         try:
+            if not CONS.next_queued():
+                CONS.queue_empty(); continue
             idle = time.time() - LAST_AGENT[0] >= cc.get("idle_min", 20) * 60
-            if CONS.in_night() and idle and not GUARD.yielding and GUARD.relief() is None and CONS.next_queued():
+            go = CONS.force or (CONS.in_night() and idle)
+            if go and not CONS.running and not GUARD.yielding and GUARD.relief() is None:
                 await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish)
+                CONS_WAKE.set()          # следующий вопрос — без паузы
         except Exception:
             pass
 
 
+CONS_WAKE = asyncio.Event()
+
+
+# ---------------------------------------------------------------- состояние сессий на диске (01.10): ступени, адреса запусков
+STATE_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "state.json")
+_STATE_LAST = [None]
+
+
+def load_state():
+    """после перезапуска Диспетчера сессии остаются на своих ступенях, ЦУП видит шаги и адреса запусков"""
+    try:
+        d = json.load(open(STATE_PATH))
+    except Exception:
+        return
+    old = time.time() - 7 * 86400
+    for s, st in (d.get("esc") or {}).items():
+        if (d.get("seen") or {}).get(s, time.time()) >= old:
+            st["floor"] = tuple(st.get("floor") or (0, 0))
+            ESC.st[s] = st
+    ADDR.update({s: a for s, a in (d.get("addr") or {}).items() if s in ESC.st})
+    SEEN.update({s: t for s, t in (d.get("seen") or {}).items() if s in ESC.st})
+
+
+def save_state():
+    try:
+        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN}, ensure_ascii=False, default=str)
+        if txt != _STATE_LAST[0]:
+            open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
+            _STATE_LAST[0] = txt
+    except Exception:
+        pass
+
+
+async def state_loop():
+    while True:
+        await asyncio.sleep(5)
+        save_state()
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop())]   # в тестах память — /admin/_fake_mem
+    if not TEST:
+        load_state()
+    tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop()),
+                             asyncio.create_task(state_loop())]   # в тестах память — /admin/_fake_mem
     yield
     for t in tasks:
         t.cancel()
+    if not TEST:
+        save_state()
 
 
 app.router.lifespan_context = lifespan
@@ -579,23 +632,84 @@ async def admin_consult(request: Request):
     project = j.get("project")
     if not project or not os.path.isdir(project):
         return JSONResponse({"error": "project — существующая папка проекта (путь в WSL)"}, status_code=400)
-    q, s = (j.get("question") or "").strip(), j.get("session")
+    q, s, addrs = (j.get("question") or "").strip(), j.get("session"), j.get("addrs") or []
+    # 01.10: переписка сессии прикладывается — консультант видит задачу, шаги агента и ошибки (кратко в вопросе, целиком — инструментом)
+    t = find_transcript(s, addrs) if (s or addrs) and j.get("transcript", True) else None
+    s = s or (t or {}).get("session")
+    tried = (ESC.st.get(s) or {}).get("tried") if s else None
+    ctx = C.brief(t, tried) if t else None
     if not q and s:
         rows = [r for r in JOURNAL.tail(1000) if r["session"] == s and r.get("user_preview")]
-        st = ESC.st.get(s) or {}
         q = (f"Задача пользователя: {rows[0]['user_preview'] if rows else '(нет в журнале)'}\n"
-             f"Что пробовали агенты: {'; '.join(st.get('tried') or []) or 'нет данных'}.")
+             f"Что пробовали агенты: {'; '.join(tried or []) or 'нет данных'}.") if not ctx else "Что не получается у агента и как это исправить?"
     if not q:
         return JSONResponse({"error": "нужен question или session"}, status_code=400)
-    cid = CONS.add(s, project, q)
+    cid = CONS.add(s, project, q + (f"\n\n--- Контекст сессии агента ---\n{ctx}" if ctx else ""))
+    if t:
+        CONS.attach(cid, C.render_transcript(t))
     publish("consult", {"id": cid, "status": "queued"})
-    return {"ok": True, "id": cid, "night": (CFG.get("consult") or {}).get("night", "01:00-08:00")}
+    return {"ok": True, "id": cid, "night": CONS.night, "transcript": bool(t)}
+
+
+@app.post("/admin/consult/brief")
+async def admin_consult_brief(request: Request):
+    """черновик вопроса для ЦУП (человек правит перед отправкой): {session?, addrs?} -> {question, has_transcript}"""
+    j = await request.json()
+    t = find_transcript(j.get("session"), j.get("addrs") or [])
+    s = j.get("session") or (t or {}).get("session")
+    tried = (ESC.st.get(s) or {}).get("tried") if s else None
+    return {"question": "Что не получается у агента и как это исправить?", "context": C.brief(t, tried) if t else None,
+            "has_transcript": bool(t), "session": s}
+
+
+@app.post("/admin/consult/settings")
+async def admin_consult_settings(request: Request):
+    """окно консультанта: {start: HH:MM, end: HH:MM | done} (done — «до победного»)"""
+    j = await request.json()
+    try:
+        CONS.set_window(j.get("start"), j.get("end"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    CONS_WAKE.set()
+    return {"ok": True, "night": CONS.night, "settings": CONS.settings}
+
+
+@app.post("/admin/consult/drain")
+async def admin_consult_drain(request: Request):
+    """«выполнить очередь сейчас»: {on: true|false} — без окна и без ожидания тишины, пока очередь не опустеет"""
+    j = await request.json() if (await request.body()) else {}
+    on = j.get("on", True)
+    if on and not CONS.next_queued():
+        return JSONResponse({"error": "очередь пуста"}, status_code=400)
+    CONS.force = bool(on)
+    if not on:
+        CONS.draining = False
+    CONS_WAKE.set(); publish("consult", {"drain": CONS.force})
+    return {"ok": True, "force": CONS.force}
+
+
+@app.post("/admin/consult/cancel")
+async def admin_consult_cancel(request: Request):
+    """убрать вопрос из очереди (запись остаётся со статусом cancelled)"""
+    cid = int((await request.json()).get("id") or 0)
+    if not CONS.cancel(cid):
+        return JSONResponse({"error": "убрать можно только вопрос в очереди"}, status_code=400)
+    publish("consult", {"id": cid, "status": "cancelled"})
+    return {"ok": True}
+
+
+@app.post("/admin/consult/edit")
+async def admin_consult_edit(request: Request):
+    j = await request.json()
+    if not CONS.edit(int(j.get("id") or 0), j.get("question")):
+        return JSONResponse({"error": "править можно только вопрос в очереди"}, status_code=400)
+    return {"ok": True}
 
 
 @app.get("/admin/consults")
 async def admin_consults(n: int = 50):
-    cc = CFG.get("consult") or {}
-    return {"running": CONS.running, "items": CONS.list(n), "night": cc.get("night", "01:00-08:00"), "in_night": CONS.in_night()}
+    return {"running": CONS.running, "items": CONS.list(n), "night": CONS.night, "settings": CONS.settings,
+            "in_night": CONS.in_night(), "force": CONS.force, "draining": CONS.draining}
 
 
 @app.get("/admin/consult/{cid}")
@@ -624,7 +738,16 @@ async def admin_consult_run(request: Request):
 
 @app.get("/admin/transcript")
 async def admin_transcript(session: str = "", addr: str = ""):
-    """переписка сессии, какой её видела модель (последний запрос): по ключу сессии или по адресу запуска «агент:id»"""
+    """переписка сессии, какой её видела модель (последний запрос): по ключу сессии или по адресу запуска «агент:id»
+    (addr можно через запятую — цепочка «Продолжить»)"""
+    t = find_transcript(session, [a for a in addr.split(",") if a])
+    return t or JSONResponse({"error": "транскрипта нет"}, status_code=404)
+
+
+def find_transcript(session=None, addrs=()):
+    """самый свежий транскрипт: по сессии, по адресам запуска или по сессии, которой принадлежал адрес (ADDR)"""
+    addrs = set(addrs or ())
+    sessions = {session} | {s for s, a in ADDR.items() if a in addrs}
     files = []
     if os.path.isdir(TRANS_DIR):
         for fn in os.listdir(TRANS_DIR):
@@ -632,11 +755,9 @@ async def admin_transcript(session: str = "", addr: str = ""):
                 t = json.load(open(os.path.join(TRANS_DIR, fn)))
             except Exception:
                 continue
-            if (session and t.get("session") == session) or (addr and t.get("addr") == addr):
+            if t.get("session") in sessions - {None, ""} or t.get("addr") in addrs:
                 files.append(t)
-    if not files:
-        return JSONResponse({"error": "транскрипта нет"}, status_code=404)
-    return max(files, key=lambda t: t.get("ts", 0))
+    return max(files, key=lambda t: t.get("ts", 0)) if files else None
 
 
 @app.post("/admin/unload")
@@ -1023,4 +1144,5 @@ async def proxy(full: str, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=CFG["listen"]["host"], port=int(os.environ.get("DISPATCHER_PORT", CFG["listen"]["port"])), log_level="warning")
+    uvicorn.run(app, host=CFG["listen"]["host"], port=int(os.environ.get("DISPATCHER_PORT", CFG["listen"]["port"])), log_level="warning",
+                timeout_graceful_shutdown=3)   # поток /admin/events у ЦУП не закрывается сам — без этого остановка ждала 90 с

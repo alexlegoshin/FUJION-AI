@@ -74,7 +74,10 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 .grow{flex:1;min-width:140px}
 
 /* подтверждения Windows — на всех вкладках */
-#bridge{flex:none;padding:10px 22px 0;display:flex;flex-direction:column;gap:8px}
+/* подтверждения Windows — по центру видимой области поверх всего, где бы ни был ползунок */
+#bridge{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.4);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;overflow-y:auto}
+#bridge[hidden]{display:none}
+#bridge .req{width:min(680px,100%);background:var(--card);box-shadow:0 12px 40px rgba(0,0,0,.35)}
 .req{border:1px solid var(--warn);background:var(--warn-bg);border-radius:7px;padding:10px 14px;display:flex;flex-direction:column;gap:6px}
 .req pre{margin:0;font-family:var(--mono);font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);padding:7px 9px;border-radius:5px}
 
@@ -185,9 +188,9 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="card launch">
           <label class="label">агент<br><select id="a-agent" style="width:100%"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
           <label class="label">проект (папка в E:\Documents\Agents)<br><input id="a-proj" placeholder="scratch" style="width:100%"></label>
-          <label class="label">форма агента<br><select id="a-prof" style="width:100%">
-            <option value="auto">задаёт Диспетчер (core → slim → full)</option><option value="core">всегда core</option>
-            <option value="slim">всегда slim</option><option value="stock">как есть</option></select></label>
+          <label class="label">фиксация формы агента<br><select id="a-prof" style="width:100%">
+            <option value="auto">нет — лестница</option><option value="core">core</option>
+            <option value="slim">slim</option><option value="stock">full (как есть)</option></select></label>
           <label class="label">фиксация модели<br><select id="a-pin" style="width:100%"><option value="">нет — лестница</option></select></label>
           <div style="display:flex;align-items:flex-end"><button id="a-start" style="width:100%">Запустить в окне терминала</button></div>
         </div>
@@ -198,6 +201,13 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
       </section>
       <section>
         <div class="row"><h2 style="margin:0">Ночной консультант</h2><span class="pill" id="q-night"></span></div>
+        <div class="card row">
+          <span class="muted" style="font-size:.84rem">окно с</span><input id="q-start" type="time" style="width:auto">
+          <span class="muted" style="font-size:.84rem">до</span><select id="q-end" style="width:auto"></select>
+          <button id="q-save">Сохранить окно</button>
+          <span class="grow"></span>
+          <button id="q-drain">Выполнить очередь сейчас</button>
+        </div>
         <div id="q-list"></div>
         <div class="card row">
           <input id="q-proj" class="grow" placeholder="папка проекта (путь в WSL)">
@@ -305,6 +315,7 @@ async function bridge(){
   const p = b.up ? b.pending : [];
   $("bridge").hidden = !p.length;
   document.title = p.length ? `(${p.length}) ЦУП FUJION` : "ЦУП FUJION";
+  const key = p.map(x => x.id).join(","); if(key === bridge.key) return; bridge.key = key;   // не перерисовывать под рукой
   $("bridge").innerHTML = p.map(x => `<div class="req"><div class="row"><span class="pill p-warn">Windows: ${esc(KIND[x.kind] || x.kind)}</span>
     <span class="muted" style="font-size:.84rem">${esc(x.agent)} · ${esc(x.session)}</span></div><pre>${esc(x.command)}</pre>
     <div class="faint mono">${esc(x.cwd || "")}</div><div class="row"><button data-d="allow" data-i="${x.id}">Разрешить</button>
@@ -410,12 +421,13 @@ async function launches(){
     const steps = lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${esc(rungLabel(lad[i]))}"></i>`).join("");
     const state = !v ? '<span class="pill">ещё не обращался к моделям</span>' :
       `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">${pin ? "фиксация: " + esc(rungLabel(pin)) : "ступень " + v.rung + ": " + esc(rungLabel(cur))}</span>`;
+    const n = (x.chain || []).length;
     return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}
-        <span class="faint mono">${esc(x.rid)}${x.parent ? " ← " + esc(x.parent) : ""} · ${ago(x.created)}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
+        <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
       ${steps ? `<div class="steps">${steps}</div>` : ""}
       ${v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
-        ${v ? rateBox(v.session) : ""}<button class="ghost" data-ask="${x.rid}" data-proj="${esc(x.project)}">Консультанту</button>
+        ${v ? rateBox(v.session) : ""}<button class="ghost" data-ask="${x.rid}">Консультанту</button>
         <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
       <div class="row pins"><select data-pm><option value="">модель: по лестнице</option>${MODELS.map(m => `<option>${m}</option>`).join("")}</select>
         <select data-pt><option value="">быстро</option><option value="1">думает</option></select>
@@ -433,11 +445,25 @@ document.addEventListener("click", async e => {
     toast(r && r.ok ? "Зафиксировано — «Продолжить» сохранит фиксацию" : "не вышло"); launches(); }
   if(up){ await post(`/api/agent/pin/${up.dataset.unpin}`, {clear: true}); toast("Фиксация снята"); launches(); }
   if(hd){ await post(`/api/agent/hide/${hd.dataset.hide}`); launches(); }
-  if(ak){ const proj = "/mnt/e/Documents/Agents/" + ak.dataset.proj;
-    const live = (await j("/api/agent/launches") || []).find(x => x.rid === ak.dataset.ask);
-    const r = await post("/api/d/consult", {project: proj, session: live && live.live ? live.live.session : undefined, question: live && live.live ? undefined : `Проект ${proj}: что не получается у агента?`});
-    toast(r && r.ok ? `В очереди консультанта (№${r.id}), окно ${r.night}` : (r && r.error) || "не вышло"); consults(); }
+  if(ak) askDraft(ak.dataset.ask);
 });
+/* вопрос консультанту: черновик с контекстом сессии — правится перед отправкой */
+async function askDraft(rid){
+  $("drawer").hidden = false; $("d-title").textContent = "Вопрос ночному консультанту"; $("d-body").innerHTML = '<div class="empty">собираю контекст сессии…</div>';
+  const d = await j(`/api/agent/consult/${rid}`);
+  if(!d || d.error){ $("d-body").innerHTML = `<div class="empty">${esc((d && d.error) || "пульт недоступен")}</div>`; return; }
+  $("d-body").innerHTML = `<div class="faint mono">проект ${esc(d.project)}</div>
+    <label class="label">вопрос<textarea id="k-q" rows="4" style="width:100%">${esc(d.question)}</textarea></label>
+    <label class="row" style="font-size:.86rem"><input type="checkbox" id="k-tr" ${d.has_transcript ? "checked" : "disabled"}>
+      ${d.has_transcript ? "приложить переписку сессии (кратко — в вопрос, целиком — консультант читает сам)" : "переписки нет — агент ещё не обращался к моделям через Диспетчер"}</label>
+    ${d.context ? `<details open><summary class="muted" style="font-size:.84rem">что увидит консультант</summary><pre class="tm" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem">${esc(d.context)}</pre></details>` : ""}
+    <div class="row"><button id="k-send">В очередь</button></div>`;
+  $("k-send").onclick = async () => {
+    const r = await post(`/api/agent/consult/${rid}`, {question: $("k-q").value.trim(), transcript: $("k-tr").checked});
+    toast(r && r.ok ? `В очереди консультанта (№${r.id})${r.transcript ? " с перепиской" : ""} · окно ${r.night}` : (r && r.error) || "не вышло");
+    if(r && r.ok){ $("drawer").hidden = true; consults(); }
+  };
+}
 async function transcript(rid){
   $("drawer").hidden = false; $("d-title").textContent = `Транскрипт · ${rid}`; $("d-body").innerHTML = '<div class="empty">загружаю…</div>';
   const t = await j(`/api/agent/transcript/${rid}`);
@@ -454,19 +480,50 @@ $("d-close").onclick = () => $("drawer").hidden = true;
 $("drawer").onclick = e => { if(e.target.id === "drawer") $("drawer").hidden = true; };
 async function consults(){
   const c = await j("/api/d/consults"); if(!c || c.error){ $("q-list").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
-  $("q-night").textContent = `окно ${c.night}${c.in_night ? " · сейчас ночь" : ""}${c.running ? " · идёт №" + c.running : ""}`;
+  const live = c.force ? " · выполняет очередь сейчас" : c.draining ? " · до победного" : c.in_night ? " · окно открыто" : "";
+  $("q-night").textContent = `окно ${c.night}${live}${c.running ? " · идёт №" + c.running : ""}`;
+  const s = c.settings || {};
+  if(!$("q-end").options.length) $("q-end").innerHTML = Array.from({length: 24}, (_, h) => `<option value="${String(h).padStart(2, "0")}:00">${String(h).padStart(2, "0")}:00</option>`).join("")
+    + '<option value="done">до победного</option>';
+  if(document.activeElement !== $("q-start") && document.activeElement !== $("q-end") && !consults.dirty){
+    $("q-start").value = s.start || "01:00";
+    if(s.end && ![...$("q-end").options].some(o => o.value === s.end)) $("q-end").insertAdjacentHTML("afterbegin", `<option>${esc(s.end)}</option>`);
+    $("q-end").value = s.end || "08:00";
+  }
+  const queued = c.items.filter(x => x.status === "queued").length;
+  $("q-drain").textContent = c.force ? "Остановить после текущего" : `Выполнить очередь сейчас${queued ? ` (${queued})` : ""}`;
+  $("q-drain").disabled = !c.force && !queued; $("q-drain").dataset.on = c.force ? "1" : "";
   const S = {queued: "в очереди", running: "думает", done: "готово", failed: "сбой"}, P = {queued: "p-warn", running: "p-warn", done: "p-ok", failed: "p-bad"};
-  $("q-list").innerHTML = !c.items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта, ничего не меняет, пишет диагноз, план и риски.</div>' :
-    `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${c.items.slice(0, 15).map(x =>
-      `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span></td><td>${esc((x.question || "").slice(0, 160))}<div class="faint mono">${esc(x.project)}</div></td>
-       <td>${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-run="${x.id}">Сейчас</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  const items = c.items.filter(x => x.status !== "cancelled");
+  $("q-list").innerHTML = !items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта и переписку агента, ничего не меняет, пишет диагноз, план и риски.</div>' :
+    `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${items.slice(0, 15).map(x =>
+      `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span>${x.status === "running" ? `<div class="faint">шагов ${x.steps || 0}</div>` : ""}</td>
+       <td>${esc((x.question || "").split("\n--- Контекст")[0].slice(0, 200))}${x.question && x.question.includes("--- Контекст") ? ' <span class="faint">+ переписка</span>' : ""}<div class="faint mono">${esc(x.project)}</div></td>
+       <td class="row" style="flex-wrap:nowrap">${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-edit="${x.id}">Изменить</button><button data-run="${x.id}">Сейчас</button><button class="ghost" data-cancel="${x.id}">Убрать</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  consults.items = c.items;
 }
+$("q-start").onchange = $("q-end").onchange = () => consults.dirty = true;
+$("q-save").onclick = async () => {
+  const r = await post("/api/d/consult/settings", {start: $("q-start").value, end: $("q-end").value});
+  consults.dirty = false; toast(r && r.ok ? `Окно консультанта: ${r.night}` : (r && r.error) || "не вышло"); consults();
+};
+$("q-drain").onclick = async () => {
+  const on = !$("q-drain").dataset.on;
+  const r = await post("/api/d/consult/drain", {on});
+  toast(r && r.ok ? (on ? "Консультант разбирает очередь — до победного, без окна" : "Остановится после текущего вопроса") : (r && r.error) || "не вышло"); consults();
+};
 document.addEventListener("click", async e => {
-  const r = e.target.closest("[data-rep]"), n = e.target.closest("[data-run]");
+  const r = e.target.closest("[data-rep]"), n = e.target.closest("[data-run]"), cn = e.target.closest("[data-cancel]"), ed = e.target.closest("[data-edit]");
   if(r){ const c = await j(`/api/d/consult/${r.dataset.rep}`); $("drawer").hidden = false; $("d-title").textContent = `Консультация №${r.dataset.rep}`;
     $("d-body").innerHTML = `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
   if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }
+  if(cn){ const x = await post("/api/d/consult/cancel", {id: +cn.dataset.cancel}); toast(x && x.ok ? "Убрано из очереди (запись сохранена)" : (x && x.error) || "не вышло"); consults(); }
+  if(ed){ const it = (consults.items || []).find(x => x.id === +ed.dataset.edit); if(!it) return;
+    $("drawer").hidden = false; $("d-title").textContent = `Вопрос №${it.id}`;
+    $("d-body").innerHTML = `<div class="faint mono">${esc(it.project)}</div><textarea id="e-q" rows="18" style="width:100%">${esc(it.question)}</textarea><div class="row"><button id="e-save">Сохранить</button></div>`;
+    $("e-save").onclick = async () => { const x = await post("/api/d/consult/edit", {id: it.id, question: $("e-q").value});
+      toast(x && x.ok ? "Сохранено" : (x && x.error) || "не вышло"); if(x && x.ok){ $("drawer").hidden = true; consults(); } }; }
 });
 $("q-add").onclick = async () => {
   const r = await post("/api/d/consult", {project: $("q-proj").value.trim(), question: $("q-text").value.trim()});
@@ -513,8 +570,11 @@ async function gallery(){
 $("g-pm").innerHTML = '<option value="">модель: по лестнице</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
 async function manage(){
   const [m, st, L, b] = await Promise.all([j("/api/models"), j("/api/d/state"), j("/api/d/ladder"), j("/api/bridge")]);
+  const busy = m && m.find(x => x.loading);      // пока одна грузится — остальные кнопки заблокированы (иначе перебьют друг друга)
   if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>
-    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : x.loading ? '<span class="pill p-warn">загружается…</span>' : `<button data-load="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
+    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : x.loading ? '<span class="pill p-warn">загружается…</span>'
+      : `<button data-load="${esc(x.id)}" ${busy ? `disabled title="Ждём ${esc(busy.id)}"` : ""}>Загрузить</button>`}</div>`).join("");
+  clearTimeout(manage.t); if(busy && store.get("tab") === "manage") manage.t = setTimeout(() => { manage(); status(); }, 3000);
   const gp = L && L.global_pin;
   $("g-pinstate").textContent = gp ? `сейчас: ${rungLabel(gp)}` : "сейчас нет — у каждой сессии своя лестница";
   if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
@@ -528,7 +588,8 @@ async function manage(){
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-load]"); if(!b) return;
   if(b.dataset.load === "monster" && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Windows останется ~4 ГБ"; return; }
-  b.disabled = true; b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.load} — до 4 минут`);
+  document.querySelectorAll("[data-load]").forEach(x => x.disabled = true);
+  b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.load} — до 4 минут`); setTimeout(manage, 800);
   const r = await post("/api/load", {model: b.dataset.load}); toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : `Не вышло загрузить${r && r.error ? ": " + r.error : ""}`); manage(); status();
 });
 $("g-unload").onclick = async () => { await post("/api/unload"); toast("Модели выгружены"); manage(); };
