@@ -164,7 +164,7 @@ class H(BaseHTTPRequestHandler):
             if not os.path.exists(fp):
                 os.makedirs(LOGDIR, exist_ok=True); open(fp, "w").write(json.dumps(body, ensure_ascii=False, indent=1))
             # 01.10: последнее тело запроса = полная переписка прогона (что агент видел от инструментов, чем кончил) -> <id>.last.json
-            if rid != "idle":
+            if rid != "idle" and body.get("tools"):   # только рабочие запросы (служебные — заголовки, сводки — без инструментов)
                 open(os.path.join(LOGDIR, f"{rid}.last.json"), "w").write(json.dumps(body, ensure_ascii=False, indent=1))
         rec = dict(t=time.time(), path=self.path, model=body.get("model"), stream=bool(body.get("stream")),
                    n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), req_bytes=len(raw))

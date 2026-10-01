@@ -1,0 +1,22 @@
+{
+ "llama.cpp": "2145525",
+ "llama-swap": "version: v260 (fcefa7b), built at 2026-09-26T15:25:50Z",
+ "opencode": "1.18.32",
+ "claude": "2.1.285 (Claude Code)",
+ "kimi": "2.1.1",
+ "prime": "0.9.8",
+ "hermes": "Hermes Agent vunknown (2026.9.24)",
+ "fujion-ai": "e9b2a709",
+ "tasks_sha": {
+  "g1_kvstore": "e80d4750eea7",
+  "g2_vision": "1201cb999ed0",
+  "t1_script": "7fdc199dfb43",
+  "t2_oop": "509f6adf80da",
+  "t3_bugfix": "4ccd817a3b33",
+  "t4_refactor": "28bef14eae60",
+  "t5_parser": "1dda05438afd",
+  "t6_twobugs": "1c6611d3ab63",
+  "t7_navigate": "941c0b799ece"
+ },
+ "llama-swap.yaml_sha": "8a914a92050f"
+}

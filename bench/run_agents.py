@@ -6,6 +6,8 @@
 скрытые тесты → строка в results/<набор>/runs.jsonl. Уже сделанные клетки пропускаются (продолжение после обрыва)."""
 import hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.request
 from visible_check import visible
+sys.path.insert(0, "/home/phoenix/fujion/config")
+import slim   # noqa: E402
 
 HOME = "/home/phoenix"; B = f"{HOME}/fujion/bench"
 METER = f"http://127.0.0.1:{os.environ.get('METER_PORT', '8089')}"   # 01.10: 8089 — :8090 отдан Диспетчеру (пассивный журнал)
@@ -38,7 +40,7 @@ def configs(cfgdir, model):
               open(f"{cfgdir}/prime.json", "w"))
 
 
-def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
+def agent_cmd(agent, model, prompt, W, cfgdir, tmo, profile="stock"):
     """Команда агента + что смонтировать в песочнице (rw — состояние агента; ro-поверх — стендовый конфиг)."""
     env = {"HOME": HOME, "PATH": f"{HOME}/.local/bin:{HOME}/.bun/bin:/usr/local/bin:/usr/bin:/bin", "TERM": "dumb", "NO_COLOR": "1", "LANG": "C.UTF-8"}
     rw, over = [], []
@@ -65,6 +67,16 @@ def agent_cmd(agent, model, prompt, W, cfgdir, tmo):
         cmd = ["claude", "-p", prompt, "--dangerously-skip-permissions", "--model", model]
     else:
         raise ValueError(agent)
+    if profile in ("slim", "core"):   # 01.10: урезанные профили (config/slim.py): базовые инструменты + skills по требованию (+ ядро промпта)
+        p = slim.profile(agent, cfgdir, profile)
+        if p.get("opencode"):
+            f = f"{cfgdir}/opencode.json"; c = json.load(open(f)); c.update(p["opencode"]); json.dump(c, open(f, "w"))
+        if p.get("kimi_toml"):
+            f = f"{cfgdir}/kimi.toml"; t = open(f).read(); open(f, "w").write(p["kimi_toml"] + t)
+        at = 2 if agent == "hermes" else 1          # hermes: после подкоманды chat
+        cmd = cmd[:at] + p["args"] + cmd[at:]
+        over = over + p["over"]
+        env.update(p.get("env") or {})
     bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", W, W, "--die-with-parent", "--new-session"]   # unshare-pid: всё, что агент запустил (демоны), умирает вместе с песочницей
     for p in rw:
         if os.path.exists(p):
@@ -100,7 +112,8 @@ def main():
     done = {json.loads(l)["cell"] for l in open(out)} if os.path.exists(out) else set()
     os.environ["METER_LOGDIR"] = f"{R}/meter"
     for i, c in enumerate(grid):
-        cell = f"{c['agent']}.{c['model']}.{c['mode']}.{c['task']}.r{c.get('rep', 1)}"
+        prof = c.get("profile", "stock")   # stock — агент как есть (baseline-v1); slim — config/slim.py
+        cell = f"{c['agent']}.{c['model']}.{c['mode']}.{c['task']}.r{c.get('rep', 1)}" + ("" if prof == "stock" else f".{prof}")
         if cell in done:
             continue
         rid = f"{time.strftime('%m%d_%H%M%S')}_{cell}"
@@ -114,7 +127,7 @@ def main():
         http("POST", "/_run", {"id": rid, "max_requests": 40, "max_repeats": 3, "force": SAMPLING[c["mode"]], "strip": STRIP})
         t0 = time.time(); why = "сам завершил"
         log = open(f"{W}/.agent.log", "w")
-        p = subprocess.Popen(agent_cmd(c["agent"], c["model"], prompt, W, cfgdir, tmo), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen(agent_cmd(c["agent"], c["model"], prompt, W, cfgdir, tmo, prof), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         while p.poll() is None:
             time.sleep(3)
             st = http("GET", "/_stats")

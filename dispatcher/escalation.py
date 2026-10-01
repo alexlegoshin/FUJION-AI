@@ -176,6 +176,8 @@ class Escalation:
             if scope == "request":
                 keep = 0
             s.update(turn=turn, base=s["base"] if keep and s["base"] else base_model, rung=keep, attempts=[], rep=0, requests=0, tried=[], esc_early=0)
+        if s["base"] is None:                                  # ступень подняли до первого запроса (оценка человека)
+            s["base"] = base_model
         s["requests"] += 1
         s["attempts"] += [1] * tool_errors + [0] * max(0, delta_calls - tool_errors)
         s["attempts"] = s["attempts"][-self.cfg.get("window", 6):]

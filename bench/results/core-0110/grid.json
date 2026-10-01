@@ -1,0 +1,7 @@
+[
+{"agent": "opencode", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1, "profile": "core"},
+{"agent": "hermes", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1, "profile": "core"},
+{"agent": "kimi", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1, "profile": "core"},
+{"agent": "prime", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1, "profile": "core"},
+{"agent": "claude", "model": "omni-q6", "mode": "nothink", "task": "t1_script", "rep": 1, "profile": "core"}
+]

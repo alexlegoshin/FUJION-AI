@@ -1,0 +1,4 @@
+## Skills
+Reusable instructions (skills) are files, not tools. Available skills: academy-guide, algorithmic-art, brand-guidelines, canvas-design, claude-api, discernment-nudge, doc-coauthoring, docx, frontend-design, internal-comms, mcp-builder, pdf, pptx, skill-creator, slack-gif-creator, theme-factory, web-artifacts-builder, webapp-testing, xlsx.
+Rule: before starting a task, check whether one of these names clearly fits it. If yes, read that skill's SKILL.md first and follow it (it may point to more files in its folder). If unsure what a skill is for, read the one-line catalog /home/phoenix/fujion/skills/INDEX-claude-code.md. Do not read skills that do not fit the task.
+Where: /home/phoenix/fujion/skills/claude-code/**/<name>/SKILL.md (this agent's own) and /home/phoenix/fujion/skills/common/skills/<name>/SKILL.md (shared).

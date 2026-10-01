@@ -3,8 +3,12 @@
   система — только чтение; запись — E:\\Documents, F:\\Pictures, F:\\Videos и папки состояния агента; проект по умолчанию
   E:\\Documents\\Agents\\<проект>; интернет открыт; всё, что агент запустил, умирает вместе с песочницей (--unshare-pid).
   Модели — через Диспетчер /a/<агент>/<id>/v1 (если он запущен), иначе напрямую llama-swap; free-* агентам не показываются.
-agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check]   (--check — проверить песочницу без запуска агента)"""
+agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|--core]
+  --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта"""
 import json, os, secrets, subprocess, sys, urllib.request
+
+sys.path.insert(0, "/home/phoenix/fujion/config")
+import slim   # noqa: E402  урезанный профиль: базовые инструменты + skills по требованию (01.10); --stock — агент «как есть»
 
 HOME = "/home/phoenix"
 AGENTS_DIR = "/mnt/e/Documents/Agents"
@@ -39,10 +43,21 @@ def configs(cfgdir, url, default="omni-q6"):
               open(f"{cfgdir}/prime.json", "w"))
 
 
-def bwrap(agent, project, cfgdir, url, inner):
+def apply_slim(agent, cfgdir, level="slim"):
+    """профиль slim/core поверх конфигов -> (доп. аргументы, доп. накрытия)"""
+    p = slim.profile(agent, cfgdir, level)
+    if p.get("opencode"):
+        f = f"{cfgdir}/opencode.json"; c = json.load(open(f)); c.update(p["opencode"]); json.dump(c, open(f, "w"))
+    if p.get("kimi_toml"):
+        f = f"{cfgdir}/kimi.toml"; t = open(f).read(); open(f, "w").write(p["kimi_toml"] + t)
+    return p["args"], p["over"], p.get("env") or {}
+
+
+def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     env = {"HOME": HOME, "PATH": f"{HOME}/.local/bin:{HOME}/.bun/bin:/usr/local/bin:/usr/bin:/bin", "TERM": os.environ.get("TERM", "xterm-256color"),
            "LANG": "C.UTF-8", "COLORTERM": os.environ.get("COLORTERM", "truecolor")}
     over = []
+    env.update(extra_env or {})
     if agent == "opencode":
         env["OPENCODE_CONFIG"] = f"{cfgdir}/opencode.json"
     elif agent == "hermes":
@@ -59,7 +74,7 @@ def bwrap(agent, project, cfgdir, url, inner):
     for p in RW_ALWAYS + [project] + STATE[agent] + [cfgdir]:
         if os.path.exists(p):
             bw += ["--bind", p, p]
-    for src, dst in over:
+    for src, dst in list(over) + list(extra_over):
         bw += ["--ro-bind", src, os.path.realpath(dst)]
     # E:\Documents\Claude Code — ТОЛЬКО ЧТЕНИЕ: там _outside\*.cmd, которые Алексей запускает от админа (подмена = путь к админу).
     # Решение по умолчанию 30.09 (Claude), на подтверждение Алексею.
@@ -82,6 +97,8 @@ def main():
     url, how = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
     configs(cfgdir, url)
+    level = "stock" if "--stock" in sys.argv else ("core" if "--core" in sys.argv else "slim")
+    args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level)
     if "--check" in sys.argv:
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
                  f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
@@ -93,8 +110,8 @@ def main():
         subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
-    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how}")
-    os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent]))
+    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level}")
+    os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 
 if __name__ == "__main__":

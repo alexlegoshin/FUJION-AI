@@ -54,6 +54,20 @@ class Journal:
             self.db.execute("INSERT INTO advice (ts, session, turn, model, difficulty, context, reasoning, type, ms, error, user_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)", row)
             self.db.commit()
 
+    def write_rating(self, row):
+        """оценки ходов человеком (кнопки ЦУП): ts, сессия, ход, good|ok|bad, заметка, ступень до, действие, политика"""
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS ratings (id INTEGER PRIMARY KEY, ts, session, turn, verdict, note, rung_before, effect, policy)")
+            self.db.execute("INSERT INTO ratings (ts, session, turn, verdict, note, rung_before, effect, policy) VALUES (?,?,?,?,?,?,?,?)", row)
+            self.db.commit()
+
+    def ratings(self, n=100):
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS ratings (id INTEGER PRIMARY KEY, ts, session, turn, verdict, note, rung_before, effect, policy)")
+            cols = ["ts", "session", "turn", "verdict", "note", "rung_before", "effect", "policy"]
+            cur = self.db.execute(f"SELECT {', '.join(cols)} FROM ratings ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+
     def tail(self, n=50):
         with self.lock:
             cur = self.db.execute(f"SELECT {', '.join(self.COLS)} FROM requests ORDER BY id DESC LIMIT ?", (n,))
@@ -263,6 +277,39 @@ async def fake_mem(request: Request):
 @app.get("/admin/log")
 async def admin_log(n: int = 50):
     return JOURNAL.tail(min(n, 1000))
+
+
+RATINGS = ("good", "ok", "bad")
+
+
+@app.post("/admin/rate")
+async def admin_rate(request: Request):
+    """Оценка хода человеком (идея Алексея 01.10: кнопки под ответом в консоли ЦУП): good — справилась, ok — нейтрально
+    (считается успехом, пишется отдельно), bad — не справилась. bad = неудача хода: ступень вверх сразу (человек — судья
+    надёжнее любых сигналов), память провала держит её на следующих ходах. good/ok — память провала сброшена.
+    Каждая оценка — ещё и разметка: граница и исход хода (данные для H1/H4, калибровка N). В passive — только журнал."""
+    j = await request.json()
+    session, verdict = j.get("session"), j.get("verdict")
+    if verdict not in RATINGS or not session:
+        return JSONResponse({"error": f"нужны session и verdict из {RATINGS}"}, status_code=400)
+    snap = SESS.snapshot().get(session)
+    turn = j.get("turn", snap["turn"] if snap else None)
+    st = ESC.st.get(session)
+    rung_before = st["rung"] if st else None
+    effect = "журнал"
+    if not POL["passive"] and POL["escalation"]:
+        if verdict == "bad":   # следующий ход сессии начнётся с поднятой ступени (память провала, memory_s)
+            ESC.up(session, "оценка человека: не справилась" + (f" ({j['note']})" if j.get("note") else ""))
+            effect = f"ступень {ESC.state(session)['rung']}"
+        else:
+            ESC.state(session)["floor"] = (0, 0); effect = "память провала сброшена"
+    JOURNAL.write_rating((time.time(), session, turn, verdict, (j.get("note") or "")[:500], rung_before, effect, POL["name"]))
+    return {"ok": True, "session": session, "turn": turn, "verdict": verdict, "effect": effect}
+
+
+@app.get("/admin/ratings")
+async def admin_ratings(n: int = 100):
+    return JOURNAL.ratings(min(n, 1000))
 
 
 # ---------------------------------------------------------------- всё остальное

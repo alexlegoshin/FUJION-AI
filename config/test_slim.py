@@ -1,0 +1,71 @@
+"""Тесты профилей агентов (config/slim.py): python3 -m unittest -v test_slim  (из ~/fujion/config)"""
+import json, os, tempfile, unittest
+
+import slim
+
+AGENTS = ["opencode", "hermes", "kimi", "prime", "claude"]
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def test_every_agent_both_levels(self):
+        for a in AGENTS:
+            for lvl in ("slim", "core"):
+                p = slim.profile(a, os.path.join(self.d, a + lvl), lvl)
+                self.assertIn("args", p, (a, lvl))
+
+    def test_rule_lists_skill_names_and_paths(self):
+        r = slim.rule("hermes")
+        self.assertIn("Available skills:", r)
+        self.assertIn("/home/phoenix/fujion/skills/common/skills", r)
+        self.assertIn("pdf", r)
+
+    def test_core_replaces_prompt(self):
+        c = slim.profile("claude", self.d, "core")["args"]
+        self.assertIn("--system-prompt", c)
+        self.assertIn("Work loop", c[c.index("--system-prompt") + 1])
+        self.assertIn("Available skills:", c[c.index("--system-prompt") + 1])
+        s = slim.profile("claude", self.d, "slim")["args"]
+        self.assertIn("--append-system-prompt", s)
+        self.assertNotIn("--system-prompt", s)
+
+    def test_prime_core_has_repl_notes(self):
+        a = slim.profile("prime", self.d, "core")["args"]
+        self.assertIn("-ns", a)
+        self.assertIn("bash('cmd')", a[a.index("--system-prompt") + 1])
+
+    def test_kimi_agent_file(self):
+        p = slim.profile("kimi", self.d, "slim")
+        af = p["args"][p["args"].index("--agent-file") + 1]
+        t = open(af).read()
+        self.assertIn("${base_prompt}", t)
+        self.assertIn("tools: Read, Write, Edit, Bash, Grep, Glob, FetchURL", t)
+        self.assertIn("builtin_product_skills = false", p["kimi_toml"])
+        t = open(slim.profile("kimi", self.d, "core")["args"][1]).read()
+        self.assertNotIn("${base_prompt}", t)          # core: файл агента — весь промпт
+
+    def test_opencode(self):
+        s = slim.profile("opencode", self.d, "slim")["opencode"]
+        self.assertEqual(s["permission"]["task"], "deny")
+        self.assertTrue(s["instructions"])
+        c = slim.profile("opencode", self.d, "core")["opencode"]
+        self.assertTrue(c["agent"]["build"]["prompt"].startswith("{file:"))
+
+    def test_hermes_core_env_and_soul(self):
+        p = slim.profile("hermes", self.d, "core")
+        self.assertEqual(p["env"], {"FUJION_CORE_PROMPT": "1"})
+        self.assertEqual(p["args"], ["-t", "terminal,file,web"])
+        self.assertIn("Work loop", open(p["over"][0][0]).read())
+        self.assertNotIn("Hermes Agent", open(p["over"][0][0]).read())
+        self.assertEqual(slim.profile("hermes", self.d, "slim").get("env"), {})
+
+    def test_core_has_no_branding(self):
+        core = open(os.path.join(slim.PROMPTS, "core.md")).read()
+        for brand in ("Hermes", "opencode", "Kimi", "Claude", "Prime"):
+            self.assertNotIn(brand, core)
+
+
+if __name__ == "__main__":
+    unittest.main()

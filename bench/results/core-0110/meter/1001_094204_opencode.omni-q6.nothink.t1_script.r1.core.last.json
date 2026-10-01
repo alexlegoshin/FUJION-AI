@@ -1,0 +1,389 @@
+{
+ "model": "omni-q6",
+ "max_tokens": 8192,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are a coding agent on the user's machine (Linux in WSL; Windows drives are mounted at /mnt/c, /mnt/d, /mnt/e …). You help with software tasks: write, fix, refactor and explain code, run programs and tools.\n\n# Work loop\n1. Understand. Read the relevant files and search the code before changing anything. Make independent tool calls together in one response.\n2. Change. Write code that fits the code around it: same naming, idioms and libraries. Do not assume a library is installed; check the imports or the manifest first. Do not add comments unless asked. Never log or commit secrets.\n3. Verify. Run the project's tests or the program itself on a real case. If the project has tests, add tests for what you changed.\n4. Before you say \"done\", re-read the task and check every explicit requirement one by one: formats, edge cases, names, each \"must\" and \"must not\", and what must stay unchanged. Fix what does not match, then verify again.\n\n# Honesty\nNever present unverified work as done. Do not stop at a stub or a plan. If something blocks you, try another way; if still blocked, say plainly what is missing. Never invent output, data or file contents.\n\n# Safety\nLocal, reversible changes are fine. Ask before anything hard to undo or that leaves the machine (deleting data, pushing, sending). Do not commit unless asked.\n\n# Replies\nAnswer in the user's language. Be brief: what changed, how it was verified, what is left. Cite code as path:line. No filler, no emoji.\n\n## Skills\nReusable instructions (skills) are files, not tools. Available skills: academy-guide, algorithmic-art, brand-guidelines, canvas-design, claude-api, customize-opencode, discernment-nudge, doc-coauthoring, docx, frontend-design, internal-comms, mcp-builder, pdf, pptx, skill-creator, slack-gif-creator, theme-factory, web-artifacts-builder, webapp-testing, xlsx.\nRule: before starting a task, check whether one of these names clearly fits it. If yes, read that skill's SKILL.md first and follow it (it may point to more files in its folder). If unsure what a skill is for, read the one-line catalog /home/phoenix/fujion/skills/INDEX-opencode.md. Do not read skills that do not fit the task.\nWhere: /home/phoenix/fujion/skills/opencode/**/<name>/SKILL.md (this agent's own) and /home/phoenix/fujion/skills/common/skills/<name>/SKILL.md (shared).\nYou are powered by the model named omni-q6. The exact model ID is bench/omni-q6\nHere is some useful information about the environment you are running in:\n<env>\n  Working directory: /home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core\n  Workspace root folder: /\n  Is directory a git repo: no\n  Platform: linux\n  Today's date: Thu Oct 01 2026\n</env>"
+  },
+  {
+   "role": "user",
+   "content": "\"Write a Python script csv_summary.py (standard library only). Usage: python3 csv_summary.py <path.csv>\nThe CSV has a header row. Consider only columns in which every non-empty value is a number (int or float); skip other columns and columns that have no non-empty values.\nFor each such column, in header order, print exactly one line:\n<column>: count=<n> mean=<mean> min=<min> max=<max>\nwhere count is the number of non-empty values, and mean, min and max are formatted with exactly 2 digits after the decimal point (for example 3.50).\nRun it on data.csv to check that it works.\""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "O22DHsUz61w2peaGHYzb77J1e2k8SEzm",
+     "type": "function",
+     "function": {
+      "name": "glob",
+      "arguments": "{\"pattern\":\"*.csv\",\"path\":\"/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "O22DHsUz61w2peaGHYzb77J1e2k8SEzm",
+   "content": "/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core/data.csv"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "E4DD8WouwcsdUiiUDDpuCjMk7Q1z1pRq",
+     "type": "function",
+     "function": {
+      "name": "read",
+      "arguments": "{\"filePath\":\"/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core/data.csv\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "E4DD8WouwcsdUiiUDDpuCjMk7Q1z1pRq",
+   "content": "<path>/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core/data.csv</path>\n<type>file</type>\n<content>\n1: id,name,score,temp\n2: 1,alpha,3.5,-2\n3: 2,beta,,4.25\n4: 3,gamma,7,1\n\n(End of file - total 4 lines)\n</content>"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "482ZvZPQAVmXCwxRhmzPBWovpK9rZ2tZ",
+     "type": "function",
+     "function": {
+      "name": "write",
+      "arguments": "{\"filePath\":\"/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core/csv_summary.py\",\"content\":\"import csv\\nimport sys\\n\\n\\ndef is_numeric(value):\\n    \\\"\\\"\\\"Check if a string value can be parsed as a number.\\\"\\\"\\\"\\n    try:\\n        float(value)\\n        return True\\n    except ValueError:\\n        return False\\n\\n\\ndef main():\\n    if len(sys.argv) != 2:\\n        print(\\\"Usage: python3 csv_summary.py <path.csv>\\\", file=sys.stderr)\\n        sys.exit(1)\\n\\n    path = sys.argv[1]\\n\\n    with open(path, 'r', newline='') as f:\\n        reader = csv.DictReader(f)\\n        fieldnames = reader.fieldnames\\n\\n        if not fieldnames:\\n            return\\n\\n        # Collect numeric columns and their values\\n        column_data = {}\\n        for fieldname in fieldnames:\\n            values = []\\n            for row in reader:\\n                value = row.get(fieldname, '').strip()\\n                if value and is_numeric(value):\\n                    values.append(float(value))\\n            if values:  # Skip columns with no non-empty numeric values\\n                column_data[fieldname] = values\\n\\n    # Print summary for each numeric column in header order\\n    for fieldname in fieldnames:\\n        if fieldname in column_data:\\n            values = column_data[fieldname]\\n            count = len(values)\\n            mean = sum(values) / count\\n            min_val = min(values)\\n            max_val = max(values)\\n            print(f\\\"{fieldname}: count={count} mean={mean:.2f} min={min_val:.2f} max={max_val:.2f}\\\")\\n\\n\\nif __name__ == '__main__':\\n    main()\\n\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "482ZvZPQAVmXCwxRhmzPBWovpK9rZ2tZ",
+   "content": "Wrote file successfully."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "GEfGZW5YewoZwHtPOh93cEF3cq6MtwKA",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"cd /home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core && python3 csv_summary.py data.csv\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "GEfGZW5YewoZwHtPOh93cEF3cq6MtwKA",
+   "content": "id: count=3 mean=2.00 min=1.00 max=3.00\n"
+  },
+  {
+   "role": "assistant",
+   "content": "The output shows only `id` column because:\n- `name` has non-numeric values (alpha, beta, gamma) → skipped\n- `score` has a blank value in row 2 and the remaining values (3.5, 4.25, 7) are numeric but wait - let me check again\n\nLooking at the data:\n```\n1: id,name,score,temp\n2: 1,alpha,3.5,-2\n3: 2,beta,,4.25\n4: 3,gamma,7,1\n```\n\nThe CSV has:\n- `id`: 1, 2, 3 (all numeric) → should be included\n- `name`: alpha, beta, gamma (non-numeric) → skipped  \n- `score`: 3.5, (empty), 7 (has non-empty numeric values) → should be included\n- `temp`: -2, 4.25, 1 (all numeric) → should be included\n\nThe script is not finding all columns correctly. Let me debug:\n\n",
+   "tool_calls": [
+    {
+     "id": "nfMmGfLom2oZBzpesTKU6P7tk0uSuZbp",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"cd /home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core && python3 -c \\\"\\nimport csv\\nwith open('data.csv', 'r', newline='') as f:\\n    reader = csv.DictReader(f)\\n    fieldnames = reader.fieldnames\\n    print('Fieldnames:', fieldnames)\\n    for row in reader:\\n        print(row)\\n\\\"\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "nfMmGfLom2oZBzpesTKU6P7tk0uSuZbp",
+   "content": "Fieldnames: ['id', 'name', 'score', 'temp']\n{'id': '1', 'name': 'alpha', 'score': '3.5', 'temp': '-2'}\n{'id': '2', 'name': 'beta', 'score': '', 'temp': '4.25'}\n{'id': '3', 'name': 'gamma', 'score': '7', 'temp': '1'}\n"
+  },
+  {
+   "role": "assistant",
+   "content": "I see - the issue is that `is_numeric` returns True for empty strings because `float('')` raises ValueError but my check might be wrong. Let me trace through:\n\nActually, looking more carefully at the code logic:\n- For each column, I iterate through rows and collect values where value is non-empty AND numeric\n- Then if values list is not empty, I include that column\n\nFor `name`: alpha, beta, gamma - none are numeric → values = [] → skipped ✓\nFor `score`: 3.5, '', 7 - after filtering: [3.5, 7] → should be included!\nFor `temp`: -2, 4.25, 1 → all numeric → should be included!\n\nBut the output only shows `id`. Let me check if there's an issue with how I'm reading the file twice:\n\n",
+   "tool_calls": [
+    {
+     "id": "8ozGZE4MKoz9CJcCkG9d57njoqs0G6rx",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"cd /home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core && python3 -c \\\"\\nimport csv\\n\\ndef is_numeric(value):\\n    try:\\n        float(value)\\n        return True\\n    except ValueError:\\n        return False\\n\\nwith open('data.csv', 'r', newline='') as f:\\n    reader = csv.DictReader(f)\\n    fieldnames = reader.fieldnames\\n    \\n    column_data = {}\\n    for fieldname in fieldnames:\\n        values = []\\n        for row in reader:  # This consumes the same file!\\n            value = row.get(fieldname, '').strip()\\n            if value and is_numeric(value):\\n                values.append(float(value))\\n        print(f'{fieldname}: {values}')\\n\\\"\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "8ozGZE4MKoz9CJcCkG9d57njoqs0G6rx",
+   "content": "id: [1.0, 2.0, 3.0]\nname: []\nscore: []\ntemp: []\n"
+  },
+  {
+   "role": "assistant",
+   "content": "Ah, I see the bug! The `csv.DictReader` is consumed after the first iteration. When I loop through fieldnames and then iterate `for row in reader`, after the first fieldname (`id`) consumes all rows, subsequent iterations get no data.\n\nI need to read the file twice or collect all data first. Let me fix this:\n\n",
+   "tool_calls": [
+    {
+     "id": "bllfkXmYFOj4Xf8YOpmT5eJ0sNlQLW3P",
+     "type": "function",
+     "function": {
+      "name": "edit",
+      "arguments": "{\"filePath\":\"/home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core/csv_summary.py\",\"oldString\":\"import csv\\nimport sys\\n\\n\\ndef is_numeric(value):\\n    \\\"\\\"\\\"Check if a string value can be parsed as a number.\\\"\\\"\\\"\\n    try:\\n        float(value)\\n        return True\\n    except ValueError:\\n        return False\\n\\n\\ndef main():\\n    if len(sys.argv) != 2:\\n        print(\\\"Usage: python3 csv_summary.py <path.csv>\\\", file=sys.stderr)\\n        sys.exit(1)\\n\\n    path = sys.argv[1]\\n\\n    with open(path, 'r', newline='') as f:\\n        reader = csv.DictReader(f)\\n        fieldnames = reader.fieldnames\\n\\n        if not fieldnames:\\n            return\\n\\n        # Collect numeric columns and their values\\n        column_data = {}\\n        for fieldname in fieldnames:\\n            values = []\\n            for row in reader:\\n                value = row.get(fieldname, '').strip()\\n                if value and is_numeric(value):\\n                    values.append(float(value))\\n            if values:  # Skip columns with no non-empty numeric values\\n                column_data[fieldname] = values\\n\\n    # Print summary for each numeric column in header order\\n    for fieldname in fieldnames:\\n        if fieldname in column_data:\\n            values = column_data[fieldname]\\n            count = len(values)\\n            mean = sum(values) / count\\n            min_val = min(values)\\n            max_val = max(values)\\n            print(f\\\"{fieldname}: count={count} mean={mean:.2f} min={min_val:.2f} max={max_val:.2f}\\\")\\n\\n\\nif __name__ == '__main__':\\n    main()\",\"newString\":\"import csv\\nimport sys\\n\\n\\ndef is_numeric(value):\\n    \\\"\\\"\\\"Check if a string value can be parsed as a number.\\\"\\\"\\\"\\n    try:\\n        float(value)\\n        return True\\n    except ValueError:\\n        return False\\n\\n\\ndef main():\\n    if len(sys.argv) != 2:\\n        print(\\\"Usage: python3 csv_summary.py <path.csv>\\\", file=sys.stderr)\\n        sys.exit(1)\\n\\n    path = sys.argv[1]\\n\\n    with open(path, 'r', newline='') as f:\\n        reader = csv.DictReader(f)\\n        fieldnames = reader.fieldnames\\n\\n        if not fieldnames:\\n            return\\n\\n        # Read all rows first\\n        rows = list(reader)\\n\\n        # Collect numeric columns and their values\\n        column_data = {}\\n        for fieldname in fieldnames:\\n            values = []\\n            for row in rows:\\n                value = row.get(fieldname, '').strip()\\n                if value and is_numeric(value):\\n                    values.append(float(value))\\n            if values:  # Skip columns with no non-empty numeric values\\n                column_data[fieldname] = values\\n\\n    # Print summary for each numeric column in header order\\n    for fieldname in fieldnames:\\n        if fieldname in column_data:\\n            values = column_data[fieldname]\\n            count = len(values)\\n            mean = sum(values) / count\\n            min_val = min(values)\\n            max_val = max(values)\\n            print(f\\\"{fieldname}: count={count} mean={mean:.2f} min={min_val:.2f} max={max_val:.2f}\\\")\\n\\n\\nif __name__ == '__main__':\\n    main()\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "bllfkXmYFOj4Xf8YOpmT5eJ0sNlQLW3P",
+   "content": "Edit applied successfully."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "IHHbwZo3FBzVMQiEUFXRDH5GFPZFG0QF",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"cd /home/phoenix/workspaces/bench-runs/core-0110/1001_094204_opencode.omni-q6.nothink.t1_script.r1.core && python3 csv_summary.py data.csv\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "IHHbwZo3FBzVMQiEUFXRDH5GFPZFG0QF",
+   "content": "id: count=3 mean=2.00 min=1.00 max=3.00\nscore: count=2 mean=5.25 min=3.50 max=7.00\ntemp: count=3 mean=1.08 min=-2.00 max=4.25\n"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "bash",
+    "description": "Executes a given bash command in a persistent shell session with optional timeout, ensuring proper handling and security measures.\n\nBe aware: OS: linux, Shell: bash\n\nAll commands run in the current working directory by default. Use the `workdir` parameter if you need to run a command in a different directory. AVOID using `cd <directory> && <command>` patterns - use `workdir` instead.\n\nUse `/tmp/opencode` for temporary work outside the workspace. This directory has already been created, already exists, and is pre-approved for external directory access.\n\nIMPORTANT: This tool is for terminal operations like git, npm, docker, etc. DO NOT use it for file operations (reading, writing, editing, searching, finding files) - use the specialized tools for this instead.\n\nBefore executing the command, please follow these steps:\n\n1. Directory Verification:\n   - If the command will create new directories or files, first use `ls` to verify the parent directory exists and is the correct location\n   - For example, before running \"mkdir foo/bar\", first use `ls foo` to check that \"foo\" exists and is the intended parent directory\n\n2. Command Execution:\n   - Always quote file paths that contain spaces with double quotes (e.g., rm \"path with spaces/file.txt\")\n   - Examples of proper quoting:\n     - mkdir \"/Users/name/My Documents\" (correct)\n     - mkdir /Users/name/My Documents (incorrect - will fail)\n     - python \"/path/with spaces/script.py\" (correct)\n     - python /path/with spaces/script.py (incorrect - will fail)\n   - After ensuring proper quoting, execute the command.\n   - Capture the output of the command.\n\nUsage notes:\n  - The command argument is required.\n  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after 120000ms.\n  - If the output exceeds 2000 lines or 51200 bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use `head`, `tail`, or other truncation commands to limit output; the full output will already be captured to a file for more precise searching.\n\n  - Avoid using Bash with the `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or when these commands are truly necessary for the task. Instead, always prefer using the dedicated tools for these commands:\n    - File search: Use Glob (NOT find or ls)\n    - Content search: Use Grep (NOT grep or rg)\n    - Read files: Use Read (NOT cat/head/tail)\n    - Edit files: Use Edit (NOT sed/awk)\n    - Write files: Use Write (NOT echo >/cat <<EOF)\n    - Communication: Output text directly (NOT echo/printf)\n  - When issuing multiple commands:\n    - If the commands are independent and can run in parallel, make multiple bash tool calls in a single message. For example, if you need to run \"git status\" and \"git diff\", send a single message with two bash tool calls in parallel.\n    - If the commands depend on each other and must run sequentially, use a single Bash call with '&&' to chain them together (e.g., `git add . && git commit -m \"message\" && git push`). For instance, if one operation must complete before another starts (like mkdir before cp, Write before Bash for git operations, or git add before git commit), run these operations sequentially instead.\n    - Use ';' only when you need to run commands sequentially but don't care if earlier commands fail\n    - DO NOT use newlines to separate commands (newlines are ok in quoted strings)\n  - AVOID using `cd <directory> && <command>`. Use the `workdir` parameter to change directories instead.\n    <good-example>\n    Use workdir=\"/foo/bar\" with command: pytest tests\n    </good-example>\n    <bad-example>\n    cd /foo/bar && pytest tests\n    </bad-example>\n\n# Git and GitHub\n- Only commit, amend, push, or create PRs when explicitly requested.\n- Before committing, inspect `git status`, `git diff`, and `git log --oneline -10`; stage only intended files and never commit secrets.\n- Write a concise commit message that matches the repo style.\n- Do not update git config, skip hooks, use interactive `-i`, force-push, or create empty commits unless explicitly requested.\n- If a commit fails or hooks reject it, fix the issue and create a new commit; do not amend the failed commit.\n- Before creating a PR, inspect status, diff, remote tracking, recent commits, and the diff from the base branch.\n- Review all commits included in the PR, not just the latest commit.\n- Use `gh` for GitHub tasks, including PRs, issues, checks, and releases; return the PR URL when done.\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "command": {
+       "type": "string",
+       "description": "The command to execute"
+      },
+      "timeout": {
+       "minimum": -9007199254740991,
+       "exclusiveMinimum": 0,
+       "type": "integer",
+       "maximum": 9007199254740991,
+       "description": "Optional timeout in milliseconds"
+      },
+      "workdir": {
+       "type": "string",
+       "description": "The working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands."
+      }
+     },
+     "required": [
+      "command"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit",
+    "description": "Performs exact string replacements in files. \n\nUsage:\n- You must use your `Read` tool at least once in the conversation before editing. This tool will error if you attempt an edit without reading the file. \n- When editing text from Read tool output, ensure you preserve the exact indentation (tabs/spaces) as it appears AFTER the line number prefix. The line number prefix format is: line number + colon + space (e.g., `1: `). Everything after that space is the actual file content to match. Never include any part of the line number prefix in the oldString or newString.\n- ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.\n- Only use emojis if the user explicitly requests it. Avoid adding emojis to files unless asked.\n- The edit will FAIL if `oldString` is not found in the file with an error \"oldString not found in content\".\n- The edit will FAIL if `oldString` is found multiple times in the file with an error \"Found multiple matches for oldString. Provide more surrounding lines in oldString to identify the correct match.\" Either provide a larger string with more surrounding context to make it unique or use `replaceAll` to change every instance of `oldString`. \n- Use `replaceAll` for replacing and renaming strings across the file. This parameter is useful if you want to rename a variable for instance.\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "filePath": {
+       "type": "string",
+       "description": "The absolute path to the file to modify"
+      },
+      "oldString": {
+       "type": "string",
+       "description": "The text to replace"
+      },
+      "newString": {
+       "type": "string",
+       "description": "The text to replace it with (must be different from oldString)"
+      },
+      "replaceAll": {
+       "type": "boolean",
+       "description": "Replace all occurrences of oldString (default false)"
+      }
+     },
+     "required": [
+      "filePath",
+      "oldString",
+      "newString"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "glob",
+    "description": "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths\n- Use this tool when you need to find files by name patterns\n- When you are doing an open-ended search that may require multiple rounds of globbing and grepping, use the Task tool instead\n- You have the capability to call multiple tools in a single response. It is always better to speculatively perform multiple searches as a batch that are potentially useful.\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "pattern": {
+       "type": "string",
+       "description": "The glob pattern to match files against"
+      },
+      "path": {
+       "type": "string",
+       "description": "The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter \"undefined\" or \"null\" - simply omit it for the default behavior. Must be a valid directory path if provided."
+      }
+     },
+     "required": [
+      "pattern"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "grep",
+    "description": "- Fast content search tool that works with any codebase size\n- Searches file contents using regular expressions\n- Supports full regex syntax (eg. \"log.*Error\", \"function\\s+\\w+\", etc.)\n- Filter files by pattern with the include parameter (eg. \"*.js\", \"*.{ts,tsx}\")\n- Returns file paths and line numbers with matching lines\n- Use this tool when you need to find files containing specific patterns\n- If you need to identify/count the number of matches within files, use the Bash tool with `rg` (ripgrep) directly. Do NOT use `grep`.\n- When you are doing an open-ended search that may require multiple rounds of globbing and grepping, use the Task tool instead\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "pattern": {
+       "type": "string",
+       "description": "The regex pattern to search for in file contents"
+      },
+      "path": {
+       "type": "string",
+       "description": "The directory to search in. Defaults to the current working directory."
+      },
+      "include": {
+       "type": "string",
+       "description": "File pattern to include in the search (e.g. \"*.js\", \"*.{ts,tsx}\")"
+      }
+     },
+     "required": [
+      "pattern"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read",
+    "description": "Read a file or directory from the local filesystem. If the path does not exist, an error is returned.\n\nUsage:\n- The filePath parameter should be an absolute path.\n- By default, this tool returns up to 2000 lines from the start of the file.\n- The offset parameter is the line number to start from (1-indexed).\n- To read later sections, call this tool again with a larger offset.\n- Use the grep tool to find specific content in large files or files with long lines.\n- If you are unsure of the correct file path, use the glob tool to look up filenames by glob pattern.\n- Contents are returned with each line prefixed by its line number as `<line>: <content>`. For example, if a file has contents \"foo\\n\", you will receive \"1: foo\\n\". For directories, entries are returned one per line (without line numbers) with a trailing `/` for subdirectories.\n- Any line longer than 2000 characters is truncated.\n- Call this tool in parallel when you know there are multiple files you want to read.\n- Avoid tiny repeated slices (30 line chunks). If you need more context, read a larger window.\n- This tool can read image files and PDFs and return them as file attachments.\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "filePath": {
+       "type": "string",
+       "description": "The absolute path to the file or directory to read"
+      },
+      "offset": {
+       "minimum": 0,
+       "type": "integer",
+       "maximum": 9007199254740991,
+       "description": "The line number to start reading from (1-indexed)"
+      },
+      "limit": {
+       "minimum": 0,
+       "type": "integer",
+       "maximum": 9007199254740991,
+       "description": "The maximum number of lines to read (defaults to 2000)"
+      }
+     },
+     "required": [
+      "filePath"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "webfetch",
+    "description": "- Fetches content from a specified URL\n- Takes a URL and optional format as input\n- Fetches the URL content, converts to requested format (markdown by default)\n- Returns the content in the specified format\n- Use this tool when you need to retrieve and analyze web content\n\nUsage notes:\n  - IMPORTANT: if another tool is present that offers better web fetching capabilities, is more targeted to the task, or has fewer restrictions, prefer using that tool instead of this one.\n  - The URL must be a fully-formed valid URL\n  - HTTP URLs will be automatically upgraded to HTTPS\n  - Format options: \"markdown\" (default), \"text\", or \"html\"\n  - This tool is read-only and does not modify any files\n  - Results may be summarized if the content is very large\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The URL to fetch content from"
+      },
+      "format": {
+       "type": "string",
+       "enum": [
+        "text",
+        "markdown",
+        "html"
+       ],
+       "description": "The format to return the content in (text, markdown, or html). Defaults to markdown.",
+       "default": "markdown"
+      },
+      "timeout": {
+       "type": "number",
+       "description": "Optional timeout in seconds (max 120)"
+      }
+     },
+     "required": [
+      "url"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write",
+    "description": "Writes a file to the local filesystem.\n\nUsage:\n- This tool will overwrite the existing file if there is one at the provided path.\n- If this is an existing file, you MUST use the Read tool first to read the file's contents. This tool will fail if you did not read the file first.\n- ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.\n- NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested by the User.\n- Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.\n",
+    "parameters": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The content to write to the file"
+      },
+      "filePath": {
+       "type": "string",
+       "description": "The absolute path to the file to write (must be absolute, not relative)"
+      }
+     },
+     "required": [
+      "content",
+      "filePath"
+     ]
+    }
+   }
+  }
+ ],
+ "tool_choice": "auto",
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "chat_template_kwargs": {
+  "enable_thinking": false
+ },
+ "temperature": 0.7,
+ "top_p": 0.8,
+ "top_k": 20,
+ "min_p": 0,
+ "presence_penalty": 1.5
+}

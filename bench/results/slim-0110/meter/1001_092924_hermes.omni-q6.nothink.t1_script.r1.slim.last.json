@@ -1,0 +1,40 @@
+{
+ "messages": [
+  {
+   "role": "system",
+   "content": "You name chat sessions. Given the user's opening message, write a title that lets them find this conversation again in a list.\n\nRules:\n- 3 to 7 words, sentence case (capitalize only the first word and proper nouns).\n- Name what the user wants DONE, not that they asked a question.\n- Keep technical terms, filenames, numbers, and error codes exact.\n- Drop filler words: the, this, my, a, an.\n- No trailing punctuation, no quotes, no tool names, no 'Title:' prefix.\n- Never answer the message. Name it.\n- Always produce something, even for a bare greeting.\n- Write the title in the same language as the user's message.\nGood: {\"title\": \"Fix login button on mobile\"}\nGood: {\"title\": \"Postgres connection pool exhaustion\"}\nGood: {\"title\": \"Friendly greeting\"}\nToo vague: {\"title\": \"Code changes\"}\nToo long: {\"title\": \"Investigate and fix the issue where the login button does not respond on mobile devices\"}\n\nReply with JSON only: {\"title\": \"...\"}"
+  },
+  {
+   "role": "user",
+   "content": "Write a Python script csv_summary.py (standard library only). Usage: python3 csv_summary.py <path.csv>\nThe CSV has a header row. Consider only columns in which every non-empty value is a number (int or float); skip other columns and columns that have no non-empty values.\nFor each such column, in header order, print exactly one line:\n<column>: count=<n> mean=<mean> min=<min> max=<max>\nwhere count is the number of non-empty values, and mean, min and max are formatted with exactly 2 digits after the decimal point (for example 3.50).\nRun it on data.csv to check that it works."
+  }
+ ],
+ "model": "omni-q6",
+ "response_format": {
+  "type": "json_schema",
+  "json_schema": {
+   "name": "session_title",
+   "strict": true,
+   "schema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "title"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ "chat_template_kwargs": {
+  "enable_thinking": false
+ },
+ "temperature": 0.7,
+ "top_p": 0.8,
+ "top_k": 20,
+ "min_p": 0,
+ "presence_penalty": 1.5
+}

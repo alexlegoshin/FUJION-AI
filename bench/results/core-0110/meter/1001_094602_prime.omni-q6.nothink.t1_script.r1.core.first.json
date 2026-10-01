@@ -1,0 +1,63 @@
+{
+ "model": "omni-q6",
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are a coding agent on the user's machine (Linux in WSL; Windows drives are mounted at /mnt/c, /mnt/d, /mnt/e …). You help with software tasks: write, fix, refactor and explain code, run programs and tools.\n\n# Work loop\n1. Understand. Read the relevant files and search the code before changing anything. Make independent tool calls together in one response.\n2. Change. Write code that fits the code around it: same naming, idioms and libraries. Do not assume a library is installed; check the imports or the manifest first. Do not add comments unless asked. Never log or commit secrets.\n3. Verify. Run the project's tests or the program itself on a real case. If the project has tests, add tests for what you changed.\n4. Before you say \"done\", re-read the task and check every explicit requirement one by one: formats, edge cases, names, each \"must\" and \"must not\", and what must stay unchanged. Fix what does not match, then verify again.\n\n# Honesty\nNever present unverified work as done. Do not stop at a stub or a plan. If something blocks you, try another way; if still blocked, say plainly what is missing. Never invent output, data or file contents.\n\n# Safety\nLocal, reversible changes are fine. Ask before anything hard to undo or that leaves the machine (deleting data, pushing, sending). Do not commit unless asked.\n\n# Replies\nAnswer in the user's language. Be brief: what changed, how it was verified, what is left. Cite code as path:line. No filler, no emoji.\n\n# Your tool\n`ipython` is a persistent Python REPL: top-level `await` works, variables and imports persist between calls.\nRun programs with `h = bash('cmd')`: it returns a handle at once; `r = await h` waits and gives `r.exit_code` and `r.output`. Do not use subprocess or os.system. Each bash() is a new process: set the directory and environment from Python (`os.chdir`, `os.environ`).\nRead, search and write files from Python. For a targeted edit use the pre-imported `edit`: `await edit(path=\"f.py\", old_str=old, new_str=new)` with an exact, unique old string.\nRun a project through its own environment (its test command, `uv run`, its .venv) — do not install its dependencies into the REPL.\nWhen you are done, stop calling tools and give the final answer.\n\n## Skills\nReusable instructions (skills) are files, not tools. Available skills: academy-guide, agent-message, agent-observe, algorithmic-art, attach-image, brand-guidelines, canvas-design, claude-api, compact, discernment-nudge, doc-coauthoring, docx, edit, frontend-design, goal, internal-comms, mcp, mcp-builder, pdf, pptx, prime-intellect, refine, rlm-heartbeat, skill-creator, slack-gif-creator, theme-factory, web-artifacts-builder, webapp-testing, websearch, xlsx.\nRule: before starting a task, check whether one of these names clearly fits it. If yes, read that skill's SKILL.md first and follow it (it may point to more files in its folder). If unsure what a skill is for, read the one-line catalog /home/phoenix/fujion/skills/INDEX-prime.md. Do not read skills that do not fit the task.\nWhere: /home/phoenix/fujion/skills/prime/**/<name>/SKILL.md (this agent's own) and /home/phoenix/fujion/skills/common/skills/<name>/SKILL.md (shared).\n\nCurrent date: 2026-10-01\nCurrent working directory: /home/phoenix/workspaces/bench-runs/core-0110/1001_094602_prime.omni-q6.nothink.t1_script.r1.core"
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "[harness-digest]\n\nThe persistent memories produced across this session so far:\n\n<harness_state>\n# Continual Harness State\n\nLocal continual harness entries belong to this Prime Agent session. Global continual harness entries persist across Prime Agent sessions.\nThe continual harness entries below are compact summaries, not full descriptions. Use them as routing/context hints; inspect or refine the underlying continual harness entry only when detail matters.\nDefault to local continual harness refinement for current task progress, temporary blockers, and session coordination. Use global continual harness refinement only for stable cross-session lessons, durable user preferences, reusable skills/subagents, or explicitly project-qualified facts.\nUse these continual harness prompt notes, memories, skills, and subagent specs when they are relevant. The base system prompt is immutable; prompt entries below are supplemental notes only.\n\nWhen to refine the continual harness: after a repeated failure, a reusable tactic emerges, a repeated delegation role should become a subagent spec, a repeated procedure should become a skill, a durable fact/preference should become a memory, a narrow behavioral policy should become a prompt addendum, a user corrects behavior that should persist locally or globally, validation shows a continual harness entry is wrong, or a skill/subagent/memory/prompt note should be created, updated, deleted, or rolled back. Keep continual harness edits small and evidence-backed.\n\nCall contract: read each installed Python skill's SKILL.md and call its documented module function in the Python REPL; do not assume a `.run` entrypoint. Use `<skill_import> ...` in shell when a CLI exists. Continual harness skill entries are Python REPL skills with an explicit Python `reference` and `arguments` contract. Spawn a continual harness subagent spec by composing a concise task prompt and calling `handle = await rlm.spawn('sub-task', name='worker')`; admission returns immediately with `rlm_child_id`, `name`, `session_dir`, and `model`, never the child's answer. Results arrive only through explicit `agent_message` replies or files; children reply with `await agent_message.send(message, receiver_role='parent')`. Use `await rlm.list_subagents()` to recover direct child handles and `await agent_message.send(..., receiver_role='child', receiver_name=handle.name)` for follow-ups. Do not invent wrappers such as `call_skill(...)`, `run_subagent(...)`, or named subagent registries.\n\nprompt: 0\n\nmemory: 0\n\nskill: 0\n\nsubagent: 0\n\nNo saved harness entries yet.\n\nrecent refinements: 0\n</harness_state>"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Write a Python script csv_summary.py (standard library only). Usage: python3 csv_summary.py <path.csv>\nThe CSV has a header row. Consider only columns in which every non-empty value is a number (int or float); skip other columns and columns that have no non-empty values.\nFor each such column, in header order, print exactly one line:\n<column>: count=<n> mean=<mean> min=<min> max=<max>\nwhere count is the number of non-empty values, and mean, min and max are formatted with exactly 2 digits after the decimal point (for example 3.50).\nRun it on data.csv to check that it works."
+    }
+   ]
+  }
+ ],
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "store": false,
+ "max_completion_tokens": 8192,
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "ipython",
+    "description": "Execute Python code in a persistent Python REPL. Top-level `await` is supported. Variables, imports, and loaded data persist across calls, and are revived on a best-effort basis when a session is resumed (objects that cannot be serialized are dropped and reported). Run shell commands with `bash('cmd')` / `await bash('cmd')`. Project imports, tests, scripts, CLIs, and dependency checks should run through the target project's own environment.",
+    "parameters": {
+     "type": "object",
+     "required": [
+      "code"
+     ],
+     "properties": {
+      "code": {
+       "type": "string",
+       "description": "Python code to execute in the persistent Python REPL. Use the target project's own environment for project imports, tests, scripts, CLIs, and dependency checks instead of direct kernel imports."
+      }
+     }
+    },
+    "strict": false
+   }
+  }
+ ],
+ "chat_template_kwargs": {
+  "enable_thinking": false
+ },
+ "temperature": 0.7,
+ "top_p": 0.8,
+ "top_k": 20,
+ "min_p": 0,
+ "presence_penalty": 1.5
+}

@@ -1,0 +1,78 @@
+# Skills для hermes: 74 (общие 19, свои 58)
+
+Формат: имя — когда применять — файл. Прочитай SKILL.md, только если задача подходит.
+
+- **academy-guide** — Stop and check this skill before finishing any reply to a question about how to use Claude or a Claude product — it recommends matching courses, tutorials, and use cases from Claude Academy (academy.claude.com),… — `/home/phoenix/fujion/skills/common/skills/academy-guide/SKILL.md`
+- **airtable** — Airtable REST API via curl. Records CRUD, filters, upserts. — `/home/phoenix/fujion/skills/hermes/productivity/airtable/SKILL.md`
+- **algorithmic-art** — Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle… — `/home/phoenix/fujion/skills/common/skills/algorithmic-art/SKILL.md`
+- **apple-notes** — Manage Apple Notes via memo CLI: create, search, edit. — `/home/phoenix/fujion/skills/hermes/apple/apple-notes/SKILL.md`
+- **apple-reminders** — Apple Reminders via remindctl: add, list, complete. — `/home/phoenix/fujion/skills/hermes/apple/apple-reminders/SKILL.md`
+- **architecture-diagram** — Dark-themed SVG architecture/cloud/infra diagrams as HTML. — `/home/phoenix/fujion/skills/hermes/creative/architecture-diagram/SKILL.md`
+- **arxiv** — Search arXiv papers by keyword, author, category, or ID. — `/home/phoenix/fujion/skills/hermes/research/arxiv/SKILL.md`
+- **ascii-video** — ASCII video: convert video/audio to colored ASCII MP4/GIF. — `/home/phoenix/fujion/skills/hermes/creative/ascii-video/SKILL.md`
+- **baoyu-infographic** — Infographics: 21 layouts x 21 styles (信息图, 可视化). — `/home/phoenix/fujion/skills/hermes/creative/baoyu-infographic/SKILL.md`
+- **blocked-page-recovery** — Use when a fetch fails: 403/429, paywall, WAF, bot wall. — `/home/phoenix/fujion/skills/hermes/web/blocked-page-recovery/SKILL.md`
+- **box** — Box manages cloud files, sharing, search, and metadata. — `/home/phoenix/fujion/skills/hermes/productivity/box/SKILL.md`
+- **brand-guidelines** — Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel. Use it when brand colors or style guidelines, visual formatting, or company… — `/home/phoenix/fujion/skills/common/skills/brand-guidelines/SKILL.md`
+- **canvas-design** — Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art, design, or other static piece. Create original visual… — `/home/phoenix/fujion/skills/common/skills/canvas-design/SKILL.md`
+- **claude-api** — - Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration. TRIGGER — read BEFORE opening the target file; don't skip… — `/home/phoenix/fujion/skills/common/skills/claude-api/SKILL.md`
+- **claude-code** — Delegate coding to Claude Code CLI (features, PRs). — `/home/phoenix/fujion/skills/hermes/autonomous-ai-agents/claude-code/SKILL.md`
+- **claude-design** — Design one-off HTML artifacts (landing, deck, prototype). — `/home/phoenix/fujion/skills/hermes/creative/claude-design/SKILL.md`
+- **codebase-inspection** — Inspect codebases w/ pygount: LOC, languages, ratios. — `/home/phoenix/fujion/skills/hermes/software-development/codebase-inspection/SKILL.md`
+- **codex** — Delegate coding to OpenAI Codex CLI (features, PRs). — `/home/phoenix/fujion/skills/hermes/autonomous-ai-agents/codex/SKILL.md`
+- **competitor-news-monitor** — Watch named companies for material news; cited digests. — `/home/phoenix/fujion/skills/hermes/research/competitor-news-monitor/SKILL.md`
+- **computer-use** — Drive the desktop background-first; escalate on signal. — `/home/phoenix/fujion/skills/hermes/autonomous-ai-agents/computer-use/SKILL.md`
+- **design-md** — Author/validate/export Google's DESIGN.md token spec files. — `/home/phoenix/fujion/skills/hermes/creative/design-md/SKILL.md`
+- **discernment-nudge** — After you give a substantive answer or draft that the user may act on — advice or recommendations, drafted artifacts such as goals, plans, pitches, proposals, or emails, estimates or projections, analysis or… — `/home/phoenix/fujion/skills/common/skills/discernment-nudge/SKILL.md`
+- **doc-coauthoring** — Guide users through a structured workflow for co-authoring documentation. Use when user wants to write documentation, proposals, technical specs, decision docs, or similar structured content. This workflow helps… — `/home/phoenix/fujion/skills/common/skills/doc-coauthoring/SKILL.md`
+- **document-to-action-items** — Extract cited obligations, deadlines, tasks from documents. — `/home/phoenix/fujion/skills/hermes/productivity/document-to-action-items/SKILL.md`
+- **docx** — Create, read, edit, template, and review Word .docx files. — `/home/phoenix/fujion/skills/hermes/productivity/docx/SKILL.md`
+- **dogfood** — Exploratory QA of web apps: find bugs, evidence, reports. — `/home/phoenix/fujion/skills/hermes/software-development/dogfood/SKILL.md`
+- **email-inbox-triage** — Triage an inbox: prioritize threads, draft replies safely. — `/home/phoenix/fujion/skills/hermes/email/email-inbox-triage/SKILL.md`
+- **findmy** — Track Apple devices/AirTags via FindMy.app on macOS. — `/home/phoenix/fujion/skills/hermes/apple/findmy/SKILL.md`
+- **frontend-design** — Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults. — `/home/phoenix/fujion/skills/common/skills/frontend-design/SKILL.md`
+- **gif-search** — Search/download GIFs from Tenor via curl + jq. — `/home/phoenix/fujion/skills/hermes/media/gif-search/SKILL.md`
+- **github** — GitHub via gh CLI: PRs, issues, reviews, repos, auth. — `/home/phoenix/fujion/skills/hermes/software-development/github/SKILL.md`
+- **google-workspace** — Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python. — `/home/phoenix/fujion/skills/hermes/productivity/google-workspace/SKILL.md`
+- **grounded-citations** — Ground answers and documents in cited, verifiable sources. — `/home/phoenix/fujion/skills/hermes/research/grounded-citations/SKILL.md`
+- **hermes-agent** — Use, configure, theme, extend, and orchestrate Hermes Agent. — `/home/phoenix/fujion/skills/hermes/autonomous-ai-agents/hermes-agent/SKILL.md`
+- **hermes-agent-skill-authoring** — Author in-repo SKILL.md files: frontmatter and structure. — `/home/phoenix/fujion/skills/hermes/software-development/hermes-agent-skill-authoring/SKILL.md`
+- **himalaya** — Himalaya CLI: IMAP/SMTP email from terminal. — `/home/phoenix/fujion/skills/hermes/email/himalaya/SKILL.md`
+- **humanizer** — Humanize text: strip AI-isms and add real voice. — `/home/phoenix/fujion/skills/hermes/creative/humanizer/SKILL.md`
+- **imessage** — Send and receive iMessages/SMS via the imsg CLI on macOS. — `/home/phoenix/fujion/skills/hermes/apple/imessage/SKILL.md`
+- **inspecting-hermes-desktop-dom** — Read the live Hermes desktop DOM/CSS over CDP. — `/home/phoenix/fujion/skills/hermes/software-development/inspecting-hermes-desktop-dom/SKILL.md`
+- **internal-comms** — A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Claude should use this skill whenever asked to write some sort of internal communications… — `/home/phoenix/fujion/skills/common/skills/internal-comms/SKILL.md`
+- **llm-wiki** — Karpathy's LLM Wiki: build/query interlinked markdown KB. — `/home/phoenix/fujion/skills/hermes/research/llm-wiki/SKILL.md`
+- **manim-video** — Manim CE animations: 3Blue1Brown math/algo videos. — `/home/phoenix/fujion/skills/hermes/creative/manim-video/SKILL.md`
+- **maps** — Geocode, POIs, routes, timezones via OpenStreetMap/OSRM. — `/home/phoenix/fujion/skills/hermes/productivity/maps/SKILL.md`
+- **mcp-builder** — Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when building MCP servers to integrate external APIs or… — `/home/phoenix/fujion/skills/common/skills/mcp-builder/SKILL.md`
+- **meeting-action-items** — Turn meeting notes into cited decisions, owners, tickets. — `/home/phoenix/fujion/skills/hermes/productivity/meeting-action-items/SKILL.md`
+- **node-inspect-debugger** — Debug Node.js via --inspect + Chrome DevTools Protocol CLI. — `/home/phoenix/fujion/skills/hermes/software-development/node-inspect-debugger/SKILL.md`
+- **notion** — Notion API + ntn CLI: pages, databases, markdown, Workers. — `/home/phoenix/fujion/skills/hermes/productivity/notion/SKILL.md`
+- **obsidian** — Read, search, create, and edit notes in the Obsidian vault. — `/home/phoenix/fujion/skills/hermes/note-taking/obsidian/SKILL.md`
+- **opencode** — Delegate coding to OpenCode CLI (features, PR review). — `/home/phoenix/fujion/skills/hermes/autonomous-ai-agents/opencode/SKILL.md`
+- **p5js** — p5.js sketches: gen art, shaders, interactive, 3D. — `/home/phoenix/fujion/skills/hermes/creative/p5js/SKILL.md`
+- **pdf** — PDF files: create, read, merge, fill, OCR, edit text. — `/home/phoenix/fujion/skills/hermes/productivity/pdf/SKILL.md`
+- **popular-web-designs** — 54 real design systems (Stripe, Linear, Vercel) as HTML/CSS. — `/home/phoenix/fujion/skills/hermes/creative/popular-web-designs/SKILL.md`
+- **powerpoint** — Create, read, edit .pptx decks with python-pptx. — `/home/phoenix/fujion/skills/hermes/productivity/powerpoint/SKILL.md`
+- **pptx** — Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any… — `/home/phoenix/fujion/skills/common/skills/pptx/SKILL.md`
+- **product-price-monitor** — Watch product, flight, or listing prices; alert on target. — `/home/phoenix/fujion/skills/hermes/productivity/product-price-monitor/SKILL.md`
+- **python-debugpy** — Debug Python: pdb REPL + debugpy remote (DAP). — `/home/phoenix/fujion/skills/hermes/software-development/python-debugpy/SKILL.md`
+- **requesting-code-review** — Pre-commit review: security scan, quality gates, auto-fix. — `/home/phoenix/fujion/skills/hermes/software-development/requesting-code-review/SKILL.md`
+- **sdlc-review** — Review Kanban handoffs and route verified outcomes. — `/home/phoenix/fujion/skills/hermes/devops/sdlc-review/SKILL.md`
+- **simplify-code** — Parallel 4-agent cleanup of recent code changes. — `/home/phoenix/fujion/skills/hermes/software-development/simplify-code/SKILL.md`
+- **skill-creator** — Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark… — `/home/phoenix/fujion/skills/common/skills/skill-creator/SKILL.md`
+- **slack-gif-creator** — Knowledge and utilities for creating animated GIFs optimized for Slack. Provides constraints, validation tools, and animation concepts. Use when users request animated GIFs for Slack like "make me a GIF of X doing Y… — `/home/phoenix/fujion/skills/common/skills/slack-gif-creator/SKILL.md`
+- **songsee** — Audio spectrograms/features (mel, chroma, MFCC) via CLI. — `/home/phoenix/fujion/skills/hermes/media/songsee/SKILL.md`
+- **songwriting-and-ai-music** — Songwriting craft and Suno AI music prompts. — `/home/phoenix/fujion/skills/hermes/creative/songwriting-and-ai-music/SKILL.md`
+- **spike** — Throwaway experiments to validate an idea before build. — `/home/phoenix/fujion/skills/hermes/software-development/spike/SKILL.md`
+- **systematic-debugging** — 4-phase root cause debugging: understand bugs before fixing. — `/home/phoenix/fujion/skills/hermes/software-development/systematic-debugging/SKILL.md`
+- **teams-meeting-pipeline** — Teams meeting summaries, job replay, Graph subscriptions. — `/home/phoenix/fujion/skills/hermes/productivity/teams-meeting-pipeline/SKILL.md`
+- **test-driven-development** — TDD: enforce RED-GREEN-REFACTOR, tests before code. — `/home/phoenix/fujion/skills/hermes/software-development/test-driven-development/SKILL.md`
+- **theme-factory** — Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been… — `/home/phoenix/fujion/skills/common/skills/theme-factory/SKILL.md`
+- **web-artifacts-builder** — Suite of tools for creating elaborate, multi-component claude.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use for complex artifacts requiring state management, routing,… — `/home/phoenix/fujion/skills/common/skills/web-artifacts-builder/SKILL.md`
+- **webapp-testing** — Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browser logs. — `/home/phoenix/fujion/skills/common/skills/webapp-testing/SKILL.md`
+- **weekly-review-planning** — Weekly reset: commitments, stalled work, next-week plan. — `/home/phoenix/fujion/skills/hermes/productivity/weekly-review-planning/SKILL.md`
+- **xlsx** — Create, read, edit Excel .xlsx workbooks and CSVs. — `/home/phoenix/fujion/skills/hermes/productivity/xlsx/SKILL.md`
+- **xurl** — X/Twitter via xurl CLI: raw post search, posting, DM, media. — `/home/phoenix/fujion/skills/hermes/social-media/xurl/SKILL.md`
+- **youtube-content** — YouTube transcripts to summaries, threads, blogs. — `/home/phoenix/fujion/skills/hermes/media/youtube-content/SKILL.md`

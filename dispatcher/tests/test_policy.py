@@ -162,6 +162,58 @@ class PolicyPassive(unittest.TestCase):
         self.assertTrue(rows[0]["session"] and rows[0]["turn"])   # сессия и ход пишутся — данные для H1
 
 
+class Ratings(unittest.TestCase):
+    """кнопки ЦУП: bad — ступень вверх со следующего хода; good/ok — память провала сброшена; passive — только журнал"""
+    @classmethod
+    def setUpClass(cls):
+        start_policy("P5")
+
+    @classmethod
+    def tearDownClass(cls):
+        stop()
+
+    def rate(self, sid, verdict, **kw):
+        return httpx.post(f"{T1.U}/admin/rate", json=dict(session=sid, verdict=verdict, **kw), timeout=10)
+
+    def test_bad_escalates_next_turn_good_resets(self):
+        sid = "opencode:rt1"
+        post("rt1", [{"role": "user", "content": "задача 1"}])
+        sess = [k for k in httpx.get(f"{T1.U}/admin/state").json()["sessions"] if k.endswith("rt1")][0]
+        r = self.rate(sess, "bad", note="не то")
+        self.assertEqual(r.json()["effect"], "ступень 1")
+        n0 = n_events()
+        post("rt1", [{"role": "user", "content": "задача 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "переделай"}])
+        st = starts_since(n0)
+        self.assertEqual((st[0][1], st[0][3]["think"]), ("omni-q6", True))     # ступень 1 = та же модель с рассуждением
+        self.assertEqual(self.rate(sess, "good").json()["effect"], "память провала сброшена")
+        n0 = n_events()
+        post("rt1", [{"role": "user", "content": "задача 1"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "переделай"},
+                     {"role": "assistant", "content": "ok"}, {"role": "user", "content": "новая задача 2"}])
+        self.assertEqual(starts_since(n0)[0][3]["think"], False)
+        rows = httpx.get(f"{T1.U}/admin/ratings").json()
+        self.assertEqual([x["verdict"] for x in rows[:2]], ["good", "bad"])
+        self.assertEqual(rows[1]["note"], "не то")
+
+    def test_validation(self):
+        self.assertEqual(self.rate("x", "meh").status_code, 400)
+        self.assertEqual(self.rate("", "bad").status_code, 400)
+        self.assertEqual(self.rate("some:new", "ok").json()["verdict"], "ok")
+
+
+class RatingsPassive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        start_policy("passive")
+
+    @classmethod
+    def tearDownClass(cls):
+        stop()
+
+    def test_journal_only(self):
+        r = httpx.post(f"{T1.U}/admin/rate", json={"session": "a:b", "verdict": "bad"}, timeout=10).json()
+        self.assertEqual(r["effect"], "журнал")
+
+
 class PolicyUnknown(unittest.TestCase):
     def test_load_policy(self):
         os.environ["DISPATCHER_JOURNAL"] = tempfile.mktemp(suffix=".db")   # импорт app не должен трогать настоящий журнал
