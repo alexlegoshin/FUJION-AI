@@ -1,0 +1,9 @@
+default_model = "omni-q6"
+[providers.fujion]
+type = "openai"
+base_url = "http://127.0.0.1:8090/v1"
+api_key = "local"
+[models."omni-q6"]
+provider = "fujion"
+model = "omni-q6"
+max_context_size = 131072

@@ -1,0 +1,94 @@
+{"cell": "opencode.omni-q6.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "hermes.omni-q6.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "kimi.omni-q6.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q6.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "prime.omni-q6.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "opencode.omni-q6.nothink.t2_oop.r1", "visible": "green", "visible_tail": "20 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t2_oop.r1", "visible": "green", "visible_tail": "25 тестов, OK"}
+{"cell": "kimi.omni-q6.nothink.t2_oop.r1", "visible": "green", "visible_tail": "22 тестов, OK"}
+{"cell": "prime.omni-q6.nothink.t2_oop.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q6.nothink.t2_oop.r1", "visible": "green", "visible_tail": "39 тестов, OK"}
+{"cell": "opencode.omni-q6.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "kimi.omni-q6.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "prime.omni-q6.nothink.t3_bugfix.r1", "visible": "red", "visible_tail": "3 тестов, FAILED (failures=2, errors=1)"}
+{"cell": "claude.omni-q6.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "opencode.omni-q6.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "9 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "9 тестов, OK"}
+{"cell": "kimi.omni-q6.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "8 тестов, OK"}
+{"cell": "prime.omni-q6.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "claude.omni-q6.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "7 тестов, OK"}
+{"cell": "opencode.omni-q6.nothink.t5_parser.r1", "visible": "green", "visible_tail": "16 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t5_parser.r1", "visible": "red", "visible_tail": "21 тестов, FAILED (failures=3)"}
+{"cell": "kimi.omni-q6.nothink.t5_parser.r1", "visible": "red", "visible_tail": "40 тестов, FAILED (errors=13)"}
+{"cell": "prime.omni-q6.nothink.t5_parser.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q6.nothink.t5_parser.r1", "visible": "red", "visible_tail": "28 тестов, FAILED (errors=22)"}
+{"cell": "opencode.omni-q6.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "5 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "7 тестов, OK"}
+{"cell": "kimi.omni-q6.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "4 тестов, OK"}
+{"cell": "prime.omni-q6.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "2 тестов, OK"}
+{"cell": "claude.omni-q6.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "5 тестов, OK"}
+{"cell": "opencode.omni-q6.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "hermes.omni-q6.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "kimi.omni-q6.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "prime.omni-q6.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "claude.omni-q6.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "opencode.omni-q4.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "hermes.omni-q4.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "kimi.omni-q4.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "prime.omni-q4.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q4.nothink.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "opencode.omni-q4.nothink.t2_oop.r1", "visible": "green", "visible_tail": "22 тестов, OK"}
+{"cell": "hermes.omni-q4.nothink.t2_oop.r1", "visible": "green", "visible_tail": "29 тестов, OK"}
+{"cell": "kimi.omni-q4.nothink.t2_oop.r1", "visible": "green", "visible_tail": "21 тестов, OK"}
+{"cell": "prime.omni-q4.nothink.t2_oop.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q4.nothink.t2_oop.r1", "visible": "green", "visible_tail": "21 тестов, OK"}
+{"cell": "opencode.omni-q4.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "hermes.omni-q4.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "kimi.omni-q4.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "prime.omni-q4.nothink.t3_bugfix.r1", "visible": "red", "visible_tail": "3 тестов, FAILED (failures=2, errors=1)"}
+{"cell": "claude.omni-q4.nothink.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "opencode.omni-q4.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "11 тестов, OK"}
+{"cell": "hermes.omni-q4.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "6 тестов, OK"}
+{"cell": "kimi.omni-q4.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "11 тестов, OK"}
+{"cell": "prime.omni-q4.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "claude.omni-q4.nothink.t4_refactor.r1", "visible": "green", "visible_tail": "9 тестов, OK"}
+{"cell": "opencode.omni-q4.nothink.t5_parser.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "hermes.omni-q4.nothink.t5_parser.r1", "visible": "red", "visible_tail": "28 тестов, FAILED (failures=2, errors=14)"}
+{"cell": "kimi.omni-q4.nothink.t5_parser.r1", "visible": "red", "visible_tail": "27 тестов, FAILED (failures=3, errors=17)"}
+{"cell": "prime.omni-q4.nothink.t5_parser.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q4.nothink.t5_parser.r1", "visible": "red", "visible_tail": "27 тестов, FAILED (failures=7, errors=1)"}
+{"cell": "opencode.omni-q4.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "7 тестов, OK"}
+{"cell": "hermes.omni-q4.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "6 тестов, OK"}
+{"cell": "kimi.omni-q4.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "4 тестов, OK"}
+{"cell": "prime.omni-q4.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "2 тестов, OK"}
+{"cell": "claude.omni-q4.nothink.t6_twobugs.r1", "visible": "green", "visible_tail": "6 тестов, OK"}
+{"cell": "opencode.omni-q4.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "hermes.omni-q4.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "kimi.omni-q4.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "prime.omni-q4.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "claude.omni-q4.nothink.t7_navigate.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "opencode.omni-q4.think.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "hermes.omni-q4.think.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "kimi.omni-q4.think.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "prime.omni-q4.think.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q4.think.t1_script.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "opencode.omni-q4.think.t2_oop.r1", "visible": "green", "visible_tail": "21 тестов, OK"}
+{"cell": "hermes.omni-q4.think.t2_oop.r1", "visible": "green", "visible_tail": "31 тестов, OK"}
+{"cell": "kimi.omni-q4.think.t2_oop.r1", "visible": "green", "visible_tail": "27 тестов, OK"}
+{"cell": "prime.omni-q4.think.t2_oop.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "claude.omni-q4.think.t2_oop.r1", "visible": "green", "visible_tail": "21 тестов, OK"}
+{"cell": "opencode.omni-q4.think.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "hermes.omni-q4.think.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "kimi.omni-q4.think.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "prime.omni-q4.think.t3_bugfix.r1", "visible": "red", "visible_tail": "3 тестов, FAILED (failures=2, errors=1)"}
+{"cell": "claude.omni-q4.think.t3_bugfix.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "opencode.omni-q4.think.t4_refactor.r1", "visible": "green", "visible_tail": "12 тестов, OK"}
+{"cell": "hermes.omni-q4.think.t4_refactor.r1", "visible": "green", "visible_tail": "19 тестов, OK"}
+{"cell": "kimi.omni-q4.think.t4_refactor.r1", "visible": "green", "visible_tail": "14 тестов, OK"}
+{"cell": "prime.omni-q4.think.t4_refactor.r1", "visible": "green", "visible_tail": "3 тестов, OK"}
+{"cell": "claude.omni-q4.think.t4_refactor.r1", "visible": "red", "visible_tail": "3 тестов, FAILED (errors=1)"}
+{"cell": "opencode.omni-q4.think.t5_parser.r1", "visible": "none", "visible_tail": "тестов нет"}
+{"cell": "hermes.omni-q4.think.t5_parser.r1", "visible": "red", "visible_tail": "28 тестов, FAILED (failures=3, errors=13)"}
+{"cell": "kimi.omni-q4.think.t5_parser.r1", "visible": "red", "visible_tail": "39 тестов, FAILED (failures=1, errors=25)"}
+{"cell": "prime.omni-q4.think.t5_parser.r1", "visible": "none", "visible_tail": "тестов нет"}
