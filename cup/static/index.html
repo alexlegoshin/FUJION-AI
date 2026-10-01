@@ -116,6 +116,28 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
 
+/* оценка шага: ползунок 1–7 (Провал → Блестяще), градиент от красного к зелёному, подпись всплывает над бегунком */
+.score{position:relative;display:inline-flex;flex-direction:column;gap:2px;width:220px;padding-top:22px}
+.score input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;border:none;padding:0;margin:0;cursor:pointer;
+  background:linear-gradient(90deg,var(--bad),var(--warn),var(--ok))}
+.score input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--card);border:2px solid var(--ink)}
+.score.unset input[type=range]::-webkit-slider-thumb{border-color:var(--faint);opacity:.55}
+.score .bubble{position:absolute;top:0;transform:translateX(-50%);font-size:.72rem;white-space:nowrap;padding:1px 8px;border-radius:4px;
+  background:var(--ink);color:var(--bg);pointer-events:none;opacity:0;transition:opacity .12s}
+.score:hover .bubble,.score.active .bubble,.score.rated .bubble{opacity:1}
+.score.rated .bubble{background:var(--soft);color:var(--ink)}
+.score .cap{font-size:.68rem;color:var(--faint);display:flex;justify-content:space-between}
+.score.cx input[type=range]{background:linear-gradient(90deg,var(--soft),var(--accent))}
+.stepinfo{font-size:.82rem;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.stepinfo .q{color:var(--ink);overflow-wrap:anywhere}
+/* переключатели режимов (Управление) */
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
+.seg button{border:none;border-radius:0;background:transparent;color:var(--muted)} .seg button+button{border-left:1px solid var(--line2)}
+.seg button.on{background:var(--soft);color:var(--ink);font-weight:400}
+.seg button.on.danger{background:var(--bad-bg);color:var(--bad)}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px}
+.modes .card{display:flex;flex-direction:column;gap:8px} .modes p{margin:0;font-size:.84rem;color:var(--muted)}
+
 /* медиа */
 .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .gallery a{display:block;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:var(--card)}
@@ -235,6 +257,21 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
     <!-- УПРАВЛЕНИЕ -->
     <div class="view" id="v-manage" hidden>
       <section>
+        <h2>Режимы агентов</h2>
+        <div class="modes">
+          <div class="card">
+            <div class="row"><b style="font-weight:400">Эскалация</b><span class="seg" id="g-mode"><button data-mode="auto">Авто</button><button data-mode="manual">Вручную</button></span></div>
+            <p id="g-mode-txt"></p>
+          </div>
+          <div class="card">
+            <div class="row"><b style="font-weight:400">Разрешения</b><span class="seg" id="g-perms"><button data-perms="normal">Обычные</button><button data-perms="bypass">Bypass</button></span></div>
+            <p id="g-perms-txt"></p>
+          </div>
+        </div>
+        <div class="row muted" style="font-size:.84rem">Таблица шагов агентов (оценки задач, телеметрия, твои оценки; пусто = NaN):
+          <a href="/api/steps.csv" download>скачать CSV</a> · файл базы <span class="mono">~/fujion/dispatcher/journal.db</span>, таблицы <span class="mono">agent_steps</span>, <span class="mono">agent_step_types</span></div>
+      </section>
+      <section>
         <div class="row"><h2 style="margin:0">Языковые модели</h2><button id="g-unload">Выгрузить всё</button></div>
         <div class="models" id="g-models"></div>
       </section>
@@ -316,7 +353,9 @@ async function bridge(){
   $("bridge").hidden = !p.length;
   document.title = p.length ? `(${p.length}) ЦУП FUJION` : "ЦУП FUJION";
   const key = p.map(x => x.id).join(","); if(key === bridge.key) return; bridge.key = key;   // не перерисовывать под рукой
+  const RISK = {deny: "p-bad", ask: "p-warn", allow: "p-ok"};
   $("bridge").innerHTML = p.map(x => `<div class="req"><div class="row"><span class="pill p-warn">Windows: ${esc(KIND[x.kind] || x.kind)}</span>
+    ${x.risk ? `<span class="pill ${RISK[x.risk]}" title="${x.risk === "deny" ? "в режиме bypass было бы запрещено без вопроса" : ""}">${x.risk === "deny" ? "опасно: " : ""}${esc(x.risk_why || "")}</span>` : ""}
     <span class="muted" style="font-size:.84rem">${esc(x.agent)} · ${esc(x.session)}</span></div><pre>${esc(x.command)}</pre>
     <div class="faint mono">${esc(x.cwd || "")}</div><div class="row"><button data-d="allow" data-i="${x.id}">Разрешить</button>
     ${x.kind === "win_cmd" ? `<button data-d="allow_session" data-i="${x.id}">На эту сессию</button>` : ""}<button class="r-bad" data-d="deny" data-i="${x.id}">Запретить</button></div></div>`).join("");
@@ -336,6 +375,34 @@ document.addEventListener("click", async e => {
   box.classList.add("done"); b.classList.add("sel");
   toast(r && r.ok ? `Оценка записана: ${r.effect}` : (r && r.error) || "Диспетчер недоступен");
 });
+
+/* ---------- оценка шага агента: ползунок 1–7 и твоя сложность 1–10 (таблица agent_steps) ---------- */
+const SCORES = {1: "Провал", 2: "Очень плохо", 3: "Плохо", 4: "Нормально", 5: "Хорошо", 6: "Отлично", 7: "Блестяще"};
+const UI = {drag: false};
+let SCALES = {types: {}, axes: {}};
+j("/api/d/steps/scales").then(s => { if(s && !s.error) SCALES = s; });
+const pos = (v, lo, hi) => `calc(8px + (100% - 16px) * ${(v - lo) / (hi - lo)})`;
+const scoreBox = (step, v) => `<div class="score ${v ? "rated" : "unset"}" data-step="${step}" title="Твоя оценка шага">
+  <output class="bubble" style="left:${pos(v || 4, 1, 7)}">${v ? SCORES[v] : "оцени шаг"}</output>
+  <input type="range" min="1" max="7" step="1" value="${v || 4}" aria-label="Оценка шага"><div class="cap"><span>Провал</span><span>Блестяще</span></div></div>`;
+const cxBox = (step, v) => `<div class="score cx ${v ? "rated" : "unset"}" data-step="${step}" style="width:160px" title="Насколько сложной задача была для тебя (необязательно)">
+  <output class="bubble" style="left:${pos(v || 5, 1, 10)}">${v ? "сложность " + v : "твоя сложность?"}</output>
+  <input type="range" min="1" max="10" step="1" value="${v || 5}" aria-label="Сложность задачи"><div class="cap"><span>1</span><span>10</span></div></div>`;
+document.addEventListener("pointerdown", e => { if(e.target.closest(".score")) UI.drag = true; });
+document.addEventListener("pointerup", () => setTimeout(() => UI.drag = false, 1500));
+document.addEventListener("input", e => {
+  const box = e.target.closest(".score"); if(!box) return;
+  const cx = box.classList.contains("cx"), v = +e.target.value, b = box.querySelector(".bubble");
+  box.classList.add("active"); b.style.left = cx ? pos(v, 1, 10) : pos(v, 1, 7); b.textContent = cx ? "сложность " + v : SCORES[v];
+});
+document.addEventListener("change", async e => {
+  const box = e.target.closest(".score"); if(!box) return;
+  const cx = box.classList.contains("cx"), v = +e.target.value;
+  const r = await post("/api/d/step/rate", cx ? {step_id: +box.dataset.step, complexity: v} : {step_id: +box.dataset.step, score: v});
+  box.classList.remove("unset", "active"); box.classList.add("rated");
+  toast(r && r.ok ? (cx ? `Сложность ${v} записана` : `${r.label}: ${r.effect}`) : (r && r.error) || "Диспетчер недоступен");
+});
+const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span class="pill" title="${esc(SCALES.types[x] || "")}">${esc(x)}</span>`).join(" ");
 
 /* ---------- ЧАТ ---------- */
 let C = null;
@@ -414,20 +481,32 @@ $("a-start").onclick = async () => {
   toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
 };
 async function launches(){
-  const L = await j("/api/agent/launches"); if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
+  // не перерисовывать под рукой: тянешь ползунок или открыт список
+  const ae = document.activeElement;
+  if(UI.drag || (ae && $("a-list").contains(ae) && ["SELECT", "INPUT"].includes(ae.tagName))) return;
+  const [L, S] = await Promise.all([j("/api/agent/launches"), j("/api/d/settings")]);
+  if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
   if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
+  const manual = S && S.mode === "manual";
   $("a-list").innerHTML = L.map(x => {
-    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin;
+    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin, st = v && v.step;
+    const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
+        ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err ? `<span class="pill" title="${esc(st.triage_err)}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
+        <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
+      <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(st.id, st.user_score)}${cxBox(st.id, st.user_complexity)}<button class="ghost" data-steps="${x.rid}">Все шаги</button></div>` : "";
+    const rungSel = manual && v && lad.length && !pin ? `<label class="row" style="font-size:.84rem">ступень (вручную)
+        <select data-rung="${esc(v.session)}">${lad.map((s, i) => `<option value="${i}" ${i === v.rung ? "selected" : ""}>${i}: ${esc(rungLabel(s))}</option>`).join("")}</select></label>` : "";
     const steps = lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${esc(rungLabel(lad[i]))}"></i>`).join("");
     const state = !v ? '<span class="pill">ещё не обращался к моделям</span>' :
       `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">${pin ? "фиксация: " + esc(rungLabel(pin)) : "ступень " + v.rung + ": " + esc(rungLabel(cur))}</span>`;
     const n = (x.chain || []).length;
-    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}
+    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${x.perms === "bypass" ? '<span class="pill p-bad" title="запущен в режиме bypass">bypass</span>' : ""}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
-      ${steps ? `<div class="steps">${steps}</div>` : ""}
+      ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}
       ${v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
+      ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
-        ${v ? rateBox(v.session) : ""}<button class="ghost" data-ask="${x.rid}">Консультанту</button>
+        <button class="ghost" data-ask="${x.rid}">Консультанту</button>
         <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
       <div class="row pins"><select data-pm><option value="">модель: по лестнице</option>${MODELS.map(m => `<option>${m}</option>`).join("")}</select>
         <select data-pt><option value="">быстро</option><option value="1">думает</option></select>
@@ -446,7 +525,35 @@ document.addEventListener("click", async e => {
   if(up){ await post(`/api/agent/pin/${up.dataset.unpin}`, {clear: true}); toast("Фиксация снята"); launches(); }
   if(hd){ await post(`/api/agent/hide/${hd.dataset.hide}`); launches(); }
   if(ak) askDraft(ak.dataset.ask);
+  const sp = t.closest("[data-steps]"); if(sp) stepsDrawer(sp.dataset.steps);
 });
+document.addEventListener("change", async e => {
+  const s = e.target.closest("[data-rung]"); if(!s) return;
+  const r = await post("/api/d/rung", {session: s.dataset.rung, rung: +s.value});
+  toast(r && r.ok ? `Ступень ${r.rung}: ${r.label} — со следующего запроса агента` : (r && r.error) || "не вышло"); s.blur(); launches();
+});
+/* все шаги сессии (цепочки «Продолжить»): что просил, как модель оценила, на чём шло, сколько стоило, твоя оценка */
+async function stepsDrawer(rid){
+  $("drawer").hidden = false; $("d-title").textContent = "Шаги сессии"; $("d-body").innerHTML = '<div class="empty">загружаю…</div>';
+  const S = await j(`/api/agent/steps/${rid}`);
+  if(!S || S.error || !S.length){ $("d-body").innerHTML = `<div class="empty">${esc((S && S.error) || "Шагов пока нет — агент ещё не обращался к моделям.")}</div>`; return; }
+  const ax = Object.keys(SCALES.axes || {});
+  const fmt = (v, d = 0) => v == null ? '<span class="faint">NaN</span>' : (+v).toFixed(d);
+  const per = (v, k) => v == null ? null : v / k;
+  $("d-body").innerHTML = S.map(s => `<div class="card" style="display:flex;flex-direction:column;gap:6px">
+    <div class="row"><b style="font-weight:400">${s.kind === "consult" ? "Консультант" : "Шаг"} #${s.id}</b><span class="faint mono">${new Date(s.ts_start * 1000).toLocaleString("ru")}</span>
+      ${s.mode ? `<span class="pill">${s.mode === "manual" ? "вручную" : "авто"}</span>` : ""}${s.perms === "bypass" ? '<span class="pill p-bad">bypass</span>' : ""}${s.pinned ? '<span class="pill p-warn">фиксация</span>' : ""}</div>
+    <div class="q" style="overflow-wrap:anywhere">${esc((s.user_preview || "").slice(0, 400))}</div>
+    <div class="stepinfo">${typePills(s.types)}<span class="pill">сложность ${fmt(s.complexity)}/10</span>
+      ${ax.map(a => `<span class="pill" title="${esc(SCALES.axes[a])}">${a} ${fmt(s["ax_" + a])}</span>`).join("")}</div>
+    ${s.triage_note ? `<div class="faint" style="font-size:.82rem">модель (${esc(s.triage_model || "")}): ${esc(s.triage_note)}</div>` : s.triage_err ? `<div class="faint" style="font-size:.82rem">оценки нет: ${esc(s.triage_err)}</div>` : ""}
+    <div class="faint mono" style="font-size:.74rem">${esc(s.route_why || "")}<br>
+      старт: ${esc(s.rung_label_start || s.model_start || "—")} → итог: ${esc(s.rung_label_end || s.model_end || "—")} · эскалаций ${fmt(s.escalations)}
+      · контекст Диспетчера ${fmt(s.ctx_score)}/10 (запрос ~${fmt(per(s.ctx_request, 1000))}K, проект ~${fmt(per(s.project_tokens, 1000))}K)<br>
+      время ${fmt(per(s.dur_s, 60), 1)} мин (модель ${fmt(per(s.model_s, 60), 1)}) · запросов ${fmt(s.requests)} · вызовов ${fmt(s.tool_calls)} (ошибок ${fmt(s.tool_errors)})
+      · токены ${fmt(per(s.tokens_in, 1000), 1)}K ввод + ${fmt(per(s.tokens_cached, 1000), 1)}K из кэша, ${fmt(s.tokens_out)} вывод · ${fmt(s.tps_in)} / ${fmt(s.tps_out)} ток/с</div>
+    <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div></div>`).join("");
+}
 /* вопрос консультанту: черновик с контекстом сессии — правится перед отправкой */
 async function askDraft(rid){
   $("drawer").hidden = false; $("d-title").textContent = "Вопрос ночному консультанту"; $("d-body").innerHTML = '<div class="empty">собираю контекст сессии…</div>';
@@ -515,7 +622,8 @@ $("q-drain").onclick = async () => {
 document.addEventListener("click", async e => {
   const r = e.target.closest("[data-rep]"), n = e.target.closest("[data-run]"), cn = e.target.closest("[data-cancel]"), ed = e.target.closest("[data-edit]");
   if(r){ const c = await j(`/api/d/consult/${r.dataset.rep}`); $("drawer").hidden = false; $("d-title").textContent = `Консультация №${r.dataset.rep}`;
-    $("d-body").innerHTML = `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
+    $("d-body").innerHTML = (c && c.step ? `<div class="row" style="gap:18px;align-items:flex-end"><span class="muted" style="font-size:.84rem">оценка отчёта</span>${scoreBox(c.step.id, c.step.user_score)}</div>` : "")
+      + `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
   if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }
   if(cn){ const x = await post("/api/d/consult/cancel", {id: +cn.dataset.cancel}); toast(x && x.ok ? "Убрано из очереди (запись сохранена)" : (x && x.error) || "не вышло"); consults(); }
@@ -567,8 +675,27 @@ async function gallery(){
 }
 
 /* ---------- УПРАВЛЕНИЕ ---------- */
+const MODE_TXT = {
+  auto: "Ступень поднимает Диспетчер: застревание, просьба модели (escalate), твоя оценка шага «Плохо» и ниже. Всё пишется в таблицу шагов.",
+  manual: "Ступень меняешь только ты — списком на карточке сессии (или фиксацией). Диспетчер ничего не решает сам, но записывает всё: оценку задачи моделью, телеметрию, твои оценки — материал, чтобы потом научиться эскалации."};
+const PERMS_TXT = {
+  normal: "Каждая команда Windows ждёт «Разрешить». Агенты сами спрашивают разрешений в своём окне (claude, kimi, hermes).",
+  bypass: "Не проверять за агентами. Windows: обычные команды — сразу; удаление, перенос, перезапись, установка, git push — спросит; реестр, системные папки, службы, безопасность, питание, WSL — запрещено. В песочнице агенты не спрашивают, rm/unlink переносят в корзину проекта .fujion-trash. Мост — сразу; агенты — с нового запуска или «Продолжить»."};
+async function modes(){
+  const S = await j("/api/d/settings"); if(!S || S.error) return;
+  document.querySelectorAll("#g-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
+  document.querySelectorAll("#g-perms button").forEach(b => { b.classList.toggle("on", b.dataset.perms === S.perms); b.classList.toggle("danger", b.dataset.perms === "bypass"); delete b.dataset.sure; b.textContent = b.dataset.perms === "bypass" ? "Bypass" : "Обычные"; });
+  $("g-mode-txt").textContent = MODE_TXT[S.mode]; $("g-perms-txt").textContent = PERMS_TXT[S.perms];
+}
+$("g-mode").onclick = async e => { const b = e.target.closest("[data-mode]"); if(!b) return;
+  const r = await post("/api/d/settings", {mode: b.dataset.mode}); toast(r && r.ok ? (r.mode === "manual" ? "Эскалация: вручную" : "Эскалация: авто") : (r && r.error) || "не вышло"); modes(); };
+$("g-perms").onclick = async e => { const b = e.target.closest("[data-perms]"); if(!b) return;
+  if(b.dataset.perms === "bypass" && !b.classList.contains("on") && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Нажми ещё раз"; $("g-perms-txt").textContent = PERMS_TXT.bypass; return; }
+  b.textContent = b.dataset.perms === "bypass" ? "Bypass" : "Обычные";
+  const r = await post("/api/d/settings", {perms: b.dataset.perms}); toast(r && r.ok ? (r.perms === "bypass" ? "Bypass включён" : "Обычные разрешения") : (r && r.error) || "не вышло"); modes(); };
 $("g-pm").innerHTML = '<option value="">модель: по лестнице</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
 async function manage(){
+  modes();
   const [m, st, L, b] = await Promise.all([j("/api/models"), j("/api/d/state"), j("/api/d/ladder"), j("/api/bridge")]);
   const busy = m && m.find(x => x.loading);      // пока одна грузится — остальные кнопки заблокированы (иначе перебьют друг друга)
   if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>

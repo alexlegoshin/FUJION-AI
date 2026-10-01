@@ -180,6 +180,60 @@ class Live(unittest.TestCase):
         self.assertEqual(httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "25:00", "end": "08:00"}).status_code, 400)
         httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "01:00", "end": "08:00"})
 
+    def test_steps_triage_telemetry_rating_manual(self):
+        u = f"{T1.U}/a/opencode/st1/v1/chat/completions"
+        m1 = [{"role": "system", "content": "You are opencode"}, {"role": "user", "content": "почини падающий тест"}]
+        n0 = n_events()
+        httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m1}, timeout=30)
+        ev = httpx.get(f"http://127.0.0.1:{T1.FP}/_events").json()[n0:]
+        kinds = [e[0] for e in ev]
+        self.assertEqual(kinds[:2], ["triage", "start"])                                  # оценка — ДО запроса агента
+        self.assertIn("почини падающий тест", ev[0][3]["text"])
+        m2 = m1 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                   {"role": "tool", "tool_call_id": "1", "content": "ok"}]
+        httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m2}, timeout=30)          # тот же шаг
+        S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:st1"}).json()
+        self.assertEqual(len(S), 1, S)
+        s = S[0]
+        self.assertEqual((s["types"], s["complexity"], s["ax_verify"], s["requests"], s["mode"], s["kind"]), ("bugfix,tests", 4, 2, 2, "auto", "agent"))
+        self.assertEqual((s["model_start"], s["rung_start"], s["tokens_in"], s["tokens_cached"]), ("omni-q6", 0, 240, 1800))
+        self.assertIsNone(s["user_score"])                                                # нет оценки — NULL (NaN)
+        r = httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 2, "complexity": 6}).json()
+        self.assertEqual((r["label"], r["effect"]), ("Очень плохо", "ступень 1"))          # авто: «плохо» и ниже — ступень вверх
+        self.assertEqual(httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 9}).status_code, 400)
+        # новый ход человека = новый шаг
+        m3 = m2 + [{"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь напиши README"}]
+        httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m3}, timeout=30)
+        S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:st1"}).json()
+        self.assertEqual(len(S), 2); self.assertEqual(S[1]["user_score"], 2); self.assertEqual(S[1]["user_complexity"], 6)
+        # режим «вручную»: нет escalate, оценка не двигает ступень, ступень выбирает человек
+        try:
+            self.assertEqual(httpx.post(f"{T1.U}/admin/settings", json={"mode": "manual"}).json()["mode"], "manual")
+            n0 = n_events()
+            m4 = m3 + [{"role": "assistant", "content": "ок"}, {"role": "user", "content": "и ещё тесты"}]
+            httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m4}, timeout=30)
+            st = events_since(n0)
+            self.assertNotIn("escalate", st[0][3]["tools"])
+            r = httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:st1", "score": 1}).json()
+            self.assertEqual(r["effect"], "записано")
+            r = httpx.post(f"{T1.U}/admin/rung", json={"addr": "opencode:st1", "rung": 3}).json()
+            self.assertEqual(r["rung"], 3)
+            n0 = n_events()
+            httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m4 + [{"role": "assistant", "content": "x"}, {"role": "user", "content": "дальше"}]}, timeout=30)
+            self.assertTrue(events_since(n0)[0][3]["think"])                              # ступень 3 = думает · slim
+            self.assertEqual(httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:st1"}).json()[0]["mode"], "manual")
+        finally:
+            httpx.post(f"{T1.U}/admin/settings", json={"mode": "auto"})
+        # консультант — строка kind=consult со ссылкой на шаг сессии
+        d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
+        c = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "почему?", "addrs": ["opencode:st1"]}).json()
+        httpx.post(f"{T1.U}/admin/consult/run", json={"id": c["id"], "wait": True}, timeout=60)
+        g = httpx.get(f"{T1.U}/admin/consult/{c['id']}").json()
+        self.assertEqual((g["step"]["kind"], g["step"]["agent"], g["step"]["types"]), ("consult", "consultant", "bugfix,tests"))
+        self.assertIsNotNone(g["step"]["parent_step"])
+        self.assertGreaterEqual(g["step"]["requests"], 2)
+        self.assertIn("NaN", httpx.get(f"{T1.U}/admin/steps.csv").text)
+
     def test_rating_saved_with_context_and_summary(self):
         httpx.post(f"{T1.U}/a/opencode/rs1/v1/chat/completions", timeout=30,
                    json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "сделай отчёт"}]})

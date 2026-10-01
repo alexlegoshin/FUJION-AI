@@ -174,11 +174,20 @@ class Escalation:
             rungs = [x for x in rungs if x["model"] == base]
         return [{"model": base, "think": False}] + rungs
 
-    def step(self, session, turn, turn_new, base_model, tool_errors, delta_calls, last_call_hash):
-        """учесть запрос хода; вернуть (ступень, причина подъёма или None)"""
+    def step(self, session, turn, turn_new, base_model, tool_errors, delta_calls, last_call_hash, manual=False):
+        """учесть запрос хода; вернуть (ступень, причина подъёма или None).
+        manual (режим «вручную», 01.10): ступень меняет только человек (/admin/rung) — сигналы застревания не поднимают её,
+        новый ход её не сбрасывает; счётчики ведутся (для журнала)."""
         s = self.state(session)
         now = time.time()
         scope = self.cfg.get("scope", "turn")   # на чём держится достигнутая ступень: turn (+память провала) | session | request
+        if manual and s["turn"] != turn:
+            s.update(turn=turn, base=s["base"] or base_model, attempts=[], rep=0, requests=0, esc_early=0)
+        if manual:
+            if s["base"] is None:
+                s["base"] = base_model
+            s["requests"] += 1
+            return s["rung"], None
         if scope == "request":
             s["rung"] = 0
         if s["turn"] != turn:                                  # новый ход
@@ -226,6 +235,16 @@ class Escalation:
         s["floor"] = (s["rung"], time.time())
         s["tried"].append(why)
         return s["rung"]
+
+    def set_rung(self, session, rung, why="выбор человека"):
+        """ступень вручную (ЦУП): в пределах лестницы; память провала держит её на следующих ходах (в авто)"""
+        s = self.state(session)
+        lad = self.ladder(s["base"], s.get("aware", False)) if s["base"] else []
+        rung = max(0, min(int(rung), max(len(lad) - 1, 0)))
+        if rung != s["rung"]:
+            s["tried"].append(f"{why}: ступень {s['rung']} → {rung}")
+        s.update(rung=rung, attempts=[], rep=0, requests=0, floor=(rung, time.time()))
+        return rung
 
     def fit(self, model, need):
         """модель, вмещающая need токенов: сама или более широкий профиль той же модели (переход вбок, не ступень):

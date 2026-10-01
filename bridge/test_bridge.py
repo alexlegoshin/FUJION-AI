@@ -13,7 +13,9 @@ class Bridge(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        env = dict(os.environ, BRIDGE_FAKE_EXEC="1", BRIDGE_PORT=str(P), BRIDGE_DB=os.path.join(cls.tmp, "b.db"))
+        cls.settings = os.path.join(cls.tmp, "settings.json")
+        json.dump({"perms": "normal"}, open(cls.settings, "w"))
+        env = dict(os.environ, BRIDGE_FAKE_EXEC="1", BRIDGE_PORT=str(P), BRIDGE_DB=os.path.join(cls.tmp, "b.db"), BRIDGE_SETTINGS=cls.settings)
         cls.p = subprocess.Popen([PY, os.path.join(H, "server.py")], env=env)
         for _ in range(100):
             try:
@@ -67,6 +69,37 @@ class Bridge(unittest.TestCase):
         r = self.req("job_stop", job); self.decide_soon("allow")
         httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
         self.assertFalse(httpx.get(U + f"/job/{job}").json()["running"])
+
+    def test_bypass(self):
+        json.dump({"perms": "bypass"}, open(self.settings, "w"))
+        try:
+            r = self.req("win_cmd", "where python", session="bp")
+            self.assertEqual(r["state"], "done")                                     # обычное — без человека
+            r = self.req("win_cmd", "reg add HKCU\\Software\\X /v a /d 1", session="bp")
+            w = httpx.get(U + f"/wait/{r['id']}?timeout=5", timeout=10).json()
+            self.assertEqual(w["state"], "denied"); self.assertIn("реестр", w["output"])  # реестр — отказ сразу
+            r = self.req("win_cmd", "del /q old.txt", session="bp")
+            self.assertEqual(r["state"], "pending")                                  # удаление — ждёт человека
+            p = [x for x in httpx.get(U + "/pending").json() if x["id"] == r["id"]][0]
+            self.assertEqual((p["risk"], p["risk_why"]), ("ask", "удаление"))
+            self.decide_soon("deny", 0.1); httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
+        finally:
+            json.dump({"perms": "normal"}, open(self.settings, "w"))
+        r = self.req("win_cmd", "where python", session="bp")
+        self.assertEqual(r["state"], "pending")                                      # обычный режим — снова спрашивает
+        self.decide_soon("deny", 0.1); httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
+
+    def test_policy_table(self):
+        import policy
+        cases = {"dir": "allow", "python build.py": "allow", "git status": "allow", "echo hi > out.txt": "allow",
+                 "reg query HKCU\\Environment": "allow","reg delete HKLM\\X": "deny", "Set-ItemProperty -Path HKCU:\\X": "deny",
+                 "copy a.dll C:\\Windows\\System32\\": "deny", "sc stop WinDefend": "deny", "netsh advfirewall set allprofiles state off": "deny",
+                 "Set-MpPreference -DisableRealtimeMonitoring $true": "deny", "powershell -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBi": "deny",
+                 "shutdown /r /t 0": "deny", "wsl --shutdown": "deny", "Clear-RecycleBin -Force": "deny",
+                 "del /q *.tmp": "ask", "Remove-Item -Recurse build": "ask", "robocopy a b /MIR": "ask", "winget install x": "ask",
+                 "taskkill /im Ableton.exe": "ask", "git push": "ask", "echo x > D:\\other\\f.txt": "ask"}
+        got = {c: policy.classify(c, "win_cmd", "E:\\Documents\\Agents\\p")[0] for c in cases}
+        self.assertEqual(got, cases)
 
     def test_history_logged(self):
         h = httpx.get(U + "/history").json()

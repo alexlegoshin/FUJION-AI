@@ -9,7 +9,18 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+import sys; sys.path.insert(0, HERE)
+import policy  # noqa: E402  (bypass: разбор команды allow / ask / deny)
 DB = os.environ.get("BRIDGE_DB", os.path.join(HERE, "bridge.db"))
+# режимы Диспетчера (ЦУП → Управление): perms normal | bypass — читается на каждый запрос, перезапуск моста не нужен
+SETTINGS = os.environ.get("BRIDGE_SETTINGS", os.path.join(os.path.dirname(HERE), "dispatcher", "settings.json"))
+
+
+def perms():
+    try:
+        return json.load(open(SETTINGS)).get("perms", "normal")
+    except Exception:
+        return "normal"
 FAKE = os.environ.get("BRIDGE_FAKE_EXEC") == "1"
 CMD_TIMEOUT = int(os.environ.get("BRIDGE_CMD_TIMEOUT", 120))
 OUT_MAX = 20000
@@ -111,13 +122,21 @@ async def request_(request: Request):
           "command": str(b.get("command", ""))[:4000], "cwd": b.get("cwd"), "state": "pending", "event": asyncio.Event()}
     if kind == "job_start":
         it["job"] = "job_" + it["id"]
+    it["risk"], it["risk_why"] = policy.classify(it["command"], kind, await asyncio.to_thread(winpath, it["cwd"]) if it["cwd"] else None)
+    it["perms"] = perms()
     ITEMS[it["id"]] = it
-    if kind == "win_cmd" and (it["agent"], it["session"]) in SESSION_OK:
+    if it["perms"] == "bypass" and it["risk"] == "deny":
+        await decide_(it, "deny", f"bypass: {it['risk_why']}",
+                      f"Запрещено правилами FUJION ({it['risk_why']}): реестр, система, безопасность и т. п. агентам недоступны "
+                      "даже в режиме bypass. Если это действительно нужно — опиши человеку, что и зачем, он сделает сам.")
+    elif it["perms"] == "bypass" and it["risk"] == "allow":
+        await decide_(it, "allow", "bypass: обычная команда")
+    elif kind == "win_cmd" and (it["agent"], it["session"]) in SESSION_OK and it["risk"] != "deny":
         await decide_(it, "allow", "разрешено на сессию")
     return {"id": it["id"], "state": it["state"]}
 
 
-async def decide_(it, decision, by):
+async def decide_(it, decision, by, msg=None):
     it["decision"], it["decided_by"] = decision, by
     if decision in ("allow", "allow_session"):
         if decision == "allow_session" and it["kind"] == "win_cmd":
@@ -129,7 +148,7 @@ async def decide_(it, decision, by):
             code, out = -1, f"ошибка моста: {e}"
         it.update(code=code, output=out, state="done")
     else:
-        it.update(state="denied", code=None, output="Человек запретил эту команду." if decision == "deny" else "Не дождались решения человека.")
+        it.update(state="denied", code=None, output=msg or ("Человек запретил эту команду." if decision == "deny" else "Не дождались решения человека."))
     journal(it)
     it["event"].set()
 

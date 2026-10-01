@@ -66,7 +66,14 @@ async def last():
 
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
-    body = await request.json(); LAST.clear(); LAST.update(body)
+    body = await request.json()
+    if ((body.get("response_format") or {}).get("json_schema") or {}).get("name") == "step_triage":   # оценка шага (01.10)
+        ev("triage", body.get("model"), {"text": body["messages"][0]["content"][-400:]})
+        j = {"types": ["bugfix", "tests"], "complexity": 4, "context": 3, "reasoning": 4, "steps": 4, "knowledge": 2,
+             "ambiguity": 2, "risk": 3, "external": 1, "verify": 2, "note": "починить тест"}
+        return {"object": "chat.completion", "model": body["model"], "timings": TIMINGS,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(j)}, "finish_reason": "stop"}]}
+    LAST.clear(); LAST.update(body)
     delay = float(request.headers.get("x-fake-delay", 0))
     if body.get("model") == "boom":
         return JSONResponse({"error": {"message": "fake upstream failure"}}, status_code=500)

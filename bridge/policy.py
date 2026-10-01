@@ -1,0 +1,74 @@
+"""Правила моста к Windows для режима bypass (01.10, решение Алексея: «не проверять за агентами», но удаление — только с
+предупреждением, реестр и система — никогда). classify(command) -> (allow | ask | deny, причина).
+
+  deny  — реестр (запись), системные папки (запись), службы, задачи планировщика, загрузка и диски, безопасность
+          (файрвол, Защитник, права, политики), пользователи и повышение прав, питание, управление WSL, обфускация
+          (base64, iex, mshta…), безвозвратная очистка Корзины. В bypass — отказ сразу; в обычном режиме — красная метка.
+  ask   — удаление, перенос и перезапись, установка программ, завершение процессов, git push / reset --hard / clean,
+          запись по абсолютному пути вне папки проекта. В bypass — ждёт человека, как раньше.
+  allow — остальное. В bypass выполняется без вопроса.
+
+ЭТО НЕ ГРАНИЦА БЕЗОПАСНОСТИ: разбор строки команды обходится (скрипт, который агент написал сам и запустил python-ом,
+может всё, что может Алексей). Граница — песочница (система только чтение, Windows только мостом) и человек в обычном режиме."""
+import re
+
+I = re.I
+SYS_PATH = r"(?:[a-z]:\\windows|\\system32|\\syswow64|[a-z]:\\program files|[a-z]:\\programdata|[a-z]:\\boot|[a-z]:\\recovery|\$env:windir|%windir%|%systemroot%|%programfiles)"
+WRITE_VERB = r"(?:\b(?:del|erase|rd|rmdir|copy|xcopy|robocopy|move|ren|rename|mklink|icacls|takeown|attrib|md|mkdir)\b|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item)"
+
+DENY = [
+    (r"\breg(?:\.exe)?\s+(?:add|delete|import|load|unload|restore|copy|save|flags)\b", "запись в реестр"),
+    (r"\bregedit\b|\bregini\b|\bregsvr32\b", "реестр / регистрация библиотек"),
+    (r"\bHK(?:LM|CU|CR|U|CC):|Registry::|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS)", "реестр из PowerShell"),
+    (r"(?:Set|New|Remove|Rename)-ItemProperty", "реестр из PowerShell"),
+    (rf"{SYS_PATH}.*{WRITE_VERB}|{WRITE_VERB}.*{SYS_PATH}|>\s*\"?{SYS_PATH}", "запись в системные папки"),
+    (r"\bsc(?:\.exe)?\s+(?:config|create|delete|stop|start|failure|sdset)\b|\bnet\s+(?:stop|start|user|localgroup|share)\b", "службы / пользователи"),
+    (r"(?:Stop|Start|Set|New|Remove|Restart|Suspend)-Service\b", "службы"),
+    (r"\bschtasks(?:\.exe)?\s+/(?:create|delete|change|run|end)\b|(?:Register|Unregister|Set|Start)-ScheduledTask", "задачи планировщика"),
+    (r"\b(?:bcdedit|bcdboot|diskpart|mountvol|vssadmin|wbadmin|fsutil|manage-bde|pnputil|devcon)\b", "загрузка, диски, драйверы"),
+    (r"\bformat\s+[a-z]:|\bchkdsk\b.*\s/[fr]\b|\bcipher\s+/w\b|(?:Initialize|Clear)-Disk|Format-Volume|(?:Set|Remove|New)-Partition", "диски"),
+    (r"\bnetsh\b|NetFirewall|\bsimplewall\b|MpPreference|\bMpCmdRun\b|\bicacls\b|\bcacls\b|\btakeown\b|\bsecedit\b|\bgpupdate\b|\bauditpol\b|Set-ExecutionPolicy",
+     "безопасность: файрвол, Защитник, права, политики"),
+    (r"\brunas\b|-Verb\s+RunAs|Add-LocalGroupMember|(?:New|Set|Remove)-LocalUser|\bnet\s+localgroup\b", "повышение прав / учётные записи"),
+    (r"\bshutdown\b|(?:Restart|Stop)-Computer|\blogoff\b|\bpowercfg\b", "питание / перезагрузка"),
+    (r"\bsetx\b.*\s/m\b|\[Environment\]::SetEnvironmentVariable\(.*Machine", "системные переменные среды"),
+    (r"\s-e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{16,}|FromBase64String|Invoke-Expression|\biex\b|DownloadString|\bmshta\b|\brundll32\b|\bcertutil\b.*-urlcache|\bbitsadmin\b|\bwmic\b|\bwscript\b|\bcscript\b",
+     "скрытый запуск / загрузка и исполнение"),
+    (r"\bwsl(?:\.exe)?\s+--?(?:shutdown|unregister|terminate|import|export|set-default|mount|unmount|install|update)\b", "управление WSL (стек FUJION)"),
+    (r"Clear-RecycleBin|\brd\s+/s\s+/q\s+[a-z]:\\\$Recycle", "безвозвратная очистка Корзины"),
+]
+ASK = [
+    (r"\b(?:del|erase|rd|rmdir)\b|Remove-Item|\bri\b|\brm\b|Clear-Content", "удаление"),
+    (r"\brobocopy\b.*\s/(?:mir|purge|mov|move)\b|\bmove\b|Move-Item|\bmv\b", "перенос / зеркалирование"),
+    (r"\b(?:copy|xcopy)\b.*\s/y\b|Copy-Item\b.*-Force|Set-Content|Out-File", "перезапись"),
+    (r"\b(?:winget|choco|scoop|msiexec)\b|Install-Package|\bpip\s+install\b.*--user", "установка программ"),
+    (r"\btaskkill\b|Stop-Process|\bkill\b", "завершение процессов"),
+    (r"\bgit\s+(?:push|reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s|restore\b|branch\s+-D)", "git: наружу или с потерей правок"),
+]
+
+
+def _outside_writes(command, cwd_win):
+    """запись перенаправлением > по абсолютному пути вне папки проекта"""
+    for m in re.finditer(r"(?<![>&\d])>(?!>)\s*\"?([^\s\"&|<>]+)", command):
+        t = m.group(1)
+        if t.lower() in ("nul", "con") or t.startswith("&"):
+            continue
+        if re.match(r"[a-z]:\\|\\\\", t, I) and not (cwd_win and t.lower().startswith(cwd_win.lower().rstrip("\\") + "\\")):
+            return t
+    return None
+
+
+def classify(command, kind="win_cmd", cwd_win=None):
+    if kind == "job_stop":
+        return "allow", "остановка своей задачи"
+    c = command or ""
+    for rx, why in DENY:
+        if re.search(rx, c, I):
+            return "deny", why
+    for rx, why in ASK:
+        if re.search(rx, c, I):
+            return "ask", why
+    t = _outside_writes(c, cwd_win)
+    if t:
+        return "ask", f"запись вне папки проекта: {t}"
+    return "allow", "обычная команда"

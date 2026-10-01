@@ -123,7 +123,8 @@ from fastapi.responses import StreamingResponse  # noqa: E402
 DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
 ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
-            "consult/settings", "consult/drain", "consult/cancel", "consult/edit"}
+            "consult/settings", "consult/drain", "consult/cancel", "consult/edit",
+            "settings", "rung", "step/rate", "steps", "steps/scales"}
 
 
 @app.api_route("/api/d/{path:path}", methods=["GET", "POST"])
@@ -163,14 +164,21 @@ AGENT_NAMES = ("opencode", "hermes", "kimi", "prime", "claude")
 PROFILES_OK = ("auto", "core", "slim", "stock")   # auto — форму задаёт Диспетчер по ступеням (core → slim → full)
 
 
-def open_terminal(agent, project, rid, profile="auto", resume=False):
-    """окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> --rid … [--core|--slim|--stock] [--resume]"""
-    flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "")
-    title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "")
+def open_terminal(agent, project, rid, profile="auto", resume=False, perms="normal"):
+    """окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> --rid … [--core|--slim|--stock] [--resume] [--bypass]"""
+    flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "") + (" --bypass" if perms == "bypass" else "")
+    title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "") + (" · BYPASS" if perms == "bypass" else "")
     cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", title, "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
            # python3 …/cup.py, а не `cup`: правка через \\wsl.localhost сбрасывает флаг исполнения (01.10 «Permission denied»)
            "-u", "phoenix", "--", "bash", "-lc", f"python3 ~/fujion/cup/cup.py agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
     subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+async def current_perms():
+    try:
+        return (await HC.get(f"{DISP}/admin/settings", timeout=3)).json().get("perms", "normal")
+    except Exception:
+        return "normal"
 
 
 async def put_pin(agent, rid, pin):
@@ -190,10 +198,11 @@ async def agent_start(request: Request):
     if a not in AGENT_NAMES or prof not in PROFILES_OK or not re.fullmatch(r"[\w.\- ]{1,60}", p):
         return JSONResponse({"error": "агент из списка, проект — имя папки (буквы, цифры, . _ -)"}, status_code=400)
     rid = registry.new_id("r")
-    registry.add_launch(rid, a, p, prof, j.get("pin"))
+    pm = await current_perms()
+    registry.add_launch(rid, a, p, prof, j.get("pin"), perms=pm)
     await put_pin(a, rid, j.get("pin"))
     try:
-        open_terminal(a, p, rid, prof)
+        open_terminal(a, p, rid, prof, perms=pm)
         return {"ok": True, "rid": rid, "agent": a, "project": p}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -206,9 +215,10 @@ async def agent_resume(rid: str):
     if not old:
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
     new = registry.new_id("r")
-    registry.add_launch(new, old["agent"], old["project"], old["profile"], old["pin"], parent=rid)
+    pm = await current_perms()           # режим разрешений — текущий из Управления (не из старого запуска)
+    registry.add_launch(new, old["agent"], old["project"], old["profile"], old["pin"], parent=rid, perms=pm)
     await put_pin(old["agent"], new, old["pin"])
-    open_terminal(old["agent"], old["project"], new, old["profile"] or "auto", resume=True)
+    open_terminal(old["agent"], old["project"], new, old["profile"] or "auto", resume=True, perms=pm)
     return {"ok": True, "rid": new, "agent": old["agent"], "project": old["project"]}
 
 
@@ -283,6 +293,27 @@ async def agent_transcript(rid: str):
         p["session"] = x["live"]["session"]
     r = await HC.get(f"{DISP}/admin/transcript", params=p, timeout=10)
     return JSONResponse(r.json(), status_code=r.status_code)
+
+
+@app.get("/api/agent/steps/{rid}")
+async def agent_steps(rid: str):
+    """шаги цепочки запуска (таблица agent_steps Диспетчера) — новые сверху"""
+    x = await agent_launches_one(rid, full=True)
+    if not x:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    p = {"addr": ",".join(addrs_of(x["agent"], x["chain"]))}
+    if x.get("live"):
+        p["session"] = x["live"]["session"]
+    r = await HC.get(f"{DISP}/admin/steps", params=p, timeout=10)
+    return JSONResponse(r.json(), status_code=r.status_code)
+
+
+@app.get("/api/steps.csv")
+async def steps_csv():
+    """вся таблица шагов агентов (пусто = NaN) — для анализа в pandas / Excel"""
+    from fastapi.responses import Response
+    r = await HC.get(f"{DISP}/admin/steps.csv", timeout=30)
+    return Response(r.content, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=agent_steps.csv"})
 
 
 def project_path(p):

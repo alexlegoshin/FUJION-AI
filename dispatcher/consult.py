@@ -25,7 +25,9 @@ SYSTEM = ("Ты — ночной консультант. Тебе передаю
           "и ничего не запускаешь. Работай экономно: каждое слово "
           "дорого. Посмотри только нужное. Итог дай по-русски, коротко, тремя разделами:\n"
           "1. Диагноз — почему не получалось.\n2. План — шаги исправления с файлами и строками.\n3. Риски — что проверить после.")
-COLS = ["id", "ts", "session", "project", "question", "status", "started", "finished", "steps", "report", "note", "attempts"]
+COLS = ["id", "ts", "session", "project", "question", "status", "started", "finished", "steps", "report", "note", "attempts",
+        # 01.10: для таблицы шагов (agent_steps, kind='consult'): шаг сессии, по которому вопрос, и телеметрия монстра
+        "parent_step", "calls", "tokens_in", "tokens_out", "model_s"]
 OUT_CAP = 8000
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
@@ -144,6 +146,10 @@ class Consults:
         self.lock = threading.Lock()
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute(f"CREATE TABLE IF NOT EXISTS consults ({COLS[0]} INTEGER PRIMARY KEY, {', '.join(COLS[1:])})")
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(consults)")}
+        for c in COLS:
+            if c not in have:
+                self.db.execute(f"ALTER TABLE consults ADD COLUMN {c}")
         self.db.commit()
         self.dir = self.cfg.get("dir") or os.path.join(os.path.dirname(db_path) or ".", "consults")
         os.makedirs(self.dir, exist_ok=True)
@@ -201,10 +207,10 @@ class Consults:
         except Exception as e:
             return f"ошибка: {e}"
 
-    def add(self, session, project, question):
+    def add(self, session, project, question, parent_step=None):
         with self.lock:
-            cur = self.db.execute("INSERT INTO consults (ts, session, project, question, status, steps, attempts) VALUES (?,?,?,?,?,0,0)",
-                                  (time.time(), session, project, question, "queued"))
+            cur = self.db.execute("INSERT INTO consults (ts, session, project, question, status, steps, attempts, parent_step) VALUES (?,?,?,?,?,0,0,?)",
+                                  (time.time(), session, project, question, "queued", parent_step))
             self.db.commit()
             return cur.lastrowid
 
@@ -262,6 +268,7 @@ class Consults:
         msgs = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Папка проекта: {c['project']} (пути в инструментах — относительно неё).\n\n{c['question']}"}]
         steps, report, status, note = 0, None, "failed", None
+        tel = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model_s": 0.0}
         try:
             await acquire(model, self.cfg.get("queue_timeout_s", 3600))
             try:
@@ -270,10 +277,16 @@ class Consults:
                     body = {"model": model, "messages": msgs, "max_tokens": self.cfg.get("max_tokens", 2048), "temperature": 0.3, "stream": False}
                     if not last:
                         body["tools"] = tools
+                    t1 = time.monotonic()
                     r = await client.post(up + "/v1/chat/completions", json=body, timeout=None)
+                    tel["calls"] += 1; tel["model_s"] = round(tel["model_s"] + time.monotonic() - t1, 1)
                     if r.status_code >= 400:
                         raise RuntimeError(f"upstream {r.status_code}: {r.text[:200]}")
-                    m = (r.json().get("choices") or [{}])[0].get("message") or {}
+                    rj = r.json()
+                    tm, us = rj.get("timings") or {}, rj.get("usage") or {}
+                    tel["tokens_in"] += tm.get("prompt_n") or us.get("prompt_tokens") or 0
+                    tel["tokens_out"] += tm.get("predicted_n") or us.get("completion_tokens") or 0
+                    m = (rj.get("choices") or [{}])[0].get("message") or {}
                     calls = m.get("tool_calls") or []
                     if calls and not last:
                         msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
@@ -297,7 +310,7 @@ class Consults:
         if report:
             path = os.path.join(self.dir, f"{cid}.md")
             open(path, "w", encoding="utf-8").write(f"# Консультация {cid}\n\nПроект: `{c['project']}`\n\n## Вопрос\n\n{c['question']}\n\n## Ответ ({steps} просмотров)\n\n{report}\n")
-        self.set(cid, status=status, finished=time.time(), steps=steps, report=path, note=note)
+        self.set(cid, status=status, finished=time.time(), steps=steps, report=path, note=note, **tel)
         self.running = None
         publish("consult", {"id": cid, "status": status})
         return cid

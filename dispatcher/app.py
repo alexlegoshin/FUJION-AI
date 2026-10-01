@@ -31,7 +31,9 @@ class Journal:
             # 01.10: политика и проверка «готово»
             "policy", "done_state", "done_rejects",
             # 01.10: рассуждение и форма агента запроса (для агрегации оценок)
-            "think", "form"]
+            "think", "form",
+            # 01.10: шаг агента (таблица agent_steps) и режим эскалации
+            "step_id", "mode"]
 
     def __init__(self, path):
         self.lock = threading.Lock()
@@ -49,7 +51,12 @@ class Journal:
                             [rec.get(c) for c in self.COLS])
             self.db.commit()
         try:
-            publish("request", {c: rec.get(c) for c in ("session", "turn", "agent", "model", "rule", "rung", "esc_why", "status", "sec", "note", "user_preview", "done_state")})
+            if rec.get("step_id"):
+                STEPS.absorb(rec["step_id"], rec)          # телеметрия шага агента
+        except Exception:
+            pass
+        try:
+            publish("request", {c: rec.get(c) for c in ("session", "turn", "agent", "model", "rule", "rung", "esc_why", "status", "sec", "note", "user_preview", "done_state", "step_id")})
         except NameError:
             pass
 
@@ -150,6 +157,42 @@ def active_pin(session, addr=None):
     return PINS.get(session) or (PINS.get(addr) if addr else None) or PINS.get("global")
 
 
+# ---------------------------------------------------------------- режимы (01.10, ЦУП → Управление): общий файл с мостом к Windows
+#   mode:  auto — лестницу двигает Диспетчер (застревание, escalate, оценка «плохо»); manual — только человек (ступень, фиксация)
+#   perms: normal — каждая команда Windows ждёт «Разрешить»; bypass — мост решает сам по правилам (bridge/policy.py),
+#          агенты запускаются без своих вопросов, удаление в песочнице — в корзину проекта
+SETTINGS_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "settings.json")
+SETTINGS = {"mode": "auto", "perms": "normal"}
+try:
+    SETTINGS.update({k: v for k, v in json.load(open(SETTINGS_PATH)).items() if k in SETTINGS})
+except Exception:
+    pass
+
+
+def save_settings():
+    try:
+        json.dump(SETTINGS, open(SETTINGS_PATH, "w"))
+    except Exception:
+        pass
+
+
+def rung_label(session, rung):
+    st = ESC.st.get(session)
+    if not st or not st.get("base") or rung is None:
+        return None
+    lad = ESC.ladder(st["base"], st.get("aware", False))
+    if rung >= len(lad):
+        return "вершина"
+    s = lad[rung]
+    return f"{s['model']} · {'думает' if s.get('think') else 'быстро'}" + (f" · {s['agent']}" if s.get("agent") and st.get("aware") else "")
+
+
+import steps as ST              # noqa: E402  (шаги агентов: оценка задачи, телеметрия, оценка человека — 01.10)
+STEPS = ST.Steps(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]), rung_label)
+STEP_OF = {}                     # сессия -> id текущего шага
+SCANS = {}                       # папка проекта -> (время, скан) — не сканировать на каждом шаге
+
+
 # ---------------------------------------------------------------- транскрипты сессий (01.10): переписка, какой её видела модель
 TRANS_DIR = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "transcripts")
 
@@ -197,6 +240,19 @@ app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
 CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(CFG.get("upstream_timeout_s", 3600), connect=10))
 
 
+async def run_consult(cid=None):
+    """консультация + строка в таблице шагов (kind='consult', ссылка на шаг сессии) — и ночью, и по кнопке"""
+    cid = await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish, cid=cid)
+    if cid:
+        c = CONS.get(cid)
+        if c and c["status"] in ("done", "failed"):
+            try:
+                STEPS.from_consult(c, c.get("parent_step"))
+            except Exception:
+                pass
+    return cid
+
+
 async def unload_all():
     try:
         await CLIENT.get(UP + "/unload", timeout=30)
@@ -219,7 +275,7 @@ async def night_loop():
             idle = time.time() - LAST_AGENT[0] >= cc.get("idle_min", 20) * 60
             go = CONS.force or (CONS.in_night() and idle)
             if go and not CONS.running and not GUARD.yielding and GUARD.relief() is None:
-                await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish)
+                await run_consult()
                 CONS_WAKE.set()          # следующий вопрос — без паузы
         except Exception:
             pass
@@ -246,11 +302,12 @@ def load_state():
             ESC.st[s] = st
     ADDR.update({s: a for s, a in (d.get("addr") or {}).items() if s in ESC.st})
     SEEN.update({s: t for s, t in (d.get("seen") or {}).items() if s in ESC.st})
+    STEP_OF.update({s: i for s, i in (d.get("step_of") or {}).items() if s in ESC.st or s in ADDR})
 
 
 def save_state():
     try:
-        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN}, ensure_ascii=False, default=str)
+        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF}, ensure_ascii=False, default=str)
         if txt != _STATE_LAST[0]:
             open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
             _STATE_LAST[0] = txt
@@ -328,6 +385,48 @@ def last_user(body):
         if _S.is_user_msg(m):
             return _S.user_text(m)
     return ""
+
+
+def prev_user(body):
+    """предыдущее сообщение человека (контекст для оценки шага: «ещё раз», «не то» без него непонятны)"""
+    import sessions as _S
+    us = [_S.user_text(m) for m in (body.get("messages") or []) if _S.is_user_msg(m)]
+    return us[-2] if len(us) > 1 else None
+
+
+def sys_text(body):
+    s = body.get("system")
+    if isinstance(s, list):
+        s = "\n".join(b.get("text", "") for b in s if isinstance(b, dict))
+    if not s:
+        s = next((m.get("content") for m in body.get("messages") or [] if m.get("role") == "system"), "")
+        if isinstance(s, list):
+            s = "\n".join(b.get("text", "") for b in s if isinstance(b, dict))
+    return s or ""
+
+
+async def step_prelude(step_id, model, user, prev, project):
+    """перед шагом: скан папки проекта (оценка контекста Диспетчером) + оценка задачи текущей моделью -> agent_steps"""
+    scan = None
+    if project:
+        c = SCANS.get(project)
+        if c and time.time() - c[0] < 600:
+            scan = c[1]
+        else:
+            try:
+                scan = await asyncio.wait_for(asyncio.to_thread(scan_project, project), 20)
+                SCANS[project] = (time.time(), scan)
+            except Exception:
+                scan = None
+    if scan:
+        s = STEPS.get(step_id) or {}
+        STEPS.update(step_id, project_files=scan["files"], project_tokens=scan["tokens"],
+                     ctx_score=ST.ctx_score((s.get("ctx_request") or 0) + scan["tokens"]))
+    if not (CFG.get("steps") or {}).get("triage", True):
+        return
+    j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, (CFG.get("steps") or {}).get("triage_timeout_s", 120))
+    STEPS.set_triage(step_id, j, model, ms, err)
+    publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
 
 
 async def running_model(state="ready"):
@@ -553,15 +652,109 @@ async def admin_ratings_summary(by: str = "agent,model,think,form", days: float 
     return {"by": keys, "total": len(rows), "groups": out}
 
 
+STEP_BRIEF = ("id", "turn", "types", "complexity", "user_preview", "user_score", "user_label", "user_complexity", "dur_s", "requests",
+              "rung_label_start", "rung_label_end", "model_end", "triage_err", "ts_start")
+
+
 @app.get("/admin/ladder")
 async def admin_ladder():
-    """ступени сессий для ЦУП: где каждая сессия на лестнице, что пробовали, какая следующая"""
+    """ступени сессий для ЦУП: где каждая сессия на лестнице, что пробовали, какая следующая, текущий шаг"""
     out = {}
     for s, st in ESC.st.items():
         lad = ESC.ladder(st["base"], st.get("aware", False)) if st.get("base") else []
+        step = STEPS.get(STEP_OF[s]) if s in STEP_OF else None
         out[s] = {"rung": st["rung"], "base": st["base"], "turn": st["turn"], "tried": st["tried"], "aware": st.get("aware", False),
-                  "ladder": lad, "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s)}
-    return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global")}
+                  "ladder": lad, "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
+                  "step": {k: step[k] for k in STEP_BRIEF} if step else None}
+    return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global"), "mode": SETTINGS["mode"], "perms": SETTINGS["perms"]}
+
+
+@app.get("/admin/settings")
+async def admin_settings_get():
+    return SETTINGS
+
+
+@app.post("/admin/settings")
+async def admin_settings(request: Request):
+    """{mode?: auto|manual, perms?: normal|bypass} — режимы для агентов (ЦУП → Управление); bypass читает и мост к Windows"""
+    j = await request.json()
+    if j.get("mode") not in (None, "auto", "manual") or j.get("perms") not in (None, "normal", "bypass"):
+        return JSONResponse({"error": "mode: auto|manual, perms: normal|bypass"}, status_code=400)
+    SETTINGS.update({k: j[k] for k in ("mode", "perms") if j.get(k)})
+    save_settings(); publish("settings", dict(SETTINGS))
+    return {"ok": True, **SETTINGS}
+
+
+def session_of(session=None, addr=None):
+    if session:
+        return session
+    return next((s for s, a in ADDR.items() if a == addr), None) if addr else None
+
+
+@app.post("/admin/rung")
+async def admin_rung(request: Request):
+    """ступень вручную: {session | addr, rung} — в режиме «вручную» так и только так меняется ступень (в авто — тоже можно)"""
+    j = await request.json()
+    s = session_of(j.get("session"), j.get("addr"))
+    if not s or s not in ESC.st:
+        return JSONResponse({"error": "сессия ещё не обращалась к моделям — ступень можно выбрать после первого запроса"}, status_code=404)
+    r = ESC.set_rung(s, j.get("rung", 0))
+    publish("rung", {"session": s, "rung": r})
+    return {"ok": True, "session": s, "rung": r, "label": rung_label(s, r)}
+
+
+@app.post("/admin/step/rate")
+async def admin_step_rate(request: Request):
+    """оценка шага человеком: {step_id | session | addr, score 1–7?, complexity 1–10?, note?}.
+    score: 7 Блестяще · 6 Отлично · 5 Хорошо · 4 Нормально · 3 Плохо · 2 Очень плохо · 1 Провал.
+    В авто ≤ 3 — неудача шага: ступень вверх (как «не справилась»); ≥ 4 — память провала сброшена. Вручную — только запись."""
+    j = await request.json()
+    s = session_of(j.get("session"), j.get("addr"))
+    sid = j.get("step_id") or (STEP_OF.get(s) if s else None)
+    step = STEPS.get(sid) if sid else None
+    if not step:
+        return JSONResponse({"error": "шага нет — агент ещё не обращался к моделям"}, status_code=404)
+    score, cx = j.get("score"), j.get("complexity")
+    if score is not None and score not in ST.SCORES or cx is not None and not (isinstance(cx, int) and 1 <= cx <= 10):
+        return JSONResponse({"error": "score 1–7, complexity 1–10"}, status_code=400)
+    STEPS.rate(sid, score, cx, j.get("note"))
+    effect = "записано"
+    s = s or step.get("session")
+    live = step["kind"] == "agent" and s and STEP_OF.get(s) == sid      # эскалация — только по текущему шагу
+    if score is not None and live and SETTINGS["mode"] == "auto" and not POL["passive"] and POL["escalation"] and s in ESC.st:
+        if score <= 3:
+            ESC.up(s, f"оценка человека: {ST.SCORES[score]}"); effect = f"ступень {ESC.state(s)['rung']}"
+        else:
+            ESC.state(s)["floor"] = (0, 0); effect = "записано, память провала сброшена"
+    if score is not None:      # и в общую таблицу оценок (совместимость: good/ok/bad)
+        JOURNAL.write_rating(dict(ts=time.time(), session=s, turn=step.get("turn"), verdict="bad" if score <= 3 else "ok" if score == 4 else "good",
+                                  note=f"{score} {ST.SCORES[score]}" + (f": {j['note']}" if j.get("note") else ""), effect=effect, policy=POL["name"],
+                                  agent=step.get("agent"), model=step.get("model_end") or step.get("model_start"), think=step.get("think_end"),
+                                  form=step.get("form_end"), rung_label=step.get("rung_label_end") or step.get("rung_label_start"),
+                                  turn_requests=step.get("requests"), turn_sec=step.get("dur_s"), turn_tokens_in=step.get("tokens_in"),
+                                  turn_tokens_out=step.get("tokens_out"), user_hash=step.get("user_hash"), user_preview=(step.get("user_preview") or "")[:300],
+                                  pinned=step.get("pinned")))
+    publish("step", {"id": sid, "score": score})
+    return {"ok": True, "step_id": sid, "effect": effect, "label": ST.SCORES.get(score)}
+
+
+@app.get("/admin/steps")
+async def admin_steps(session: str = "", addr: str = "", n: int = 100):
+    """шаги сессии (или цепочки адресов «Продолжить» через запятую) — новые сверху"""
+    addrs = [a for a in addr.split(",") if a]
+    sessions = {session} | {s for s, a in ADDR.items() if a in addrs}
+    return STEPS.list(sessions, addrs, min(n, 1000))
+
+
+@app.get("/admin/steps.csv")
+async def admin_steps_csv():
+    return Response(STEPS.csv(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=agent_steps.csv"})
+
+
+@app.get("/admin/steps/scales")
+async def admin_steps_scales():
+    """словарь шкал для ЦУП и анализа: типы, оси с якорями, оценки человека"""
+    return {"types": ST.TYPES, "complexity": ST.COMPLEXITY, "axes": ST.AXES, "scores": ST.SCORES}
 
 
 @app.post("/admin/pin")
@@ -644,7 +837,7 @@ async def admin_consult(request: Request):
              f"Что пробовали агенты: {'; '.join(tried or []) or 'нет данных'}.") if not ctx else "Что не получается у агента и как это исправить?"
     if not q:
         return JSONResponse({"error": "нужен question или session"}, status_code=400)
-    cid = CONS.add(s, project, q + (f"\n\n--- Контекст сессии агента ---\n{ctx}" if ctx else ""))
+    cid = CONS.add(s, project, q + (f"\n\n--- Контекст сессии агента ---\n{ctx}" if ctx else ""), parent_step=STEP_OF.get(s) if s else None)
     if t:
         CONS.attach(cid, C.render_transcript(t))
     publish("consult", {"id": cid, "status": "queued"})
@@ -718,6 +911,8 @@ async def admin_consult_get(cid: int):
     if not c:
         return JSONResponse({"error": "нет такой"}, status_code=404)
     c["text"] = open(c["report"], encoding="utf-8").read() if c.get("report") and os.path.exists(c["report"]) else None
+    sid = STEPS.by_consult(cid)                      # строка в таблице шагов — для оценки отчёта человеком
+    c["step"] = STEPS.get(sid) if sid else None
     return c
 
 
@@ -730,7 +925,7 @@ async def admin_consult_run(request: Request):
     cid = j.get("id") or CONS.next_queued()
     if not cid:
         return JSONResponse({"error": "очередь пуста"}, status_code=400)
-    task = asyncio.create_task(CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish, cid=cid))
+    task = asyncio.create_task(run_consult(cid))
     if j.get("wait"):           # для тестов
         await task
     return {"ok": True, "id": cid}
@@ -853,11 +1048,15 @@ async def proxy(full: str, request: Request):
             model, rule = PIN[key], f"закреплена за ходом ({PIN[key]})"
         PIN.setdefault(key, model)
     # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница (passive — только журнал)
-    esc_on = agent_turn and POL["escalation"] and not POL["passive"]
+    # режим «вручную» (ЦУП → Управление, только агенты): лестница остаётся (ступень выбирает человек), автоподъёма и escalate нет
+    manual = SETTINGS["mode"] == "manual" and agent_turn and not console
+    rec["mode"] = SETTINGS["mode"] if agent_turn and not console else None
+    ladder_on = agent_turn and POL["escalation"] and not POL["passive"]
+    esc_on = ladder_on and not manual
     done_on = agent_turn and not console and POL["done_check"] != "off" and not POL["passive"]
     pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
     if pin:
-        esc_on = False                                       # фиксация в ЦУП выключает лестницу этой сессии
+        esc_on = ladder_on = False                           # фиксация в ЦУП выключает лестницу этой сессии
     if esc_on and ESC.tool_enabled() and body.get("tools"):
         E.inject_tool(body, anthropic)
     raw_body = body                                          # после escalate, до ступени и формы агента
@@ -881,11 +1080,12 @@ async def proxy(full: str, request: Request):
         model, rule = spec["model"], f"фиксация в ЦУП ({pin['scope']})"
         rec["form"] = pin.get("agent") if aware else None
         rec.update(rung=None, esc_why="фиксация")
-    if esc_on:
+    if ladder_on:
         why = None
         ESC.state(rec["session"])["aware"] = aware
         if not rec.get("retry"):
-            _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0), E.last_call_hash(body))
+            _, why = ESC.step(rec["session"], rec["turn"], rec["turn_new"], model, rec.get("tool_errors", 0), rec.get("delta_tools", 0),
+                              E.last_call_hash(body), manual=manual)
         spec, _n = ESC.rung_spec(rec["session"], est)
         st = ESC.state(rec["session"])
         rec.update(rung=st["rung"], esc_why=why)
@@ -925,8 +1125,29 @@ async def proxy(full: str, request: Request):
                                                    "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn")})
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
+    # ---- шаг агента (01.10): новый ход человека = новый шаг; перед работой текущая модель оценивает задачу (типы, сложность, оси)
+    pre = None
+    if agent_turn and not console and not rec.get("service"):
+        s_ = rec.get("session")
+        if (rec.get("turn_new") and not rec.get("retry")) or s_ not in STEP_OF:
+            info = dict(addr=f"{agent}:{sid}" if sid else None, mode=SETTINGS["mode"], perms=SETTINGS["perms"], policy=POL["name"],
+                        pinned=int(bool(pin)), pin_scope=(pin or {}).get("scope"), pin_model=(pin or {}).get("model"),
+                        pin_think=int(bool((pin or {}).get("think"))) if pin else None, pin_form=(pin or {}).get("agent"),
+                        model_start=model, think_start=rec["think"], form_start=rec.get("form"), rung_start=rec.get("rung"),
+                        rung_label_start=rung_label(s_, rec.get("rung")) if rec.get("rung") is not None else ("фиксация" if pin else None),
+                        route_why=rule[:300], user_chars=len(u))
+            cwd = SH.find_cwd(sys_text(body))
+            if cwd and os.path.isdir(cwd):
+                info["project"] = cwd
+            STEP_OF[s_] = STEPS.open(rec, info)
+            # оценивает уже загруженная модель (ничего не перезагружаем ради оценки; до переключения — без «туда-обратно»);
+            # не загружено ничего подходящего (пусто, монстр, без цензуры) — модель шага: её всё равно грузить
+            rp = PROFILES.get(running or "", {})
+            tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
+            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body), info.get("project")))
+        rec["step_id"] = STEP_OF.get(s_)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)
-    tri_model = TRI.should(rec, running, model)
+    tri_model = TRI.should(rec, running, model) if not pre else None    # шаг агента уже оценивается — старая B3 не нужна
     if tri_model:
         async def _triage(sess=rec["session"], turn=rec["turn"], uh=rec["user_hash"], text=u, est_=est, m=tri_model):
             j, ms, err = await TRI.rate(CLIENT, UP, m, text, est_)
@@ -936,6 +1157,22 @@ async def proxy(full: str, request: Request):
     t0 = time.monotonic()   # грабля §17.16: только монотонные часы
     url = UP + up_path + q
     held = [model]          # модель, под которую сейчас взята очередь (при эскалации меняется)
+
+    async def wait_pre():
+        """оценка задачи — до запроса агента (очередь модели уже наша); кэш агента переживает её (--cache-ram)"""
+        if pre:
+            try:
+                await pre
+            except Exception:
+                pass
+
+    async def ka_pre():
+        """то же для потока: заголовки ушли, пока идёт оценка — keep-alive-комментарии SSE"""
+        while pre and not pre.done():
+            done, _ = await asyncio.wait({pre}, timeout=KA)
+            if not done:
+                rec["keepalives"] += 1
+                yield b": keep-alive (FUJION: task triage)\n\n"
 
     async def switch_model(new):
         if new != held[0]:
@@ -993,6 +1230,7 @@ async def proxy(full: str, request: Request):
         if not body.get("stream"):
             cur, hops = body, 0
             try:
+                await wait_pre()
                 while True:
                     await switch_model(cur["model"])
                     try:
@@ -1017,6 +1255,8 @@ async def proxy(full: str, request: Request):
         async def gen_esc():
             cur, hops, status = body, 0, None
             try:
+                async for k in ka_pre():
+                    yield k
                 while True:
                     await switch_model(cur["model"])
                     qu: asyncio.Queue = asyncio.Queue()
@@ -1072,6 +1312,7 @@ async def proxy(full: str, request: Request):
 
     if not body.get("stream"):
         try:
+            await wait_pre()
             r = await CLIENT.post(url, content=data, headers=hdrs)
         except Exception as e:
             rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
@@ -1100,9 +1341,11 @@ async def proxy(full: str, request: Request):
             finally:
                 await qu.put(("end", None))
 
-        task = asyncio.create_task(pump())
-        tail, buf, status = b"\n\n", b"", None
+        task, tail, buf, status = None, b"\n\n", b"", None
         try:
+            async for k in ka_pre():          # оценка задачи — до запроса агента
+                yield k
+            task = asyncio.create_task(pump())
             while True:
                 try:
                     kind, val = await asyncio.wait_for(qu.get(), timeout=KA)
@@ -1135,7 +1378,8 @@ async def proxy(full: str, request: Request):
                         yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode()
                     break
         finally:
-            task.cancel()
+            if task:
+                task.cancel()
             await GUARD.release(model)
             rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
 

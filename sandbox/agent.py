@@ -5,7 +5,8 @@
   Модели — через Диспетчер /a/<агент>/<id>/v1 (если он запущен), иначе напрямую llama-swap; free-* агентам не показываются.
 agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|--slim|--core] [--rid ID] [--resume]
   --rid — id запуска (задаёт ЦУП); --resume — продолжить последнюю сессию агента в этом проекте
-  --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта"""
+  --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта
+  --bypass — агент без своих вопросов о разрешениях; rm/unlink в песочнице переносят в корзину проекта (.fujion-trash)"""
 import json, os, secrets, subprocess, sys, urllib.request
 
 sys.path.insert(0, "/home/phoenix/fujion/config")
@@ -128,7 +129,10 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
         env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL="omni-q6", ANTHROPIC_SMALL_FAST_MODEL="omni-q6",
                    ANTHROPIC_DEFAULT_HAIKU_MODEL="omni-q6", ANTHROPIC_DEFAULT_SONNET_MODEL="omni-q6", ANTHROPIC_DEFAULT_OPUS_MODEL="omni-q6",
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072")
-    bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent"]
+    bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+          # 01.10: без этого агент запускал cmd.exe / reg.exe напрямую (WSL interop) — в обход моста и подтверждений ЦУП.
+          # Сокеты interop живут в /run/WSL: пустая tmpfs поверх — Windows-программы из песочницы не запускаются, Windows — только мостом.
+          "--tmpfs", "/run/WSL"]
     for p in RW_ALWAYS + [project] + STATE[agent] + [cfgdir]:
         if os.path.exists(p):
             bw += ["--bind", p, p]
@@ -143,6 +147,23 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     for k, v in env.items():
         bw += ["--setenv", k, v]
     return bw + ["--"] + inner
+
+
+# режим bypass (01.10, ЦУП → Управление): агент не спрашивает разрешений сам; удаление rm/unlink — в корзину проекта
+# (trash_rm.py поверх бинарников), Windows — мост решает сам по правилам (bridge/policy.py: реестр и система — отказ)
+BYPASS_ARGS = {"claude": ["--permission-mode", "bypassPermissions"], "kimi": ["--auto"], "hermes": ["--yolo"]}
+TRASH_RM = f"{HOME}/fujion/sandbox/trash_rm.py"
+
+
+def apply_bypass(agent, cfgdir):
+    """-> (доп. аргументы, доп. накрытия)"""
+    if agent == "claude":
+        CMD["claude"] = [x for x in CMD["claude"] if x not in ("--permission-mode", "acceptEdits")]
+    if agent == "opencode":
+        f = f"{cfgdir}/opencode.json"; c = json.load(open(f))
+        c["permission"] = {"external_directory": "allow", "doom_loop": "allow"}
+        json.dump(c, open(f, "w"))
+    return BYPASS_ARGS.get(agent, []), [(TRASH_RM, "/usr/bin/rm"), (TRASH_RM, "/usr/bin/unlink")]
 
 
 # продолжить последнюю сессию агента в этом проекте (01.10, ЦУП «Продолжить»); hermes — флаг до подкоманды chat
@@ -179,6 +200,11 @@ def main():
     if win:
         a2, o2, e2 = add_bridge(agent, cfgdir, rid)
         args, over, xenv = args + a2, list(over) + o2, dict(xenv, **e2)
+    bypass = "--bypass" in sys.argv
+    if bypass:
+        a3, o3 = apply_bypass(agent, cfgdir)
+        args, over = args + a3, list(over) + o3
+    xenv = dict(xenv, FUJION_PROJECT=project)
     if "--check" in sys.argv:
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
                  f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
@@ -186,6 +212,7 @@ def main():
                  "echo \"пишу Claude Code/_outside: $(touch '/mnt/e/Documents/Claude Code/_outside/.probe' 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
                  "echo \"пишу F:/Pictures: $(touch /mnt/f/Pictures/.probe && echo да && rm -f /mnt/f/Pictures/.probe || echo НЕТ)\"; "
                  "echo \"интернет: $(curl -s -m 8 -o /dev/null -w %{http_code} https://pypi.org/simple/ || echo нет)\"; "
+                 "echo \"Windows напрямую (cmd.exe): $(/mnt/c/Windows/System32/cmd.exe /c ver 2>/dev/null | grep -q Windows && echo ДА-ПЛОХО || echo нет — только мостом)\"; "
                  "echo \"процессы видны: $(ls /proc | grep -c '^[0-9]')\"")
         subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
@@ -193,7 +220,9 @@ def main():
     print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level} · запуск {rid}"
           + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
-          + (" · мост к Windows: команды ждут «Разрешить» в ЦУП" if win and agent != "prime" else ""))
+          + (" · мост к Windows: " + ("BYPASS — обычные команды без вопроса, удаление спросит, реестр и система запрещены" if bypass
+                                       else "команды ждут «Разрешить» в ЦУП") if win and agent != "prime" else "")
+          + (" · BYPASS: агент не спрашивает разрешений, rm/unlink → корзина проекта .fujion-trash" if bypass else ""))
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 

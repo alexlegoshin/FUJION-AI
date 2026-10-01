@@ -8,6 +8,8 @@ LOCK = threading.Lock()
 db = sqlite3.connect(DB, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, project TEXT, created REAL, updated REAL, messages TEXT, hidden INTEGER DEFAULT 0)")
 db.execute("CREATE TABLE IF NOT EXISTS launches (rid TEXT PRIMARY KEY, agent TEXT, project TEXT, profile TEXT, pin TEXT, created REAL, parent TEXT, hidden INTEGER DEFAULT 0)")
+if "perms" not in {r[1] for r in db.execute("PRAGMA table_info(launches)")}:
+    db.execute("ALTER TABLE launches ADD COLUMN perms TEXT")       # 01.10: normal | bypass — с каким режимом запущен
 db.commit()
 
 
@@ -47,17 +49,18 @@ def hide_chat(cid):
 
 
 # ---------------- агенты
-def add_launch(rid, agent, project, profile, pin=None, parent=None):
+def add_launch(rid, agent, project, profile, pin=None, parent=None, perms=None):
     with LOCK:
-        db.execute("INSERT INTO launches (rid, agent, project, profile, pin, created, parent) VALUES (?,?,?,?,?,?,?)",
-                   (rid, agent, project, profile, json.dumps(pin) if pin else None, time.time(), parent))
+        db.execute("INSERT INTO launches (rid, agent, project, profile, pin, created, parent, perms) VALUES (?,?,?,?,?,?,?,?)",
+                   (rid, agent, project, profile, json.dumps(pin) if pin else None, time.time(), parent, perms))
         db.commit()
 
 
 def launches(n=60):
     with LOCK:
-        rows = db.execute("SELECT rid, agent, project, profile, pin, created, parent FROM launches WHERE hidden=0 ORDER BY created DESC LIMIT ?", (n,)).fetchall()
-    return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6]} for r in rows]
+        rows = db.execute("SELECT rid, agent, project, profile, pin, created, parent, perms FROM launches WHERE hidden=0 ORDER BY created DESC LIMIT ?", (n,)).fetchall()
+    return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6],
+             "perms": r[7]} for r in rows]
 
 
 def launch(rid, hidden=False):
