@@ -156,7 +156,8 @@ def open_terminal(agent, project, rid, profile="auto", resume=False):
     flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "")
     title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "")
     cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", title, "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
-           "-u", "phoenix", "--", "bash", "-lc", f"cup agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
+           # python3 …/cup.py, а не `cup`: правка через \\wsl.localhost сбрасывает флаг исполнения (01.10 «Permission denied»)
+           "-u", "phoenix", "--", "bash", "-lc", f"python3 ~/fujion/cup/cup.py agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
     subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
