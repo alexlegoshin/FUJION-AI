@@ -277,11 +277,11 @@ def last_user(body):
     return ""
 
 
-async def running_model():
+async def running_model(state="ready"):
     try:
         r = await CLIENT.get(UP + "/running", timeout=3)
         for m in r.json().get("running", []):
-            if m.get("state", "ready") == "ready":
+            if m.get("state", "ready") == state:
                 return m.get("model")
     except Exception:
         pass
@@ -548,7 +548,10 @@ async def admin_estimate(request: Request):
     if j.get("rid"):
         HINTS[f"{agent}:{j['rid']}"] = {"model": model, "ts": time.time(), "need": need}
     loading = False
-    if j.get("preload") and model != await running_model():
+    # 01.10: предзагрузка не перебивает чужую загрузку (иначе llama-swap рвёт её: «starting gen failed: aborted»)
+    # и не выгоняет тяжёлую модель, которую загрузили руками (gen / monster) — её сменит только сам запрос
+    cur = await running_model()
+    if j.get("preload") and model != cur and not await running_model("starting") and cur not in ("gen", "monster"):
         ok, free = GUARD.fits(model, await running_model())
         if ok:
             async def _pre(m=model):

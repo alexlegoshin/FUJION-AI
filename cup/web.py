@@ -71,7 +71,9 @@ async def load(request: Request):
     if m not in ids:
         return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
     t0 = time.time()
-    await asyncio.to_thread(cup.load, m)
+    err = await asyncio.to_thread(cup.load, m)
+    if err:
+        return JSONResponse({"error": f"{err} — загрузку перебил другой запрос или выгрузка, попробуй ещё раз"}, status_code=502)
     return {"ok": True, "model": m, "sec": round(time.time() - t0)}
 
 

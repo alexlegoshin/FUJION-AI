@@ -514,7 +514,7 @@ $("g-pm").innerHTML = '<option value="">модель: по лестнице</opt
 async function manage(){
   const [m, st, L, b] = await Promise.all([j("/api/models"), j("/api/d/state"), j("/api/d/ladder"), j("/api/bridge")]);
   if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>
-    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : `<button data-load="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
+    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : x.loading ? '<span class="pill p-warn">загружается…</span>' : `<button data-load="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
   const gp = L && L.global_pin;
   $("g-pinstate").textContent = gp ? `сейчас: ${rungLabel(gp)}` : "сейчас нет — у каждой сессии своя лестница";
   if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
@@ -529,7 +529,7 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-load]"); if(!b) return;
   if(b.dataset.load === "monster" && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Windows останется ~4 ГБ"; return; }
   b.disabled = true; b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.load} — до 4 минут`);
-  const r = await post("/api/load", {model: b.dataset.load}); toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : "Не вышло загрузить"); manage(); status();
+  const r = await post("/api/load", {model: b.dataset.load}); toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : `Не вышло загрузить${r && r.error ? ": " + r.error : ""}`); manage(); status();
 });
 $("g-unload").onclick = async () => { await post("/api/unload"); toast("Модели выгружены"); manage(); };
 $("g-pin").onclick = async () => {

@@ -43,9 +43,9 @@ def line(state, name, text):
     print(f"  {C[state]}{mark}{C['0']} {name:<16} {text}")
 
 
-def running():
+def running(state="ready"):
     j = get(SWAP + "/running")
-    return [m.get("model") for m in (j or {}).get("running", []) if m.get("state", "ready") == "ready"] if j else None
+    return [m.get("model") for m in (j or {}).get("running", []) if m.get("state", "ready") == state] if j else None
 
 
 _STATUS_LOCK = __import__("threading").Lock()
@@ -66,8 +66,8 @@ def collect_status():
 def models_data():
     import yaml
     cfg = yaml.safe_load(open(f"{HOME}/fujion/models/llama-swap.yaml"))
-    r = running() or []
-    return [{"id": k, "name": v.get("name", ""), "loaded": k in r, "ttl": v.get("ttl")} for k, v in cfg["models"].items()]
+    r, s = running() or [], running("starting") or []
+    return [{"id": k, "name": v.get("name", ""), "loaded": k in r, "loading": k in s, "ttl": v.get("ttl")} for k, v in cfg["models"].items()]
 
 
 def bench_data(name=None):
@@ -105,8 +105,9 @@ def status(header=True):
     mnt = sh("findmnt -n -o SIZE,USED /mnt/models")
     line("ok" if mnt else "bad", "диск моделей", f"/mnt/models {mnt}" if mnt else "НЕ подключён → models-up")
     act = sh("systemctl is-active llama-swap")
-    r = running()
-    line("ok" if act == "active" else "bad", "llama-swap", f"{act}, загружена: {', '.join(r) if r else '—'}" if act == "active" else act)
+    r, s = running(), running("starting")
+    txt = f"{act}, загружена: {', '.join(r) if r else '—'}" + (f", загружается: {', '.join(s)}…" if s else "")
+    line(("warn" if s else "ok") if act == "active" else "bad", "llama-swap", txt if act == "active" else act)
     d = get(DISP + "/admin/state")
     if d:
         line("warn" if d.get("yielding_to_windows") else "ok", "Диспетчер", ":8090" + (" — УСТУПИЛ WINDOWS" if d.get("yielding_to_windows") else "")
@@ -178,8 +179,11 @@ def load(p):
     try:
         urllib.request.urlopen(urllib.request.Request(SWAP + "/v1/chat/completions", body, {"Content-Type": "application/json"}), timeout=900).read()
         print(f"{p} загружена за {time.time() - t:.0f} с")
+        return None
     except Exception as e:
+        # 500 «aborted» = загрузку перебил другой запрос (другая модель / выгрузка)
         print(f"не вышло: {e}")
+        return str(e)
 
 
 def bench(name=None):
