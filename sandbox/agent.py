@@ -57,6 +57,46 @@ def configs(cfgdir, url, default="omni-q6"):
               open(f"{cfgdir}/prime.json", "w"))
 
 
+BRIDGE = "http://127.0.0.1:7010"
+MCP_BRIDGE = f"{HOME}/fujion/bridge/mcp_bridge.py"
+
+
+def bridge_up():
+    try:
+        urllib.request.urlopen(f"{BRIDGE}/pending", timeout=2)
+        return True
+    except Exception:
+        return False
+
+
+def add_bridge(agent, cfgdir, rid):
+    """мост к Windows (решение Алексея 01.10): MCP-сервер bridge/mcp_bridge.py в конфиг агента. Каждая команда ждёт
+    «Разрешить» в ЦУП (до 10 мин). -> (доп. аргументы, доп. накрытия, доп. окружение). prime — пока нет (свой MCP-слой)."""
+    env = {"FUJION_AGENT": agent, "FUJION_SESSION": rid}
+    if agent == "opencode":
+        f = f"{cfgdir}/opencode.json"; c = json.load(open(f))
+        c["mcp"] = {"bridge": {"type": "local", "command": ["python3", MCP_BRIDGE], "environment": env, "enabled": True, "timeout": 15000}}
+        json.dump(c, open(f, "w"))
+        return [], [], {}
+    if agent == "claude":
+        f = f"{cfgdir}/mcp.json"
+        json.dump({"mcpServers": {"bridge": {"command": "python3", "args": [MCP_BRIDGE], "env": env}}}, open(f, "w"))
+        return ["--mcp-config", f], [], {"MCP_TOOL_TIMEOUT": "660000"}
+    if agent == "kimi":
+        f = f"{cfgdir}/kimi-mcp.json"
+        json.dump({"mcpServers": {"bridge": {"command": "python3", "args": [MCP_BRIDGE], "env": env}}}, open(f, "w"))
+        dst = f"{HOME}/.kimi-code/mcp.json"
+        if not os.path.exists(dst):
+            open(dst, "w").write("{}")
+        return [], [(f, dst)], {}
+    if agent == "hermes":
+        open(f"{cfgdir}/hermes.yaml", "a").write(
+            f'mcp_servers:\n  bridge:\n    command: python3\n    args: ["{MCP_BRIDGE}"]\n    timeout: 660\n'
+            f'    env:\n      FUJION_AGENT: "{agent}"\n      FUJION_SESSION: "{rid}"\n')
+        return [], [], {}
+    return [], [], {}
+
+
 def apply_slim(agent, cfgdir, level="slim"):
     """профиль slim/core поверх конфигов -> (доп. аргументы, доп. накрытия)"""
     p = slim.profile(agent, cfgdir, level)
@@ -121,6 +161,10 @@ def main():
             print(f"оценка: ~{e['need_tokens'] // 1000}K токенов ({p.get('files', 0)} файлов проекта) → {e['model']} — {e['why']}"
                   + (" · загружается" if e.get("preloading") else ""))
     args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level)
+    win = bridge_up() and "--no-bridge" not in sys.argv
+    if win:
+        a2, o2, e2 = add_bridge(agent, cfgdir, rid)
+        args, over, xenv = args + a2, list(over) + o2, dict(xenv, **e2)
     if "--check" in sys.argv:
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
                  f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
@@ -133,7 +177,8 @@ def main():
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
     print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level}"
-          + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else ""))
+          + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
+          + (" · мост к Windows: команды ждут «Разрешить» в ЦУП" if win and agent != "prime" else ""))
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 

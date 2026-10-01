@@ -46,6 +46,10 @@ def _tool_name(t):
     return t.get("name") or (t.get("function") or {}).get("name")
 
 
+# мост к Windows (MCP bridge) — на всех ступенях: имена у агентов разные (bridge_win_cmd, mcp__bridge__win_cmd, mcp_bridge_win_cmd…)
+BRIDGE_TOOL = re.compile(r"(^|_)(win_cmd|job_start|job_status|job_stop)$")
+
+
 def _new_system(agent, level, old):
     if level == "core":
         cwd = find_cwd(old)
@@ -60,7 +64,7 @@ def shape(body, agent, anthropic, level, keep=()):
     b = json.loads(json.dumps(body))
     allowed = set(slim.BASE_TOOLS[agent]) | set(keep)
     if b.get("tools"):
-        b["tools"] = [t for t in b["tools"] if _tool_name(t) in allowed]
+        b["tools"] = [t for t in b["tools"] if _tool_name(t) in allowed or BRIDGE_TOOL.search(_tool_name(t) or "")]
     if anthropic:
         b["system"] = _new_system(agent, level, b.get("system") if isinstance(b.get("system"), str) else "")
     else:

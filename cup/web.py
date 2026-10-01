@@ -19,8 +19,9 @@ async def index():
 
 @app.get("/work")
 async def work():
-    """консоль, сессии агентов, консультант, модели, стенд, журнал (01.10: вынесено с главной — там только состояние)"""
-    return FileResponse(os.path.join(HERE, "static", "work.html"), headers={"Cache-Control": "no-store"})
+    """01.10: пульт снова одностраничный — старый адрес ведёт на главную"""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/")
 
 
 @app.get("/api/status")
@@ -29,7 +30,7 @@ async def status():
     if not v or time.time() - t > 8:                       # powershell из WSL медленный — не чаще раза в 8 с
         v = await asyncio.to_thread(cup.collect_status)
         _cache["status"] = (time.time(), v)
-    return {"ts": time.time(), "items": v}
+    return {"ts": time.time(), "items": [i for i in v if i.get("name") not in ("стенд", "счётчик стенда")]}   # стенд — инструмент разработки, не пульта
 
 
 @app.get("/api/models")
@@ -163,6 +164,52 @@ async def agent_start(request: Request):
         return {"ok": True, "agent": a, "project": p}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+import media  # noqa: E402  (фото и видео: ComfyUI)
+
+
+@app.get("/api/media")
+async def media_state():
+    return {"running": await asyncio.to_thread(media.running), "kinds": media.KINDS}
+
+
+@app.post("/api/media/start")
+async def media_start():
+    return {"state": await asyncio.to_thread(media.start)}
+
+
+@app.post("/api/media/stop")
+async def media_stop():
+    return {"state": await asyncio.to_thread(media.stop)}
+
+
+@app.post("/api/media/gen")
+async def media_gen(request: Request):
+    j = await request.json()
+    if j.get("kind") not in media.KINDS or not (j.get("prompt") or "").strip():
+        return JSONResponse({"error": "нужны вид и описание"}, status_code=400)
+    if not await asyncio.to_thread(media.running):
+        return JSONResponse({"error": "ComfyUI не запущен — нажми «Запустить»"}, status_code=409)
+    try:
+        return {"id": await asyncio.to_thread(media.submit, j["kind"], j["prompt"].strip())}
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:300]}, status_code=500)
+
+
+@app.get("/api/media/job/{pid}")
+async def media_job(pid: str):
+    try:
+        return await asyncio.to_thread(media.job, pid)
+    except Exception as e:
+        return {"state": "error", "error": str(e)[:300]}
+
+
+@app.get("/api/media/file")
+async def media_file(path: str):
+    if not media.allowed_file(path):
+        return JSONResponse({"error": "нет такого файла"}, status_code=404)
+    return FileResponse(path)
 
 
 @app.get("/api/events")
