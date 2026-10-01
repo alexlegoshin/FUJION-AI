@@ -178,6 +178,26 @@ class Live(unittest.TestCase):
         self.assertEqual(j["policy"], "fujion")
 
 
+class TurnsClaude(unittest.TestCase):
+    """01.10: claude-code кладёт <system-reminder> и tool_result от имени пользователя — это не новый ход"""
+    def test_reminders_and_tool_results_are_not_turns(self):
+        from sessions import Sessions
+        S = Sessions({})
+        u = {"role": "user", "content": [{"type": "text", "text": "почини баг"}, {"type": "text", "text": "<system-reminder>\nдата\n</system-reminder>"}]}
+        a1 = {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}
+        r1 = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "a.py"},
+                                          {"type": "text", "text": "<system-reminder>\nTodo пуст\n</system-reminder>"}]}
+        a2 = {"role": "assistant", "content": [{"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "a.py"}}]}
+        r2 = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "x=1"},
+                                          {"type": "text", "text": "<system-reminder>\nдругое напоминание\n</system-reminder>"}]}
+        t = [S.classify({"messages": m, "tools": [1]}, {}, "agent", "claude", "s1")["turn"]
+             for m in ([u], [u, a1, r1], [u, a1, r1, a2, r2])]
+        self.assertEqual(t, [1, 1, 1])
+        t4 = S.classify({"messages": [u, a1, r1, a2, r2, {"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь тесты"}], "tools": [1]},
+                        {}, "agent", "claude", "s1")["turn"]
+        self.assertEqual(t4, 2)
+
+
 class JailTest(unittest.TestCase):
     def test_escape_blocked(self):
         d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "src")); open(os.path.join(d, "src", "a.txt"), "w").write("hello\nworld\n")

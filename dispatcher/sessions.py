@@ -35,14 +35,26 @@ def system_text(body):
     return s.strip()
 
 
-def is_user_msg(m):
-    """настоящее сообщение пользователя: role=user и не состоит только из результатов инструментов (Anthropic)"""
-    if m.get("role") != "user":
-        return False
+REMINDER = re.compile(r"<system-reminder>.*?(</system-reminder>|$)", re.S)
+
+
+def user_text(m):
+    """текст, написанный человеком: только текстовые блоки, без результатов инструментов и без служебных
+    <system-reminder> (01.10: claude-code кладёт их от имени пользователя в каждый запрос, вместе с tool_result —
+    Диспетчер считал это новым ходом: 140 «ходов» за сессию, счётчики неудач обнулялись каждый запрос)"""
     c = m.get("content")
-    if isinstance(c, list) and c and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
-        return False
-    return True
+    if isinstance(c, str):
+        parts = [c]
+    elif isinstance(c, list):
+        parts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
+    else:
+        parts = []
+    return "\n".join(REMINDER.sub("", p) for p in parts).strip()
+
+
+def is_user_msg(m):
+    """настоящее сообщение пользователя: role=user и есть текст человека (не только tool_result / system-reminder)"""
+    return m.get("role") == "user" and bool(user_text(m))
 
 
 def tool_results(msgs):
@@ -81,7 +93,7 @@ class Sessions:
         if not sid and sid_addr:
             sid, how = sid_addr, "адрес"
         if not sid:
-            first_user = next((text_of(m.get("content")) for m in msgs if is_user_msg(m)), "")
+            first_user = next((user_text(m) for m in msgs if is_user_msg(m)), "")
             sid, how = "fp:" + h(hl.get("user-agent", "") + sys_t[:2048] + first_user[:2048]), "отпечаток"
         sid = f"{agent or client}:{sid}"
         parent = next((hl[x.lower()] for x in ad.get("parent_headers", []) if hl.get(x.lower())), None)
@@ -97,7 +109,7 @@ class Sessions:
         u = ""
         for m in reversed(msgs):
             if is_user_msg(m):
-                t = text_of(m.get("content"))
+                t = user_text(m)
                 if any(c in t for c in cont):
                     continue
                 u = t

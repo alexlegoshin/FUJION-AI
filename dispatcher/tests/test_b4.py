@@ -51,13 +51,15 @@ class B4(unittest.TestCase):
 
     def test_yield_to_windows(self):
         httpx.post(U + "/a/opencode/q/v1/chat/completions", json={"model": "omni-q6", "messages": [{"role": "user", "content": "load"}]}, timeout=30)
-        st = self.mem(win_free_gb=2.5, vram_used_mib=11200)
+        # пороги 01.10: уступать < 2 ГБ, вернуться ≥ 3 ГБ (было 4/6 — мёртвая петля при полной WSL)
+        self.assertFalse(self.mem(win_free_gb=4.5, vram_used_mib=500)["yielding"])  # полная WSL, у Windows ~4.5 — норма
+        st = self.mem(win_free_gb=1.5, vram_used_mib=11200)
         self.assertTrue(st["yielding"])
         ev = httpx.get(f"http://127.0.0.1:{FP}/_events").json()
         self.assertEqual(ev[-1][0], "unload")                                # модель выгружена
         self.assertIn("уступил Windows", self.content(self.ask()))
-        self.assertTrue(self.mem(win_free_gb=5, vram_used_mib=500)["yielding"])   # гистерезис: 5 < 6 — ещё уступаем
-        self.assertFalse(self.mem(win_free_gb=7, vram_used_mib=500)["yielding"])
+        self.assertTrue(self.mem(win_free_gb=2.5, vram_used_mib=500)["yielding"])   # гистерезис: 2.5 < 3 — ещё уступаем
+        self.assertFalse(self.mem(win_free_gb=3.5, vram_used_mib=500)["yielding"])
         self.assertEqual(self.content(self.ask()), "ok")
 
     def test_fits_fallback_and_refuse(self):

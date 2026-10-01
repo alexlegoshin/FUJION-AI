@@ -253,10 +253,11 @@ def est_tokens(body):
 
 
 def last_user(body):
+    """последнее сообщение человека (без tool_result и служебных <system-reminder>) — для журнала и оценок"""
+    import sessions as _S
     for m in reversed(body.get("messages") or []):
-        if m.get("role") == "user":
-            c = m.get("content")
-            return c if isinstance(c, str) else " ".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+        if _S.is_user_msg(m):
+            return _S.user_text(m)
     return ""
 
 

@@ -23,8 +23,10 @@ guard:
   relief_flag: /mnt/c/ProgramData/FUJION/guard_relief.flag
   relief_fresh_s: 300
   poll_s: 10
-  win_free_min_gb: 4          # Windows свободно меньше -> выгружаем модель, «уступил Windows»
-  win_free_resume_gb: 6       # гистерезис: вернёмся, когда свободно ≥ 6
+  # 01.10: было 4/6 — мёртвая петля: WSL ограничена 23.5 ГБ из 32, при полной WSL (генералист) у Windows ~4–5 ГБ свободно —
+  # это норма, а не нехватка; Диспетчер застревал между порогами и отвечал «СТОП» на всё (журнал 12:40–12:41).
+  win_free_min_gb: 2          # Windows свободно меньше -> выгружаем модель, «уступил Windows»
+  win_free_resume_gb: 3       # гистерезис: вернёмся, когда свободно ≥ 3
   # ДО выгрузки — сбросить кэш страниц WSL (узкое sudo-правило, wsl/system/fujion-dropcache): кэш модели с D:
   # съедает RAM Windows (30.09 при сетке свободно 4.7 ГБ; после сброса 6.6)
   drop_cache_cmd: sudo -n /usr/local/sbin/fujion-dropcache

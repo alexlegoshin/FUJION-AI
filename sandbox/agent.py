@@ -18,7 +18,10 @@ MODELS = {"auto": 131072, "omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 1638
 STATE = {"opencode": [f"{HOME}/.local/share/opencode", f"{HOME}/.cache/opencode", f"{HOME}/.local/state/opencode", f"{HOME}/.config/opencode"],
          "hermes": [f"{HOME}/.hermes"], "kimi": [f"{HOME}/.kimi-code"], "prime": [f"{HOME}/.prime"], "claude": [f"{HOME}/.claude", f"{HOME}/.claude.json"]}
 CMD = {"opencode": ["opencode"], "hermes": [f"{HOME}/fujion/agents/hermes-agent/.venv/bin/hermes", "chat"], "kimi": [f"{HOME}/.kimi-code/bin/kimi"],
-       "prime": ["prime-agent", "--provider", "fujion"], "claude": ["claude"]}
+       "prime": ["prime-agent", "--provider", "fujion"],
+       # 01.10: «auto»-режим claude-code проверяет команды облачным классификатором Anthropic — локально его нет, он блокирует Bash
+       # («Auto mode could not evaluate this action»). acceptEdits: правки сам, команды спрашивает в терминале.
+       "claude": ["claude", "--permission-mode", "acceptEdits"]}
 
 
 DISP = "http://127.0.0.1:8090"
