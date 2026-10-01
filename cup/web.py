@@ -17,6 +17,12 @@ async def index():
     return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-store"})
 
 
+@app.get("/work")
+async def work():
+    """консоль, сессии агентов, консультант, модели, стенд, журнал (01.10: вынесено с главной — там только состояние)"""
+    return FileResponse(os.path.join(HERE, "static", "work.html"), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/status")
 async def status():
     t, v = _cache["status"]

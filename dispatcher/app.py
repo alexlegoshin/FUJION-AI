@@ -29,7 +29,9 @@ class Journal:
             # B5: эскалация
             "delta_tools", "rung", "esc_why", "esc_early", "hops",
             # 01.10: политика и проверка «готово»
-            "policy", "done_state", "done_rejects"]
+            "policy", "done_state", "done_rejects",
+            # 01.10: рассуждение и форма агента запроса (для агрегации оценок)
+            "think", "form"]
 
     def __init__(self, path):
         self.lock = threading.Lock()
@@ -58,19 +60,36 @@ class Journal:
             self.db.execute("INSERT INTO advice (ts, session, turn, model, difficulty, context, reasoning, type, ms, error, user_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)", row)
             self.db.commit()
 
-    def write_rating(self, row):
-        """оценки ходов человеком (кнопки ЦУП): ts, сессия, ход, good|ok|bad, заметка, ступень до, действие, политика"""
+    # оценки ходов человеком (кнопки ЦУП) — НИКОГДА не удаляются (данные для статистики: что на какой связке справляется)
+    RCOLS = ["ts", "session", "turn", "verdict", "note", "rung_before", "effect", "policy",
+             # 01.10: на чём был оценённый ответ — для агрегации
+             "agent", "model", "think", "form", "base", "rung_label", "turn_requests", "turn_sec", "turn_tokens_in", "turn_tokens_out",
+             "user_hash", "user_preview", "pinned"]
+
+    def _ratings_table(self):
+        self.db.execute("CREATE TABLE IF NOT EXISTS ratings (id INTEGER PRIMARY KEY, ts, session, turn, verdict, note, rung_before, effect, policy)")
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(ratings)")}
+        for c in self.RCOLS:
+            if c not in have:
+                self.db.execute(f"ALTER TABLE ratings ADD COLUMN {c}")
+
+    def write_rating(self, rec):
         with self.lock:
-            self.db.execute("CREATE TABLE IF NOT EXISTS ratings (id INTEGER PRIMARY KEY, ts, session, turn, verdict, note, rung_before, effect, policy)")
-            self.db.execute("INSERT INTO ratings (ts, session, turn, verdict, note, rung_before, effect, policy) VALUES (?,?,?,?,?,?,?,?)", row)
+            self._ratings_table()
+            self.db.execute(f"INSERT INTO ratings ({', '.join(self.RCOLS)}) VALUES ({', '.join('?' * len(self.RCOLS))})", [rec.get(c) for c in self.RCOLS])
             self.db.commit()
 
     def ratings(self, n=100):
         with self.lock:
-            self.db.execute("CREATE TABLE IF NOT EXISTS ratings (id INTEGER PRIMARY KEY, ts, session, turn, verdict, note, rung_before, effect, policy)")
-            cols = ["ts", "session", "turn", "verdict", "note", "rung_before", "effect", "policy"]
-            cur = self.db.execute(f"SELECT {', '.join(cols)} FROM ratings ORDER BY id DESC LIMIT ?", (n,))
-            return [dict(zip(cols, r)) for r in cur.fetchall()]
+            self._ratings_table()
+            cur = self.db.execute(f"SELECT {', '.join(self.RCOLS)} FROM ratings ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(zip(self.RCOLS, r)) for r in cur.fetchall()]
+
+    def turn_rows(self, session, turn):
+        """запросы одного хода сессии (для оценки: сколько запросов, времени, токенов, на чём шёл)"""
+        with self.lock:
+            cur = self.db.execute(f"SELECT {', '.join(self.COLS)} FROM requests WHERE session=? AND turn=? ORDER BY id", (session, turn))
+            return [dict(zip(self.COLS, row)) for row in cur.fetchall()]
 
     def tail(self, n=50):
         with self.lock:
@@ -400,6 +419,18 @@ async def admin_rate(request: Request):
     turn = j.get("turn", snap["turn"] if snap else None)
     st = ESC.st.get(session)
     rung_before = st["rung"] if st else None
+    # на чём был оценённый ход: последний рабочий запрос хода + сумма по ходу (для агрегации)
+    rows = [r for r in JOURNAL.turn_rows(session, turn) if not r.get("service")] if turn is not None else []
+    last = rows[-1] if rows else {}
+    lad = ESC.ladder(st["base"], st.get("aware", False)) if st and st.get("base") else []
+    spec = lad[rung_before] if lad and rung_before is not None and rung_before < len(lad) else None
+    pin = active_pin(session)
+    info = dict(agent=last.get("agent") or session.split(":")[0], model=last.get("model"), think=last.get("think"), form=last.get("form"),
+                base=st["base"] if st else None, pinned=int(bool(pin)),
+                rung_label=(f"{spec['model']} · {'думает' if spec.get('think') else 'быстро'}" + (f" · {spec['agent']}" if spec.get("agent") else "")) if spec else None,
+                turn_requests=len(rows), turn_sec=round(sum(r.get("sec") or 0 for r in rows), 1),
+                turn_tokens_in=sum((r.get("prompt_n") or 0) for r in rows), turn_tokens_out=sum((r.get("gen_n") or 0) for r in rows),
+                user_hash=last.get("user_hash"), user_preview=(last.get("user_preview") or "")[:300])
     effect = "журнал"
     if not POL["passive"] and POL["escalation"]:
         if verdict == "bad":   # следующий ход сессии начнётся с поднятой ступени (память провала, memory_s)
@@ -407,14 +438,48 @@ async def admin_rate(request: Request):
             effect = f"ступень {ESC.state(session)['rung']}"
         else:
             ESC.state(session)["floor"] = (0, 0); effect = "память провала сброшена"
-    JOURNAL.write_rating((time.time(), session, turn, verdict, (j.get("note") or "")[:500], rung_before, effect, POL["name"]))
+    JOURNAL.write_rating(dict(ts=time.time(), session=session, turn=turn, verdict=verdict, note=(j.get("note") or "")[:500],
+                              rung_before=rung_before, effect=effect, policy=POL["name"], **info))
     publish("rating", {"session": session, "turn": turn, "verdict": verdict, "effect": effect})
-    return {"ok": True, "session": session, "turn": turn, "verdict": verdict, "effect": effect}
+    return {"ok": True, "session": session, "turn": turn, "verdict": verdict, "effect": effect, "model": info["model"], "rung": info["rung_label"]}
 
 
 @app.get("/admin/ratings")
 async def admin_ratings(n: int = 100):
     return JOURNAL.ratings(min(n, 1000))
+
+
+def wilson(k, n, z=1.96):
+    if not n:
+        return None, None
+    p = k / n; d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d; h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return round(max(0.0, c - h), 3), round(min(1.0, c + h), 3)
+
+
+@app.get("/admin/ratings/summary")
+async def admin_ratings_summary(by: str = "agent,model,think,form", days: float = 0):
+    """сводка оценок по группам (агент, модель, рассуждение, форма агента, ступень, политика…): справилась / нормально / не
+    справилась, доля успеха (good+ok) с интервалом Уилсона, среднее время хода. days>0 — только за последние N дней."""
+    keys = [k for k in by.split(",") if k in JOURNAL.RCOLS]
+    rows = JOURNAL.ratings(10 ** 7)
+    if days:
+        rows = [r for r in rows if r["ts"] and r["ts"] >= time.time() - days * 86400]
+    groups = {}
+    for r in rows:
+        g = groups.setdefault(tuple(r.get(k) for k in keys), {"good": 0, "ok": 0, "bad": 0, "sec": []})
+        g[r["verdict"]] = g.get(r["verdict"], 0) + 1
+        if r.get("turn_sec"):
+            g["sec"].append(r["turn_sec"])
+    out = []
+    for key, g in groups.items():
+        n = g["good"] + g["ok"] + g["bad"]
+        lo, hi = wilson(g["good"] + g["ok"], n)
+        out.append({**dict(zip(keys, key)), "n": n, "good": g["good"], "ok": g["ok"], "bad": g["bad"],
+                    "success": round((g["good"] + g["ok"]) / n, 3) if n else None, "ci95": [lo, hi],
+                    "mean_turn_sec": round(sum(g["sec"]) / len(g["sec"]), 1) if g["sec"] else None})
+    out.sort(key=lambda x: -x["n"])
+    return {"by": keys, "total": len(rows), "groups": out}
 
 
 @app.get("/admin/ladder")
@@ -653,6 +718,7 @@ async def proxy(full: str, request: Request):
         spec = {"model": pin.get("model") or model, "think": bool(pin.get("think")), "agent": pin.get("agent")}
         body = build(spec, 1 if (pin.get("model") or pin.get("think")) else 0, ["фиксация в ЦУП"])
         model, rule = spec["model"], f"фиксация в ЦУП ({pin['scope']})"
+        rec["form"] = pin.get("agent") if aware else None
         rec.update(rung=None, esc_why="фиксация")
     if esc_on:
         why = None
@@ -669,6 +735,7 @@ async def proxy(full: str, request: Request):
                         f"можно отправить вопрос ночному консультанту в ЦУП. Что было: {'; '.join(st['tried'])}.", "вершина лестницы")
         body = build(spec, st["rung"], st["tried"])
         model = spec["model"]
+        rec["form"] = spec.get("agent") if aware else None
         if st["rung"] > 0:
             rule += f" · эскалация: ступень {st['rung']}" + (f" ({spec['agent']})" if spec.get("agent") and aware else "")
     orig = body
@@ -691,6 +758,7 @@ async def proxy(full: str, request: Request):
     except asyncio.TimeoutError:
         return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
     body["model"] = model
+    rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)

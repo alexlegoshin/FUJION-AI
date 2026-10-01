@@ -11,8 +11,8 @@ from consult import Jail
 
 TOOLS_OC = [{"type": "function", "function": {"name": n, "parameters": {"type": "object"}}} for n in ("bash", "read", "edit", "task", "todowrite", "skill")]
 LADDER = {"omni-q6": [{"model": "omni-q6", "think": True, "agent": "core"}, {"model": "omni-q6", "think": False, "agent": "slim"},
-                      {"model": "omni-q6", "think": True, "agent": "full"}, {"model": "gen", "think": False, "agent": "full"},
-                      {"model": "gen", "think": True, "agent": "full"}]}
+                      {"model": "omni-q6", "think": True, "agent": "slim"}, {"model": "omni-q6", "think": True, "agent": "full"},
+                      {"model": "gen", "think": False, "agent": "full"}, {"model": "gen", "think": True, "agent": "full"}]}
 LADDER["omni-q6x2"] = [dict(x, model="omni-q6x2" if x["model"] == "omni-q6" else x["model"]) for x in LADDER["omni-q6"]]
 
 
@@ -60,8 +60,8 @@ class LadderSystem(unittest.TestCase):
     def test_order_aware(self):
         lad = self.esc().ladder("omni-q6", aware=True)
         self.assertEqual([(x["model"], x["think"], x["agent"]) for x in lad],
-                         [("omni-q6", False, "core"), ("omni-q6", True, "core"), ("omni-q6", False, "slim"), ("omni-q6", True, "full"),
-                          ("gen", False, "full"), ("gen", True, "full")])
+                         [("omni-q6", False, "core"), ("omni-q6", True, "core"), ("omni-q6", False, "slim"), ("omni-q6", True, "slim"),
+                          ("omni-q6", True, "full"), ("gen", False, "full"), ("gen", True, "full")])
 
     def test_not_aware_collapses(self):   # консоль / агент без формы — только новые пары (модель, рассуждение)
         lad = self.esc().ladder("omni-q6", aware=False)
@@ -73,7 +73,7 @@ class LadderSystem(unittest.TestCase):
         es.state("s")["aware"] = True
         spec, _ = es.rung_spec("s", 90000)               # 90K не влезает в слот 64K → вбок на omni-q6
         self.assertEqual(spec["model"], "omni-q6"); self.assertIn("lateral", spec)
-        es.state("s")["rung"] = 4                         # ступень генералиста (64K) — 90K не влезает: пропуск
+        es.state("s")["rung"] = 5                         # ступень генералиста (64K) — 90K не влезает: пропуск
         spec, _ = es.rung_spec("s", 90000)
         self.assertIsNone(spec)                           # и gen-думает тоже → вершина
         self.assertTrue(any("пропущена" in x for x in es.state("s")["tried"]))
@@ -159,6 +159,19 @@ class Live(unittest.TestCase):
         self.assertEqual(c["status"], "done"); self.assertEqual(c["steps"], 1)
         self.assertIn("main.py", c["text"])                                               # монстр посмотрел папку
         self.assertEqual(os.listdir(d), ["main.py"])                                      # и ничего не изменил
+
+    def test_rating_saved_with_context_and_summary(self):
+        httpx.post(f"{T1.U}/a/opencode/rs1/v1/chat/completions", timeout=30,
+                   json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "сделай отчёт"}]})
+        r = httpx.post(f"{T1.U}/admin/rate", json={"session": "opencode:rs1", "verdict": "good"}).json()
+        self.assertEqual(r["model"], "omni-q6")
+        row = [x for x in httpx.get(f"{T1.U}/admin/ratings").json() if x["session"] == "opencode:rs1"][0]
+        self.assertEqual((row["agent"], row["model"], row["think"], row["form"], row["turn_requests"]), ("opencode", "omni-q6", 0, "core", 1))
+        self.assertEqual(row["rung_label"], "omni-q6 · быстро · core")
+        self.assertIn("сделай отчёт", row["user_preview"])
+        s = httpx.get(f"{T1.U}/admin/ratings/summary?by=agent,model,form").json()
+        g = [x for x in s["groups"] if x["agent"] == "opencode" and x["form"] == "core"][0]
+        self.assertGreaterEqual(g["good"], 1); self.assertEqual(len(g["ci95"]), 2)
 
     def test_ladder_view(self):
         j = httpx.get(f"{T1.U}/admin/ladder").json()

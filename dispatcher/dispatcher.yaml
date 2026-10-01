@@ -57,13 +57,17 @@ escalation:
   # усилие (быстро → рассуждение; почти даром) → полнота агента (core → slim → full; перечитать контекст) → модель
   # (генералист; загрузка + перечитать). Контекст — фильтр: ступень, чья модель не вмещает текущий контекст, пропускается
   # (генералист — 64K). Для политик без формы агента (P0–P7) ступени, отличающиеся только agent, сливаются — лестница прежняя.
-  # Порядок (Алексей 01.10): core быстро → core думает → slim быстро → full сразу думает → генералист быстро → генералист думает.
+  # Порядок (Алексей 01.10): core быстро → core думает → slim быстро → slim думает → full сразу думает → генералист быстро →
+  # генералист думает (полный агент). База генералист: думает·core → быстро·slim → думает·slim → думает·full.
   ladder:
-    omni-q6:   [{model: omni-q6, think: true, agent: core}, {model: omni-q6, think: false, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q6x2: [{model: omni-q6x2, think: true, agent: core}, {model: omni-q6x2, think: false, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
-    gen:       [{model: gen, think: true, agent: core}, {model: gen, think: false, agent: slim}, {model: gen, think: true, agent: full}]
+    omni-q6:   [{model: omni-q6, think: true, agent: core}, {model: omni-q6, think: false, agent: slim}, {model: omni-q6, think: true, agent: slim}, {model: omni-q6, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q6x2: [{model: omni-q6x2, think: true, agent: core}, {model: omni-q6x2, think: false, agent: slim}, {model: omni-q6x2, think: true, agent: slim}, {model: omni-q6x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q4:   [{model: omni-q4, think: true, agent: core}, {model: omni-q4, think: false, agent: slim}, {model: omni-q4, think: true, agent: slim}, {model: omni-q4, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    omni-q4x2: [{model: omni-q4x2, think: true, agent: core}, {model: omni-q4x2, think: false, agent: slim}, {model: omni-q4x2, think: true, agent: slim}, {model: omni-q4x2, think: true, agent: full}, {model: gen, think: false, agent: full}, {model: gen, think: true, agent: full}]
+    gen:       [{model: gen, think: true, agent: core}, {model: gen, think: false, agent: slim}, {model: gen, think: true, agent: slim}, {model: gen, think: true, agent: full}]
+  # Полностью по базам (окно → под контекст при запасе 8K): omni-q6 128K→~120K, omni-q6x2 2×64K→~56K, omni-q4 160K→~152K,
+  # omni-q4x2 2×80K→~72K, gen 64K→~56K. Ступени 5–6 (gen) при контексте > ~56K пропускаются. Вбок (та же ступень):
+  # q6x2 → q6 → q4, q4x2 → q4, q6 → q4. monster — не ступень (ночной консультант). free-* — агентам нельзя.
   think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
 
 # Политики (01.10, эксперимент по статье): все варианты — флагами в ОДНОМ коде. Выбор: env DISPATCHER_POLICY > name.

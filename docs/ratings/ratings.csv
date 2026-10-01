@@ -1,0 +1,4 @@
+id,ts,session,turn,verdict,note,rung_before,effect,policy
+1,1790837264.0778422,probe:0,,ok,проверка кнопок,,журнал,passive
+2,1790838502.3527105,cup:live1,1,bad,живая проверка,0,ступень 1,fujion
+3,1790838516.0561035,cup:live1,2,good,,1,память провала сброшена,fujion
