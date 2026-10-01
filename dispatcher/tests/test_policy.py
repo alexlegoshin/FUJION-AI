@@ -45,6 +45,11 @@ class Verdict(unittest.TestCase):
         sed = [call(4, "bash", {"command": "sed -i 's/a/b/' a.py"}), res(4, "")]
         self.assertEqual(DC.verdict({"messages": [TASK] + GREEN + sed})[0], "no_tests_after_edit")
 
+    def test_not_tests(self):   # 01.10: git/grep по папке Testing — не тесты; неясный вывод — не отказ
+        g = [call(5, "bash", {"command": "git clone https://x/InteropTools && grep -rn foo Testing/"}), res(5, "Cloning... error: something")]
+        self.assertEqual(DC.verdict({"messages": [TASK] + EDIT + g})[0], "no_tests")
+        self.assertEqual(DC.note_for("red?", "", "tests+review", {"review"}), (None, None))
+
     def test_review_once(self):
         self.assertEqual(DC.note_for("green", "", "tests+review", set())[0], "review")
         self.assertEqual(DC.note_for("green", "", "tests+review", {"review"}), (None, None))

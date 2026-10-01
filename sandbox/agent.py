@@ -3,7 +3,8 @@
   система — только чтение; запись — E:\\Documents, F:\\Pictures, F:\\Videos и папки состояния агента; проект по умолчанию
   E:\\Documents\\Agents\\<проект>; интернет открыт; всё, что агент запустил, умирает вместе с песочницей (--unshare-pid).
   Модели — через Диспетчер /a/<агент>/<id>/v1 (если он запущен), иначе напрямую llama-swap; free-* агентам не показываются.
-agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|--core]
+agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|--slim|--core] [--rid ID] [--resume]
+  --rid — id запуска (задаёт ЦУП); --resume — продолжить последнюю сессию агента в этом проекте
   --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта"""
 import json, os, secrets, subprocess, sys, urllib.request
 
@@ -144,13 +145,23 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     return bw + ["--"] + inner
 
 
+# продолжить последнюю сессию агента в этом проекте (01.10, ЦУП «Продолжить»); hermes — флаг до подкоманды chat
+CONTINUE = {"claude": ["--continue"], "opencode": ["--continue"], "kimi": ["--continue"], "prime": ["-c"]}
+
+
 def main():
-    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    argv = sys.argv[1:]
+    rid = None
+    if "--rid" in argv:                       # id запуска задаёт ЦУП (реестр запусков, фиксация по адресу до первого запроса)
+        i = argv.index("--rid"); rid = argv[i + 1]; del argv[i:i + 2]
+    a = [x for x in argv if not x.startswith("--")]
     if not a or a[0] not in CMD:
         sys.exit(__doc__)
     agent = a[0]; project = os.path.join(AGENTS_DIR, a[1] if len(a) > 1 else "scratch")
     os.makedirs(project, exist_ok=True)
-    rid = secrets.token_hex(3)
+    rid = rid or secrets.token_hex(3)
+    if "--resume" in argv:
+        CMD[agent] = ([CMD[agent][0], "--continue"] + CMD[agent][1:]) if agent == "hermes" else CMD[agent] + CONTINUE[agent]
     url, how, shapes = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
     configs(cfgdir, url, default="auto" if how == "Диспетчер" else "omni-q6")
@@ -179,7 +190,8 @@ def main():
         subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
-    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level}"
+    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level} · запуск {rid}"
+          + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
           + (" · мост к Windows: команды ждут «Разрешить» в ЦУП" if win and agent != "prime" else ""))
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))

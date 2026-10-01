@@ -173,6 +173,20 @@ class Live(unittest.TestCase):
         g = [x for x in s["groups"] if x["agent"] == "opencode" and x["form"] == "core"][0]
         self.assertGreaterEqual(g["good"], 1); self.assertEqual(len(g["ci95"]), 2)
 
+    def test_transcript_and_pin_by_address(self):
+        # фиксация по адресу запуска (до первого запроса — так ЦУП восстанавливает параметры при «Продолжить»)
+        p = httpx.post(f"{T1.U}/admin/pin", json={"session": "claude:rz1", "model": "gen", "agent": "slim"}).json()
+        self.assertTrue(p.get("ok"), p)
+        n0 = n_events()
+        r = httpx.post(f"{T1.U}/a/claude/rz1/v1/chat/completions", timeout=30,
+                       json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "продолжаем"}]})
+        log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
+        self.assertEqual(events_since(n0)[0][1], "gen", (log, r.text[:200]))
+        t = httpx.get(f"{T1.U}/admin/transcript", params={"addr": "claude:rz1"}).json()
+        self.assertEqual(t["messages"][-1]["content"], "продолжаем"); self.assertEqual(t["model"], "gen")
+        self.assertEqual(httpx.get(f"{T1.U}/admin/transcript", params={"addr": "nobody:x"}).status_code, 404)
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "claude:rz1", "clear": True})
+
     def test_ladder_view(self):
         j = httpx.get(f"{T1.U}/admin/ladder").json()
         self.assertEqual(j["policy"], "fujion")

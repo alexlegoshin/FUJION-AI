@@ -83,7 +83,9 @@ policy:
   presets:
     # рабочая: три оси (усилие → полнота агента → модель), контекст — фильтр, заработанный отказ, проверка «готово»,
     # оценки человека (кнопки ЦУП). Агенты запускаются как есть (cup agent видит shapes_agents) — форму задаёт Диспетчер.
-    fujion: {ladder: full+agent, give_up: earned, route_scope: turn, done_check: tests+review}
+    # 01.10: done_check выключен — в живой работе судья человек (кнопки оценки); скрытый отказ «готово» подменял ответ
+    # на вопрос Алексея ответом на записку Диспетчера (сессия opencode, «ответ с опозданием»). Для стенда/эксперимента — P6/P7.
+    fujion: {ladder: full+agent, give_up: earned, route_scope: turn, done_check: "off"}
     passive: {passive: true}
     P0: {escalation: false, route_scope: request}                                   # без состояния
     P1: {scope: session, give_up: none, route_scope: turn}                          # закрепление за сессией (как SAAR)

@@ -12,6 +12,7 @@ import datetime, json, os, re, sqlite3, subprocess, sys, time, urllib.request
 HOME = os.path.expanduser("~")
 SWAP, DISP = "http://127.0.0.1:8080", "http://127.0.0.1:8090"
 PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+WINSTAT = r"\\wsl.localhost\Ubuntu-24.04\home\phoenix\fujion\cup\winstat.ps1"
 C = {"ok": "\033[32m", "warn": "\033[33m", "bad": "\033[31m", "dim": "\033[2m", "b": "\033[1m", "0": "\033[0m"}
 if not sys.stdout.isatty():
     C = {k: "" for k in C}
@@ -47,15 +48,19 @@ def running():
     return [m.get("model") for m in (j or {}).get("running", []) if m.get("state", "ready") == "ready"] if j else None
 
 
+_STATUS_LOCK = __import__("threading").Lock()
+
+
 def collect_status():
-    """для веба: те же проверки, что cup status, списком словарей"""
+    """для веба: те же проверки, что cup status, списком словарей (01.10: под замком — два опроса сразу писали в один SINK, лампы двоились)"""
     global SINK
-    SINK = []
-    try:
-        status(header=False)
-        return SINK
-    finally:
-        SINK = None
+    with _STATUS_LOCK:
+        SINK = []
+        try:
+            status(header=False)
+            return list(SINK)
+        finally:
+            SINK = None
 
 
 def models_data():
@@ -117,14 +122,23 @@ def status(header=True):
         line("warn" if int(temp) >= 80 else "ok", "TITAN X", f"VRAM {int(u) / 1024:.1f}/{int(t) / 1024:.0f} ГБ, загрузка {util} %, {temp} °C, {float(pw):.0f} Вт")
     mem = sh("free -g | awk '/Mem:/{print $3\"/\"$2\" ГБ, кэш \"$6\" ГБ\"}'")
     line("ok", "RAM WSL", mem)
-    try:   # без оболочки: иначе $o съедается
-        w = subprocess.run([PS, "-NoProfile", "-Command", "$o=Get-CimInstance Win32_OperatingSystem; \"$($o.FreePhysicalMemory) $($o.TotalVisibleMemorySize)\""],
-                           capture_output=True, text=True, timeout=25).stdout.strip()
+    try:   # 01.10: winstat.ps1 — память Windows + FX-8320 (загрузка, частота; сокет — LHM IT8721F)
+        out = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", WINSTAT], capture_output=True, timeout=25, cwd="/mnt/c/Windows").stdout
+        w = json.loads(out.decode("utf-8", "replace").strip().lstrip("﻿") or "{}")
     except Exception:
-        w = ""
-    if w:
-        free, tot = [int(x) / 1048576 for x in w.split()]
-        line("bad" if free < 4 else "warn" if free < 6 else "ok", "RAM Windows", f"свободно {free:.1f} из {tot:.0f} ГБ" + (" — мало, Диспетчер уступит" if free < 4 else ""))
+        w = {}
+    if w.get("cpu_load") is not None:
+        sock = w.get("socket_c") or ""
+        try:
+            sc = float(re.sub(r"[^\d,.]", "", sock).replace(",", "."))
+        except ValueError:
+            sc = None
+        line("bad" if sc and sc >= 80 else "warn" if (sc and sc >= 70) or w["cpu_load"] >= 95 else "ok", "FX-8320",
+             f"загрузка {w['cpu_load']} %, {w.get('cpu_mhz')} МГц" + (f", сокет {sc:.0f} °C" if sc else ""))
+    if w.get("win_free_kb"):
+        free, tot = w["win_free_kb"] / 1048576, w["win_total_kb"] / 1048576
+        # пороги как у Диспетчера (01.10: 2/3 ГБ; при полной WSL у Windows ~4–5 ГБ свободно — норма)
+        line("bad" if free < 2 else "warn" if free < 3 else "ok", "RAM Windows", f"свободно {free:.1f} из {tot:.0f} ГБ" + (" — мало, Диспетчер уступит" if free < 2 else ""))
     gl = sh("tail -1 /mnt/c/ProgramData/FUJION/guard.log")
     m = re.match(r"(\S+)\s+пульс: (.*)", gl)
     if m:

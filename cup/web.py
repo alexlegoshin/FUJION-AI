@@ -24,13 +24,29 @@ async def work():
     return RedirectResponse("/")
 
 
+STICKY = ("TITAN X", "FX-8320", "RAM Windows")   # 01.10: не пропадают, если опрос не успел — последнее значение с возрастом
+_last = {}
+
+
 @app.get("/api/status")
 async def status():
     t, v = _cache["status"]
     if not v or time.time() - t > 8:                       # powershell из WSL медленный — не чаще раза в 8 с
         v = await asyncio.to_thread(cup.collect_status)
         _cache["status"] = (time.time(), v)
-    return {"ts": time.time(), "items": [i for i in v if i.get("name") not in ("стенд", "счётчик стенда")]}   # стенд — инструмент разработки, не пульта
+    items = [dict(i) for i in v if i.get("name") not in ("стенд", "счётчик стенда")]   # стенд — инструмент разработки, не пульта
+    now, names = time.time(), {i["name"] for i in items}
+    for i in items:
+        if i["name"] in STICKY:
+            _last[i["name"]] = (now, dict(i))
+    for n in STICKY:
+        if n not in names and n in _last:
+            ts, it = _last[n]
+            it["text"] += f" · {now - ts:.0f} с назад"; it["stale"] = True
+            items.append(it)
+    order = ["WSL", "FX-8320", "TITAN X", "RAM Windows", "RAM WSL", "сторож", "диск моделей", "llama-swap", "Диспетчер", "Offline-папка"]
+    items.sort(key=lambda i: order.index(i["name"]) if i["name"] in order else 99)
+    return {"ts": now, "items": items}
 
 
 @app.get("/api/models")
@@ -95,7 +111,7 @@ from fastapi.responses import StreamingResponse  # noqa: E402
 
 DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
-ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload"}
+ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript"}
 
 
 @app.api_route("/api/d/{path:path}", methods=["GET", "POST"])
@@ -129,41 +145,137 @@ async def chat(sid: str, request: Request):
 
 import re  # noqa: E402
 import subprocess  # noqa: E402
-import yaml  # noqa: E402
+import registry  # noqa: E402  (реестр: чаты и запуски агентов — «Продолжить» одной кнопкой)
 
 AGENT_NAMES = ("opencode", "hermes", "kimi", "prime", "claude")
+PROFILES_OK = ("auto", "core", "slim", "stock")   # auto — форму задаёт Диспетчер по ступеням (core → slim → full)
 
 
-def agents_cfg():
-    return yaml.safe_load(open(os.path.join(HERE, "agents.yaml"), encoding="utf-8"))
+def open_terminal(agent, project, rid, profile="auto", resume=False):
+    """окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> --rid … [--core|--slim|--stock] [--resume]"""
+    flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "")
+    title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "")
+    cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", title, "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
+           "-u", "phoenix", "--", "bash", "-lc", f"cup agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
+    subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-@app.post("/api/agent/suggest")
-async def agent_suggest(request: Request):
-    """подсказка агента по описанию задачи (cup/agents.yaml) — решает человек"""
-    text = ((await request.json()).get("text") or "").lower()
-    c = agents_cfg()
-    for r in c.get("rules") or []:
-        hit = next((w for w in r["words"] if w in text), None)
-        if hit:
-            return {"agent": r["agent"], "why": f"по слову «{hit}»", "agents": c["agents"]}
-    return {"agent": c.get("default", "claude"), "why": "по умолчанию", "agents": c["agents"]}
+async def put_pin(agent, rid, pin):
+    """фиксация по адресу запуска «агент:rid» — действует с первого запроса"""
+    if pin and (pin.get("model") or pin.get("think") or pin.get("agent")):
+        try:
+            await HC.post(f"{DISP}/admin/pin", json={"session": f"{agent}:{rid}", **pin}, timeout=10)
+        except Exception:
+            pass
 
 
 @app.post("/api/agent/start")
 async def agent_start(request: Request):
-    """открыть окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> (проект — папка в E:\\Documents\\Agents)"""
+    """{agent, project, profile?, pin?} — новый запуск: запись в реестр, фиксация (если задана), окно терминала"""
     j = await request.json()
-    a, p = j.get("agent"), (j.get("project") or "scratch").strip()
-    if a not in AGENT_NAMES or not re.fullmatch(r"[\w.\- ]{1,60}", p):
+    a, p, prof = j.get("agent"), (j.get("project") or "scratch").strip(), j.get("profile") or "auto"
+    if a not in AGENT_NAMES or prof not in PROFILES_OK or not re.fullmatch(r"[\w.\- ]{1,60}", p):
         return JSONResponse({"error": "агент из списка, проект — имя папки (буквы, цифры, . _ -)"}, status_code=400)
-    cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", f"FUJION {a} · {p}", "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
-           "-u", "phoenix", "--", "bash", "-lc", f"cup agent {a} '{p}'; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
+    rid = registry.new_id("r")
+    registry.add_launch(rid, a, p, prof, j.get("pin"))
+    await put_pin(a, rid, j.get("pin"))
     try:
-        subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return {"ok": True, "agent": a, "project": p}
+        open_terminal(a, p, rid, prof)
+        return {"ok": True, "rid": rid, "agent": a, "project": p}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/agent/resume/{rid}")
+async def agent_resume(rid: str):
+    """продолжить запуск: тот же агент, проект, профиль и фиксация; агент продолжает свою последнюю сессию в проекте"""
+    old = registry.launch(rid)
+    if not old:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    new = registry.new_id("r")
+    registry.add_launch(new, old["agent"], old["project"], old["profile"], old["pin"], parent=rid)
+    await put_pin(old["agent"], new, old["pin"])
+    open_terminal(old["agent"], old["project"], new, old["profile"] or "auto", resume=True)
+    return {"ok": True, "rid": new, "agent": old["agent"], "project": old["project"]}
+
+
+@app.get("/api/agent/launches")
+async def agent_launches():
+    """запуски из реестра + живое состояние из Диспетчера (ступень, лестница, что пробовали) по адресу «агент:rid»"""
+    L = registry.launches()
+    lad = {}
+    try:
+        r = await HC.get(f"{DISP}/admin/ladder", timeout=5)
+        for s, x in r.json().get("sessions", {}).items():
+            if x.get("addr"):
+                lad[x["addr"]] = dict(x, session=s)
+    except Exception:
+        pass
+    for x in L:
+        x["live"] = lad.get(f"{x['agent']}:{x['rid']}")
+    return L
+
+
+@app.post("/api/agent/pin/{rid}")
+async def agent_pin(rid: str, request: Request):
+    """фиксация запуска (сохраняется в реестре — «Продолжить» восстановит её): {model?, think?, agent?} или {clear:true}"""
+    j = await request.json()
+    old = registry.launch(rid)
+    if not old:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    live = (await agent_launches_one(rid)) or {}
+    keys = {f"{old['agent']}:{rid}"} | ({live["session"]} if live.get("session") else set())
+    for k in keys:
+        await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True} if j.get("clear") else {"session": k, **j}, timeout=10)
+    registry.set_pin(rid, None if j.get("clear") else j)
+    return {"ok": True}
+
+
+async def agent_launches_one(rid):
+    for x in await agent_launches():
+        if x["rid"] == rid:
+            return x["live"]
+    return None
+
+
+@app.get("/api/agent/transcript/{rid}")
+async def agent_transcript(rid: str):
+    old = registry.launch(rid)
+    if not old:
+        return JSONResponse({"error": "нет такого запуска"}, status_code=404)
+    r = await HC.get(f"{DISP}/admin/transcript", params={"addr": f"{old['agent']}:{rid}"}, timeout=10)
+    return JSONResponse(r.json(), status_code=r.status_code)
+
+
+@app.post("/api/agent/hide/{rid}")
+async def agent_hide(rid: str):
+    registry.hide_launch(rid)
+    return {"ok": True}
+
+
+# ---------------- чат: разговоры хранятся — продолжить можно в любой момент
+@app.get("/api/chats")
+async def chats_list():
+    return registry.chats()
+
+
+@app.get("/api/chats/{cid}")
+async def chat_get(cid: str):
+    c = registry.chat(cid)
+    return c or JSONResponse({"error": "нет такого"}, status_code=404)
+
+
+@app.post("/api/chats/{cid}")
+async def chat_save(cid: str, request: Request):
+    j = await request.json()
+    registry.save_chat(cid, j.get("messages") or [], j.get("title"), j.get("project"))
+    return {"ok": True}
+
+
+@app.post("/api/chats/{cid}/hide")
+async def chat_hide(cid: str):
+    registry.hide_chat(cid)
+    return {"ok": True}
 
 
 import media  # noqa: E402  (фото и видео: ComfyUI)
@@ -203,6 +315,19 @@ async def media_job(pid: str):
         return await asyncio.to_thread(media.job, pid)
     except Exception as e:
         return {"state": "error", "error": str(e)[:300]}
+
+
+@app.get("/api/media/gallery")
+async def media_gallery(n: int = 60):
+    """готовые картинки и видео (F:\\Pictures\\FUJION, F:\\Videos\\FUJION), новые сверху"""
+    out = []
+    for d in (media.PIC, media.VID):
+        if os.path.isdir(d):
+            for fn in os.listdir(d):
+                p = os.path.join(d, fn)
+                if os.path.isfile(p) and fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm")):
+                    out.append({"path": p, "name": fn, "ts": os.path.getmtime(p), "video": d == media.VID})
+    return sorted(out, key=lambda x: -x["ts"])[:n]
 
 
 @app.get("/api/media/file")

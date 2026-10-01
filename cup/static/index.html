@@ -5,240 +5,356 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ЦУП FUJION</title>
 <style>
-/* Пульт: одна колонка состояния слева, работа справа; палитра «картон» как у страницы ЦУП */
+/* ЦУП v1 (01.10). Стиль Алексея: «серый матовый, как картон, красиво и минималистично», шрифт Stolzl (заголовки — Thin).
+   Две темы: тёмная — тёмно-серая (палитра темы Karton для ImageGlass), светлая — почти белая. Матово: без теней и бликов. */
 :root{
-  --paper:#CBC7BE; --card:#D8D4CB; --card2:#C2BEB4; --ink:#262420; --muted:#5B574F; --line:#A39E93;
-  --signal:#A86C12; --signal-bg:#E3CFA6;
-  --ok:#3F6B3A; --ok-bg:#C9D6BF; --warn:#8A5A12; --warn-bg:#E6D2A8; --bad:#7A3B33; --bad-bg:#DDC3BC;
-  --display:"Stolzl","Segoe UI",system-ui,sans-serif; --body:"Stolzl","Segoe UI",system-ui,sans-serif;
-  --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
+  --bg:#F6F4F0; --panel:#EEEBE5; --card:#FBFAF7; --hover:#E5E0D7; --line:rgba(60,52,40,.13); --line2:rgba(60,52,40,.22);
+  --ink:#262420; --muted:#6E685E; --faint:#9A9387; --accent:#8A7F6C; --soft:rgba(138,127,108,.14);
+  --ok:#3F6B3A; --ok-bg:rgba(63,107,58,.12); --warn:#8A5A12; --warn-bg:rgba(138,90,18,.12); --bad:#8A3B32; --bad-bg:rgba(138,59,50,.12);
+  --font:"Stolzl","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;
+  color-scheme:light;
 }
-@media (prefers-color-scheme: dark){:root{color-scheme:dark;
-  --paper:#2E2C28; --card:#393732; --card2:#34322D; --ink:#E8E2D6; --muted:#A8A195; --line:#57534B;
-  --signal:#D9A443; --signal-bg:#4A3C22;
-  --ok:#9CC28F; --ok-bg:#2F3A2B; --warn:#E0B465; --warn-bg:#443822; --bad:#D99084; --bad-bg:#43302C;}}
+/* тёмная: явно выбрана — или «авто» при тёмной теме Windows */
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#1C1B19; --panel:#232220; --card:#2B2926; --hover:#3A3834; --line:rgba(200,191,174,.12); --line2:rgba(200,191,174,.22);
+  --ink:#E8E2D6; --muted:#A8A195; --faint:#7A746A; --accent:#C8BFAE; --soft:rgba(200,191,174,.12);
+  --ok:#9CC28F; --ok-bg:rgba(156,194,143,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D99084; --bad-bg:rgba(217,144,132,.13);
+  color-scheme:dark; } }
+:root[data-theme="dark"]{
+  --bg:#1C1B19; --panel:#232220; --card:#2B2926; --hover:#3A3834; --line:rgba(200,191,174,.12); --line2:rgba(200,191,174,.22);
+  --ink:#E8E2D6; --muted:#A8A195; --faint:#7A746A; --accent:#C8BFAE; --soft:rgba(200,191,174,.12);
+  --ok:#9CC28F; --ok-bg:rgba(156,194,143,.12); --warn:#E0B465; --warn-bg:rgba(224,180,101,.12); --bad:#D99084; --bad-bg:rgba(217,144,132,.13);
+  color-scheme:dark;
+}
 *{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5;padding:22px 20px 40px}
-.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
-header{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
-h1{font-family:var(--display);font-weight:100;font-size:2.6rem;letter-spacing:-.02em;margin:0;line-height:1}
-h1 b{font-weight:500}
-.clock{font-family:var(--mono);color:var(--muted);font-size:.85rem}
-.overall{margin-left:auto;font-family:var(--mono);font-size:.8rem;padding:4px 10px;border-radius:999px}
-.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:22px;align-items:start}
-section{display:flex;flex-direction:column;gap:10px;min-width:0}
-h2{font-family:var(--display);font-weight:300;font-size:1.25rem;margin:0}
-.label{font-family:var(--mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.lamps{display:flex;flex-direction:column;gap:6px}
-.lamp{display:grid;grid-template-columns:12px 108px minmax(0,1fr);gap:10px;align-items:start;padding:9px 11px;background:var(--card);border:1px solid var(--line);border-radius:4px;font-size:.88rem}
-.lamp i{width:10px;height:10px;border-radius:50%;margin-top:5px;background:var(--line)}
-.lamp.ok i{background:var(--ok);box-shadow:0 0 0 3px var(--ok-bg)} .lamp.warn i{background:var(--warn);box-shadow:0 0 0 3px var(--warn-bg)}
-.lamp.bad i{background:var(--bad);box-shadow:0 0 0 3px var(--bad-bg)} .lamp.bad{border-color:var(--bad)}
-.lamp b{font-weight:500} .lamp span{color:var(--muted);overflow-wrap:anywhere}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14.5px;line-height:1.5;font-weight:300;display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+button{font-size:.82rem;font-weight:400;padding:6px 13px;border-radius:5px;border:1px solid var(--line2);background:var(--card);cursor:pointer}
+button:hover{background:var(--hover)} button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button:disabled{opacity:.5;cursor:progress}
+button.ghost{background:transparent;border-color:transparent;color:var(--muted)} button.ghost:hover{background:var(--soft);color:var(--ink)}
+button.r-bad{color:var(--bad);border-color:var(--bad)} button.r-good{color:var(--ok);border-color:var(--ok)}
+input,select,textarea{background:var(--card);border:1px solid var(--line2);border-radius:5px;padding:7px 9px;font-size:.88rem;font-weight:300;min-width:0}
+textarea{resize:vertical}
+.mono{font-family:var(--mono);font-size:.78rem}
+.label{font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:400}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+.pill{display:inline-block;font-family:var(--mono);font-size:.7rem;padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--muted);white-space:nowrap}
 .p-ok{background:var(--ok-bg);color:var(--ok)} .p-warn{background:var(--warn-bg);color:var(--warn)} .p-bad{background:var(--bad-bg);color:var(--bad)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:4px}
-.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
-.model{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
-.model.on{border-color:var(--signal);box-shadow:inset 3px 0 0 var(--signal)}
-.model .id{font-family:var(--mono);font-size:.85rem;font-weight:500}
-.model .nm{font-size:.8rem;color:var(--muted)}
-button{font:inherit;font-size:.8rem;padding:5px 12px;border-radius:3px;border:1px solid var(--line);background:var(--card2);color:var(--ink);cursor:pointer;align-self:flex-start}
-button:hover{border-color:var(--signal)} button:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
-button:disabled{opacity:.55;cursor:progress}
-.bar{height:12px;border-radius:3px;background:var(--card2);border:1px solid var(--line);overflow:hidden}
-.bar div{height:100%;background:var(--signal);transition:width .6s}
-.nums{display:flex;gap:18px;flex-wrap:wrap;font-size:.88rem;color:var(--muted)} .nums b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
-.tbl{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:.8rem;font-variant-numeric:tabular-nums}
-th,td{padding:6px 9px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
-th{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:400}
-td.why{white-space:normal;color:var(--muted);min-width:180px}
-.pill{font-family:var(--mono);font-size:.7rem;padding:1px 7px;border-radius:999px;align-self:flex-start}
-.empty{color:var(--muted);font-size:.88rem;padding:10px 12px}
-.req{padding:10px 12px;display:flex;flex-direction:column;gap:6px;border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
-.req-h{display:flex;gap:10px;align-items:center;font-size:.85rem;color:var(--muted)}
-.req pre{margin:0;font-family:var(--mono);font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card2);padding:8px 10px;border-radius:3px}
-.req-cwd{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
-.req-b{display:flex;gap:8px;flex-wrap:wrap}
-.toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:4px;font-size:.85rem}
-/* консоль, сессии, лестница, консультант (01.10) */
-.sec-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-.console{display:flex;flex-direction:column}
-.msgs{display:flex;flex-direction:column;gap:10px;padding:12px;max-height:56vh;overflow-y:auto}
-.msg{display:flex;flex-direction:column;gap:6px;max-width:92%}
-.msg.u{align-self:flex-end;background:var(--card2);padding:8px 11px;border-radius:4px}
+.empty{color:var(--faint);font-size:.88rem;padding:14px 4px}
+
+/* верхняя полоса */
+.top{display:flex;align-items:center;gap:18px;padding:10px 18px;border-bottom:1px solid var(--line);flex:none}
+.top h1{font-weight:100;font-size:1.65rem;letter-spacing:-.01em;margin:0;line-height:1;white-space:nowrap}
+.top h1 b{font-weight:400}
+.tabs{display:flex;gap:2px}
+.tabs button{border:none;background:transparent;color:var(--muted);font-size:.92rem;font-weight:300;padding:7px 14px;border-radius:6px}
+.tabs button[aria-selected="true"]{color:var(--ink);background:var(--soft);font-weight:400}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* тело: панель состояния + вкладка */
+.body{flex:1;display:flex;min-height:0}
+aside{width:290px;flex:none;border-right:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+body.side-off aside{display:none}
+.lamp{display:grid;grid-template-columns:10px 1fr;gap:9px;padding:8px 9px;border-radius:5px;align-items:start}
+.lamp:hover{background:var(--soft)}
+.lamp i{width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--faint)}
+.lamp.ok i{background:var(--ok)} .lamp.warn i{background:var(--warn)} .lamp.bad i{background:var(--bad)}
+.lamp b{font-weight:400;font-size:.86rem;display:block} .lamp span{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.lamp.stale span{color:var(--faint)}
+main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.view{flex:1;min-height:0;overflow-y:auto;padding:18px 22px 28px}
+.view[hidden]{display:none!important}
+h2{font-weight:100;font-size:1.45rem;margin:0 0 10px}
+h3{font-weight:400;font-size:.95rem;margin:0}
+section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:12px 14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1;min-width:140px}
+
+/* подтверждения Windows — на всех вкладках */
+#bridge{flex:none;padding:10px 22px 0;display:flex;flex-direction:column;gap:8px}
+.req{border:1px solid var(--warn);background:var(--warn-bg);border-radius:7px;padding:10px 14px;display:flex;flex-direction:column;gap:6px}
+.req pre{margin:0;font-family:var(--mono);font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);padding:7px 9px;border-radius:5px}
+
+/* чат */
+#v-chat{display:flex;gap:0;padding:0}
+.convs{width:240px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.convs .head{padding:14px 12px 8px;display:flex;gap:8px;align-items:center}
+.convs ul{list-style:none;margin:0;padding:0 8px 12px;overflow-y:auto;flex:1}
+.convs li{padding:8px 10px;border-radius:5px;cursor:pointer;font-size:.86rem}
+.convs li:hover{background:var(--soft)} .convs li.on{background:var(--hover)}
+.convs li small{display:block;color:var(--faint);font-size:.72rem}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.msgs{flex:1;overflow-y:auto;padding:20px 26px;display:flex;flex-direction:column;gap:16px}
+.msg{max-width:min(860px,92%);display:flex;flex-direction:column;gap:6px}
+.msg.u{align-self:flex-end;background:var(--card);border:1px solid var(--line);padding:10px 14px;border-radius:9px}
 .msg.a{align-self:flex-start}
-.msg .t{white-space:pre-wrap;overflow-wrap:anywhere}
-.msg .meta{font-family:var(--mono);font-size:.7rem;color:var(--muted)}
-.rate{display:flex;gap:6px;flex-wrap:wrap}
-.rate button{font-size:.75rem;padding:3px 10px}
-.r-bad{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)} .r-good{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
-.rate.done button{opacity:.45} .rate.done button.sel{opacity:1;outline:2px solid currentColor}
-.c-in{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
-.c-in input,.c-in textarea,.f input,.f textarea,.f select,.pinrow select{font:inherit;font-size:.88rem;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:6px 8px;width:100%}
-.c-in textarea{resize:vertical;min-height:60px}
-.c-row{display:flex;gap:10px;align-items:center}
-.c-est{font-family:var(--mono);font-size:.72rem;color:var(--muted);flex:1;min-width:0}
-.sess{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px}
-.s{padding:10px 12px;display:flex;flex-direction:column;gap:7px}
-.s .hd{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:.85rem}
-.s .hd b{font-family:var(--mono);font-weight:500}
-.steps{display:flex;gap:3px} .steps i{flex:1;height:6px;border-radius:2px;background:var(--card2);border:1px solid var(--line)}
-.steps i.past{background:var(--warn-bg)} .steps i.cur{background:var(--signal);border-color:var(--signal)}
-.s .rung{font-family:var(--mono);font-size:.78rem}
-.s .prev{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.pinrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center} .pinrow select{width:auto;padding:3px 6px;font-size:.78rem}
-.f{display:grid;grid-template-columns:1fr;gap:6px;padding:10px 12px}
-.rep{white-space:pre-wrap;font-size:.85rem;background:var(--card2);padding:8px 10px;border-radius:3px;margin-top:6px}
-@media (max-width:860px){.grid{grid-template-columns:1fr}}
-@media (prefers-reduced-motion: reduce){.bar div{transition:none}}
-/* фото и видео (ComfyUI) */
-.media{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
-.gen-out{display:flex;gap:10px;flex-wrap:wrap} .gen-out img,.gen-out video{max-width:100%;width:320px;border-radius:4px;border:1px solid var(--line)}
+.msg .t{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.msg .meta{font-family:var(--mono);font-size:.7rem;color:var(--faint)}
+.msg details{font-size:.82rem;color:var(--muted)} .msg details pre{white-space:pre-wrap;font-family:var(--font);margin:6px 0 0;max-height:280px;overflow-y:auto}
+.rate{display:flex;gap:6px;flex-wrap:wrap} .rate button{font-size:.74rem;padding:3px 10px}
+.rate.done button{opacity:.4} .rate.done button.sel{opacity:1}
+.composer{border-top:1px solid var(--line);padding:12px 26px 16px;display:flex;flex-direction:column;gap:8px;flex:none}
+.composer textarea{min-height:64px;max-height:40vh}
+.est{font-family:var(--mono);font-size:.72rem;color:var(--faint)}
+
+/* агенты */
+.launch{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.ses{display:flex;flex-direction:column;gap:8px}
+.ses .hd{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.ses .hd b{font-weight:400}
+.steps{display:flex;gap:3px;max-width:420px} .steps i{flex:1;height:5px;border-radius:2px;background:var(--soft)}
+.steps i.past{background:var(--line2)} .steps i.cur{background:var(--accent)}
+.prev{font-size:.84rem;color:var(--muted);overflow-wrap:anywhere}
+.pins select{padding:4px 7px;font-size:.78rem}
+.tbl{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:.82rem}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
+
+/* медиа */
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.gallery a{display:block;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:var(--card)}
+.gallery img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.gallery small{display:block;padding:5px 8px;font-family:var(--mono);font-size:.68rem;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* управление */
+.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.model{display:flex;flex-direction:column;gap:6px} .model.on{border-color:var(--accent)}
+.model .id{font-family:var(--mono);font-size:.84rem}
+
+/* транскрипт */
+.drawer{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;justify-content:flex-end;z-index:20}
+.drawer[hidden]{display:none}
+.drawer .in{width:min(880px,100%);height:100%;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.drawer .hd{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.drawer .sc{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:10px}
+.tm{border-left:2px solid var(--line2);padding:2px 0 2px 12px} .tm.user{border-color:var(--accent)}
+.tm .who{font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.tm pre{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font);font-size:.86rem}
+.tm .tool{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:6px;font-size:.84rem;z-index:30}
+@media (max-width:900px){aside{position:fixed;z-index:10;height:calc(100% - 52px);top:52px} .convs{display:none}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>ЦУП <b>FUJION</b></h1>
-    <span class="clock" id="clock">—</span>
-    <span class="pill p-warn" id="policy" title="политика Диспетчера">политика —</span>
-    <span class="overall p-ok" id="overall">проверка…</span>
-  </header>
-  <div class="grid">
-    <section>
-      <div class="label">Состояние</div>
-      <div class="lamps" id="lamps"><div class="empty">Опрашиваю WSL, модели и сторожа…</div></div>
-    </section>
-    <div style="display:flex;flex-direction:column;gap:22px;min-width:0">
-      <section id="bridge-sec" hidden>
-        <h2>Подтверждения Windows</h2>
-        <div id="bridge"></div>
-      </section>
-      <section>
-        <div class="sec-h"><h2>Консоль</h2><span class="pill p-ok" id="c-model">модель выберет Диспетчер</span><button id="c-new">Новый разговор</button></div>
-        <div class="card console">
-          <div class="msgs" id="c-msgs"><div class="empty">Спроси модель. Диспетчер выберет её по длине сообщения и папке проекта. Под ответом — оценка: «не справилась» поднимает ступень (рассуждение → генералист), «нормально» и «справилась» сбрасывают.</div></div>
-          <div class="c-in">
-            <input id="c-proj" placeholder="папка проекта (необязательно), путь в WSL: /mnt/e/Documents/Agents/…">
-            <textarea id="c-text" rows="3" placeholder="Сообщение… (Ctrl+Enter — отправить)"></textarea>
-            <div class="c-row"><span class="c-est" id="c-est"></span><button id="c-send">Отправить</button></div>
+<div class="top">
+  <button class="ghost" id="side-btn" title="Панель состояния" aria-label="Панель состояния">☰</button>
+  <h1>ЦУП <b>FUJION</b></h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="chat">Чат</button>
+    <button role="tab" data-tab="agents">Агенты</button>
+    <button role="tab" data-tab="media">Медиа</button>
+    <button role="tab" data-tab="manage">Управление</button>
+  </nav>
+  <div class="right">
+    <span class="pill" id="overall">проверка…</span>
+    <button class="ghost" id="theme-btn" title="Тема: авто → светлая → тёмная" aria-label="Переключить тему">◐ авто</button>
+  </div>
+</div>
+<div class="body">
+  <aside id="side"><div class="label" style="padding:0 9px 4px">Состояние</div><div id="lamps"><div class="empty">Опрашиваю…</div></div></aside>
+  <main>
+    <div id="bridge" hidden></div>
+
+    <!-- ЧАТ -->
+    <div class="view" id="v-chat">
+      <div class="convs">
+        <div class="head"><span class="label" style="flex:1">Разговоры</span><button id="c-new">Новый</button></div>
+        <ul id="c-list"></ul>
+      </div>
+      <div class="chat">
+        <div class="msgs" id="c-msgs"></div>
+        <div class="composer">
+          <textarea id="c-text" placeholder="Сообщение… Ctrl+Enter — отправить"></textarea>
+          <div class="row">
+            <input id="c-proj" class="grow" placeholder="папка проекта (необязательно), путь в WSL">
+            <span class="pill" id="c-model">модель выберет Диспетчер</span>
+            <button id="c-send">Отправить</button>
           </div>
+          <div class="est" id="c-est"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- АГЕНТЫ -->
+    <div class="view" id="v-agents" hidden>
+      <section>
+        <h2>Запустить агента</h2>
+        <div class="card launch">
+          <label class="label">агент<br><select id="a-agent" style="width:100%"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
+          <label class="label">проект (папка в E:\Documents\Agents)<br><input id="a-proj" placeholder="scratch" style="width:100%"></label>
+          <label class="label">форма агента<br><select id="a-prof" style="width:100%">
+            <option value="auto">задаёт Диспетчер (core → slim → full)</option><option value="core">всегда core</option>
+            <option value="slim">всегда slim</option><option value="stock">как есть</option></select></label>
+          <label class="label">фиксация модели<br><select id="a-pin" style="width:100%"><option value="">нет — лестница</option></select></label>
+          <div style="display:flex;align-items:flex-end"><button id="a-start" style="width:100%">Запустить в окне терминала</button></div>
         </div>
       </section>
       <section>
-        <h2>Сессии агентов</h2>
-        <div class="card f">
-          <textarea id="a-task" rows="2" placeholder="О чём задача? (по описанию ЦУП подскажет агента — решаешь ты)"></textarea>
-          <div class="pinrow"><select id="a-agent"><option>claude</option><option>opencode</option><option>hermes</option><option>prime</option><option>kimi</option></select>
-            <input id="a-proj" placeholder="проект: имя папки в E:\Documents\Agents" style="flex:1;min-width:160px">
-            <button id="a-start">Запустить агента</button></div>
-          <div class="c-est" id="a-why">Агент откроется в окне терминала, в песочнице, через Диспетчер. Модель выберется по папке проекта.</div>
-        </div>
-        <div class="label">Ступени: 0 быстро·core → 1 думает·core → 2 быстро·slim → 3 думает·slim → 4 думает·full → 5 генералист быстро·full → 6 генералист думает·full → человек / консультант</div>
-        <div class="sess" id="sess"><div class="empty">Агенты ещё не работали через Диспетчер. Запуск: <code>cup agent opencode проект</code>.</div></div>
+        <div class="row"><h2 style="margin:0">Сессии</h2><span class="muted" style="font-size:.84rem">ступени: 0 быстро·core → 1 думает·core → 2 быстро·slim → 3 думает·slim → 4 думает·full → 5 ген. быстро → 6 ген. думает → человек</span></div>
+        <div id="a-list"></div>
       </section>
       <section>
-        <div class="sec-h"><h2>Ночной консультант</h2><span class="label" id="cons-night"></span></div>
-        <div id="cons"></div>
-        <div class="card f">
-          <input id="q-proj" placeholder="папка проекта (путь в WSL)">
-          <textarea id="q-text" rows="2" placeholder="Вопрос: что не получается и что уже пробовали"></textarea>
+        <div class="row"><h2 style="margin:0">Ночной консультант</h2><span class="pill" id="q-night"></span></div>
+        <div id="q-list"></div>
+        <div class="card row">
+          <input id="q-proj" class="grow" placeholder="папка проекта (путь в WSL)">
+          <input id="q-text" class="grow" style="flex:2" placeholder="Вопрос: что не получается и что уже пробовали">
           <button id="q-add">В очередь на ночь</button>
         </div>
       </section>
+    </div>
+
+    <!-- МЕДИА -->
+    <div class="view" id="v-media" hidden>
       <section>
-        <div style="display:flex;align-items:baseline;gap:12px"><h2>Языковые модели</h2><button id="unload">Выгрузить всё</button></div>
-        <div class="models" id="models"></div>
-      </section>
-      <section>
-        <div class="sec-h"><h2>Фото и видео</h2><span class="pill" id="comfy-state">—</span><button id="comfy-toggle">Запустить</button></div>
-        <div class="label">ComfyUI занимает всю видеокарту: на время работы языковые модели выгружаются, агенты получают «СТОП: не влезает».</div>
-        <div class="card f">
-          <div class="pinrow"><select id="g-kind"></select><span class="c-est" id="g-hint"></span></div>
-          <textarea id="g-text" rows="2" placeholder="Что нарисовать (лучше по-английски): a cardboard robot on a desk, soft light"></textarea>
-          <div class="pinrow"><button id="g-go">Создать</button><a id="g-open" href="http://localhost:8188" target="_blank" rel="noopener" class="c-est">открыть ComfyUI целиком →</a></div>
-          <div class="c-est" id="g-status"></div>
-          <div class="gen-out" id="g-out"></div>
+        <div class="row"><h2 style="margin:0">Фото и видео</h2><span class="pill" id="m-state">—</span><button id="m-toggle">Запустить ComfyUI</button>
+          <a class="muted" style="font-size:.82rem" href="http://localhost:8188" target="_blank" rel="noopener">ComfyUI целиком →</a></div>
+        <div class="muted" style="font-size:.84rem">ComfyUI занимает всю видеокарту: на время работы языковые модели выключены, агенты и чат получают «модели недоступны».</div>
+        <div class="card" style="display:flex;flex-direction:column;gap:8px">
+          <div class="row"><select id="m-kind"></select><span class="muted" id="m-eta" style="font-size:.82rem"></span></div>
+          <textarea id="m-text" rows="2" placeholder="Что создать (лучше по-английски): a cardboard robot on a desk, soft light"></textarea>
+          <div class="row"><button id="m-go">Создать</button><span class="est" id="m-status"></span></div>
         </div>
       </section>
+      <section><h2>Готовое</h2><div class="gallery" id="m-gallery"></div></section>
     </div>
-  </div>
+
+    <!-- УПРАВЛЕНИЕ -->
+    <div class="view" id="v-manage" hidden>
+      <section>
+        <div class="row"><h2 style="margin:0">Языковые модели</h2><button id="g-unload">Выгрузить всё</button></div>
+        <div class="models" id="g-models"></div>
+      </section>
+      <section>
+        <h2>Фиксация для всех сессий</h2>
+        <div class="card row pins">
+          <select id="g-pm"></select>
+          <select id="g-pt"><option value="">быстро</option><option value="1">думает</option></select>
+          <select id="g-pa"><option value="">форма: по лестнице</option><option>core</option><option>slim</option><option>full</option></select>
+          <button id="g-pin">Зафиксировать для всех</button><button id="g-unpin">Снять</button>
+          <span class="muted" id="g-pinstate" style="font-size:.84rem"></span>
+        </div>
+      </section>
+      <section>
+        <h2>Диспетчер</h2>
+        <div class="card" id="g-disp"></div>
+      </section>
+      <section>
+        <h2>Команды Windows</h2>
+        <div class="card tbl" id="g-bridge"></div>
+      </section>
+    </div>
+  </main>
 </div>
+
+<div class="drawer" id="drawer" hidden><div class="in">
+  <div class="hd"><h3 id="d-title" style="flex:1">Транскрипт</h3><button id="d-close">Закрыть</button></div>
+  <div class="sc" id="d-body"></div>
+</div></div>
 <div class="toast" id="toast" hidden></div>
+
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const j = async (u, o) => { try { const r = await fetch(u, o); return await r.json(); } catch (e) { return null; } };
-function toast(t){ const el=$("toast"); el.textContent=t; el.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(()=>el.hidden=true,4000); }
+const post = (u, b) => j(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b || {})});
+const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
+function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 4000); }
+const ago = ts => { const s = Date.now()/1000 - ts; return s < 90 ? `${Math.round(s)} с назад` : s < 5400 ? `${Math.round(s/60)} мин назад` : s < 129600 ? `${Math.round(s/3600)} ч назад` : new Date(ts*1000).toLocaleDateString("ru"); };
+const MODELS = ["omni-q6", "omni-q4", "omni-q6x2", "omni-q4x2", "gen"];
+const rungLabel = s => s ? `${s.model} · ${s.think ? "думает" : "быстро"}${s.agent ? " · " + s.agent : ""}` : "вершина: нужен человек";
 
+/* ---------- тема и панель ---------- */
+// тема: авто (как в Windows) → светлая → тёмная
+const THEMES = {auto: "◐ авто", light: "○ светлая", dark: "● тёмная"};
+function setTheme(t){
+  if(t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  store.set("theme", t); $("theme-btn").textContent = THEMES[t];
+}
+setTheme(THEMES[store.get("theme")] ? store.get("theme") : "auto");
+$("theme-btn").onclick = () => { const k = Object.keys(THEMES); setTheme(k[(k.indexOf(store.get("theme") || "auto") + 1) % k.length]); };
+function setSide(on){ document.body.classList.toggle("side-off", !on); store.set("side", on ? "1" : "0"); }
+setSide(store.get("side") !== "0");
+$("side-btn").onclick = () => setSide(document.body.classList.contains("side-off"));
+
+/* ---------- вкладки ---------- */
+function tab(name){
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + name);
+  store.set("tab", name); location.hash = name;
+  ({chat: chatsList, agents: () => { launches(); consults(); }, media: () => { media(); gallery(); }, manage: manage}[name] || (() => {}))();
+}
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dataset.tab));
+
+/* ---------- состояние (левая панель) ---------- */
 async function status(){
   const s = await j("/api/status"); if(!s) return;
-  $("lamps").innerHTML = s.items.map(i => `<div class="lamp ${i.state}"><i></i><b>${esc(i.name)}</b><span>${esc(i.text)}</span></div>`).join("");
-  const bad = s.items.filter(i=>i.state==="bad").length, warn = s.items.filter(i=>i.state==="warn").length;
-  const o = $("overall"); o.className = "overall " + (bad ? "p-bad" : warn ? "p-warn" : "p-ok");
+  $("lamps").innerHTML = s.items.map(i => `<div class="lamp ${i.state} ${i.stale ? "stale" : ""}"><i></i><div><b>${esc(i.name)}</b><span>${esc(i.text)}</span></div></div>`).join("");
+  const bad = s.items.filter(i => i.state === "bad").length, warn = s.items.filter(i => i.state === "warn").length;
+  const o = $("overall"); o.className = "pill " + (bad ? "p-bad" : warn ? "p-warn" : "p-ok");
   o.textContent = bad ? `внимание: ${bad}` : warn ? `предупреждений: ${warn}` : "всё в порядке";
 }
-async function models(){
-  const m = await j("/api/models"); if(!m) return;
-  $("models").innerHTML = m.map(x => `<div class="card model ${x.loaded?"on":""}"><span class="id">${esc(x.id)}</span><span class="nm">${esc(x.name)}</span>
-    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : `<button data-m="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
-  document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
-    if (b.dataset.m === "monster" && !b.dataset.sure){ b.dataset.sure=1; b.textContent="Точно? Windows останется ~4 ГБ"; return; }
-    b.disabled = true; b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.m} — до 4 минут`);
-    const r = await j("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({model:b.dataset.m})});
-    toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : "Не вышло загрузить"); models(); status();
-  });
-}
-$("unload").onclick = async () => { await j("/api/unload", {method:"POST"}); toast("Модели выгружены"); models(); };
-const log = () => {};   // журнал Диспетчера с пульта убран (01.10): данные — в /admin/log и в карточках сессий
-const KIND = {win_cmd:"команда", job_start:"запустить задачу", job_stop:"остановить задачу"};
+
+/* ---------- подтверждения Windows (на всех вкладках) ---------- */
+const KIND = {win_cmd: "команда", job_start: "запустить задачу", job_stop: "остановить задачу"};
 async function bridge(){
-  // подтверждения команд агентов для Windows — блок виден только когда что-то ждёт решения
   const b = await j("/api/bridge"); if(!b) return;
-  $("bridge-sec").hidden = !(b.up && b.pending.length);
-  if(!b.up || !b.pending.length){ document.title = "ЦУП FUJION"; return; }
-  const pend = b.pending.map(p => `<div class="card req"><div class="req-h"><span class="pill p-warn">${esc(KIND[p.kind]||p.kind)}</span>
-      <span>${esc(p.agent)} · сессия ${esc(p.session)}</span></div><pre>${esc(p.command)}</pre><div class="req-cwd">${esc(p.cwd||"")}</div>
-      <div class="req-b"><button data-d="allow" data-i="${p.id}">Разрешить</button>${p.kind==="win_cmd"?`<button data-d="allow_session" data-i="${p.id}">На эту сессию</button>`:""}
-      <button data-d="deny" data-i="${p.id}">Запретить</button></div></div>`).join("");
-  $("bridge").innerHTML = pend;
-  document.querySelectorAll("[data-d]").forEach(x => x.onclick = async () => {
-    x.disabled = true;
-    await j(`/api/bridge/decide/${x.dataset.i}`, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({decision:x.dataset.d})});
-    toast(x.dataset.d==="deny" ? "Запрещено" : "Разрешено"); bridge();
-  });
-  document.title = b.pending.length ? `(${b.pending.length}) ЦУП FUJION` : "ЦУП FUJION";
+  const p = b.up ? b.pending : [];
+  $("bridge").hidden = !p.length;
+  document.title = p.length ? `(${p.length}) ЦУП FUJION` : "ЦУП FUJION";
+  $("bridge").innerHTML = p.map(x => `<div class="req"><div class="row"><span class="pill p-warn">Windows: ${esc(KIND[x.kind] || x.kind)}</span>
+    <span class="muted" style="font-size:.84rem">${esc(x.agent)} · ${esc(x.session)}</span></div><pre>${esc(x.command)}</pre>
+    <div class="faint mono">${esc(x.cwd || "")}</div><div class="row"><button data-d="allow" data-i="${x.id}">Разрешить</button>
+    ${x.kind === "win_cmd" ? `<button data-d="allow_session" data-i="${x.id}">На эту сессию</button>` : ""}<button class="r-bad" data-d="deny" data-i="${x.id}">Запретить</button></div></div>`).join("");
 }
-/* ---------------- Диспетчер: консоль, сессии, консультант (01.10) ---------------- */
-const post = (u, b) => j(u, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(b||{})});
-const MODELS = ["omni-q6","omni-q4","omni-q6x2","omni-q4x2","gen"];
-const rungLabel = s => s ? `${s.model} · ${s.think ? "думает" : "быстро"}${s.agent ? " · " + s.agent : ""}` : "вершина: нужен человек";
-let C = newConv();
-function newConv(){ return {sid: "c" + Math.random().toString(16).slice(2, 8), msgs: [], estimated: false, busy: false}; }
-function rateBox(session){
-  return `<div class="rate" data-s="${esc(session)}"><button class="r-bad" data-v="bad">Не справилась</button><button data-v="ok">Нормально</button><button class="r-good" data-v="good">Справилась</button></div>`;
-}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-d]"); if(!b) return;
+  b.disabled = true; await post(`/api/bridge/decide/${b.dataset.i}`, {decision: b.dataset.d});
+  toast(b.dataset.d === "deny" ? "Запрещено" : "Разрешено"); bridge();
+});
+
+/* ---------- оценки (чат и агенты) ---------- */
+const rateBox = s => `<div class="rate" data-s="${esc(s)}"><button class="r-bad" data-v="bad">Не справилась</button><button data-v="ok">Нормально</button><button class="r-good" data-v="good">Справилась</button></div>`;
 document.addEventListener("click", async e => {
   const b = e.target.closest(".rate button"); if(!b) return;
   const box = b.closest(".rate"); if(box.classList.contains("done")) return;
   const r = await post("/api/d/rate", {session: box.dataset.s, verdict: b.dataset.v});
   box.classList.add("done"); b.classList.add("sel");
-  toast(r && r.ok ? `Оценка записана: ${r.effect}` : (r && r.error) || "Диспетчер недоступен"); sessions();
+  toast(r && r.ok ? `Оценка записана: ${r.effect}` : (r && r.error) || "Диспетчер недоступен");
 });
+
+/* ---------- ЧАТ ---------- */
+let C = null;
+const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false, project: ""});
+async function chatsList(){
+  const L = await j("/api/chats") || [];
+  $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}">${esc(c.title)}<small>${ago(c.updated)} · ${c.n} сообщ.</small></li>`).join("")
+    : '<li class="faint" style="cursor:default">пока пусто</li>';
+}
+$("c-list").onclick = async e => {
+  const li = e.target.closest("[data-c]"); if(!li) return;
+  const c = await j(`/api/chats/${li.dataset.c}`); if(!c) return;
+  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false, project: c.project || ""};
+  $("c-proj").value = C.project; renderConv(); chatsList();
+};
+$("c-new").onclick = () => { C = newConv(); $("c-proj").value = ""; $("c-est").textContent = ""; $("c-model").textContent = "модель выберет Диспетчер"; renderConv(); chatsList(); };
 function renderConv(){
   const el = $("c-msgs");
-  if(!C.msgs.length){ el.innerHTML = '<div class="empty">Новый разговор. Модель выберет Диспетчер; под ответом — оценка.</div>'; return; }
+  if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор. Модель выберет Диспетчер по длине сообщения и папке проекта.<br>Под ответом — оценка: «не справилась» поднимает ступень (рассуждение → генералист).</div>'; return; }
+  const last = C.msgs.length - 1;
   el.innerHTML = C.msgs.map((m, i) => m.role === "user" ? `<div class="msg u"><div class="t">${esc(m.content)}</div></div>` :
-    `<div class="msg a"><div class="t">${esc(m.content || "…")}</div><div class="meta">${esc(m.meta || "")}</div>${m.done && i === C.msgs.length-1 ? rateBox("cup:" + C.sid) : ""}</div>`).join("");
+    `<div class="msg a">${m.reasoning ? `<details><summary>рассуждение · ${m.reasoning.length} симв.</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
+     <div class="t">${esc(m.content || "…")}</div><div class="meta">${esc(m.meta || "")}</div>${m.done && i === last ? rateBox("cup:" + C.id) : ""}</div>`).join("");
   el.scrollTop = el.scrollHeight;
 }
 let estT;
 async function estimate(preload){
   const text = $("c-text").value, proj = $("c-proj").value.trim();
-  if(!text && !proj) { $("c-est").textContent = ""; return; }
-  const e = await post("/api/d/estimate", {agent: "cup", rid: C.sid, message: text, project: proj || undefined, preload});
+  if(!text && !proj){ $("c-est").textContent = ""; return; }
+  const e = await post("/api/d/estimate", {agent: "cup", rid: C.id, message: text, project: proj || undefined, preload});
   if(!e || e.error){ $("c-est").textContent = e ? e.error : "Диспетчер недоступен"; return; }
   const p = e.project ? ` · проект ${e.project.files} файлов ~${Math.round(e.project.tokens/1000)}K` : "";
   $("c-est").textContent = `~${Math.round(e.need_tokens/1000)}K токенов${p} → ${e.model}${e.preloading ? " · загружается" : ""}${e.gen_reachable ? "" : " · генералист не вместит"}`;
@@ -248,15 +364,15 @@ $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTime
 $("c-proj").addEventListener("change", () => estimate(false));
 $("c-text").addEventListener("keydown", e => { if(e.key === "Enter" && e.ctrlKey) send(); });
 $("c-send").onclick = send;
-$("c-new").onclick = () => { C = newConv(); renderConv(); $("c-est").textContent = ""; $("c-model").textContent = "модель выберет Диспетчер"; };
+const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta}) => ({role, content, reasoning, meta})), project: $("c-proj").value.trim() || null});
 async function send(){
   const text = $("c-text").value.trim(); if(!text || C.busy) return;
   C.busy = true; $("c-send").disabled = true; $("c-text").value = "";
-  C.msgs.push({role: "user", content: text});
-  const a = {role: "assistant", content: "", meta: "жду модель…", done: false}; C.msgs.push(a); renderConv();
-  const t0 = Date.now(); let think = 0, model = "";
+  C.msgs.push({role: "user", content: text, done: true});
+  const a = {role: "assistant", content: "", reasoning: "", meta: "жду модель…", done: false}; C.msgs.push(a); renderConv();
+  const t0 = Date.now(); let model = "";
   try{
-    const r = await fetch(`/api/chat/${C.sid}`, {method:"POST", headers:{"Content-Type":"application/json"},
+    const r = await fetch(`/api/chat/${C.id}`, {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({messages: C.msgs.filter(m => m !== a).map(m => ({role: m.role, content: m.content}))})});
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
     for(;;){
@@ -267,68 +383,88 @@ async function send(){
         if(!line.startsWith("data:") || line === "data: [DONE]") continue;
         try{
           const o = JSON.parse(line.slice(5)); if(o.error){ a.content += `\n[ошибка: ${o.error.message}]`; continue; }
-          model = (o.model || "").split("/").pop().replace(/\.gguf$/, "") || model; const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
-          a.content += d.content || ""; think += (d.reasoning_content || "").length;
+          model = (o.model || "").split("/").pop().replace(/\.gguf$/, "") || model;
+          const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
+          a.content += d.content || ""; a.reasoning += d.reasoning_content || "";
         }catch(_){}
       }
-      a.meta = `${model || "…"} · ${((Date.now()-t0)/1000).toFixed(0)} с${think ? ` · рассуждала ${think} симв.` : ""}`; renderConv();
+      a.meta = `${model || "…"} · ${((Date.now() - t0)/1000).toFixed(0)} с`; renderConv();
     }
   }catch(e){ a.content += `\n[ошибка связи: ${e}]`; }
-  a.done = true; C.busy = false; $("c-send").disabled = false; $("c-model").textContent = model || "—"; renderConv(); sessions();
+  a.done = true; C.busy = false; $("c-send").disabled = false; $("c-model").textContent = model || "—";
+  renderConv(); await saveConv(); chatsList();
 }
-async function sessions(){
-  const [L, st, log] = await Promise.all([j("/api/d/ladder"), j("/api/d/state"), j("/api/d/log?n=300")]);
-  if(L && !L.error) $("policy").textContent = `политика ${L.policy}${L.global_pin ? " · фиксация " + (L.global_pin.model || "") : ""}`;
-  if(!L || L.error || !st){ $("sess").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
-  const last = {}; (log || []).forEach(r => { if(r.session && !last[r.session]) last[r.session] = r; });
-  const now = Date.now()/1000;
-  const ids = Object.keys(L.sessions).filter(s => !s.startsWith("cup:") && last[s] && now - last[s].ts < 6*3600)
-    .sort((a, b) => last[b].ts - last[a].ts);
-  if(!ids.length){ $("sess").innerHTML = '<div class="empty">Активных сессий агентов нет (за 6 ч). Запуск: <code>cup agent opencode проект</code>.</div>'; return; }
-  $("sess").innerHTML = ids.map(s => {
-    const x = L.sessions[s], r = last[s] || {}, lad = x.ladder || [], cur = lad[x.rung];
-    const steps = lad.map((_, i) => `<i class="${i < x.rung ? "past" : i === x.rung ? "cur" : ""}" title="${esc(rungLabel(lad[i]))}"></i>`).join("");
-    const pin = x.pin;
-    return `<div class="card s"><div class="hd"><b>${esc(s)}</b><span class="label">ход ${x.turn ?? "?"} · ${new Date(r.ts*1000).toLocaleTimeString("ru")}</span></div>
-      <div class="steps">${steps}</div>
-      <div class="rung">${pin ? "ФИКСАЦИЯ: " + esc(rungLabel(pin)) : `ступень ${x.rung}: ${esc(rungLabel(cur))}`}</div>
-      ${x.tried && x.tried.length ? `<div class="prev">пробовали: ${esc(x.tried.slice(-2).join("; "))}</div>` : ""}
-      <div class="prev">«${esc(r.user_preview || "")}»</div>
-      ${rateBox(s)}
-      <div class="pinrow"><select data-pm><option value="">модель: как идёт</option>${MODELS.map(m => `<option>${m}</option>`).join("")}</select>
+
+/* ---------- АГЕНТЫ ---------- */
+$("a-pin").innerHTML += MODELS.map(m => `<option value="${m}">${m} · быстро</option><option value="${m}|1">${m} · думает</option>`).join("");
+const pinOf = v => v ? {model: v.split("|")[0], think: v.endsWith("|1")} : null;
+$("a-start").onclick = async () => {
+  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch", profile: $("a-prof").value, pin: pinOf($("a-pin").value)});
+  toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
+};
+async function launches(){
+  const L = await j("/api/agent/launches"); if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
+  if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
+  $("a-list").innerHTML = L.map(x => {
+    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin;
+    const steps = lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${esc(rungLabel(lad[i]))}"></i>`).join("");
+    const state = !v ? '<span class="pill">ещё не обращался к моделям</span>' :
+      `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">${pin ? "фиксация: " + esc(rungLabel(pin)) : "ступень " + v.rung + ": " + esc(rungLabel(cur))}</span>`;
+    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}
+        <span class="faint mono">${esc(x.rid)}${x.parent ? " ← " + esc(x.parent) : ""} · ${ago(x.created)}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
+      ${steps ? `<div class="steps">${steps}</div>` : ""}
+      ${v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
+      <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
+        ${v ? rateBox(v.session) : ""}<button class="ghost" data-ask="${x.rid}" data-proj="${esc(x.project)}">Консультанту</button>
+        <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
+      <div class="row pins"><select data-pm><option value="">модель: по лестнице</option>${MODELS.map(m => `<option>${m}</option>`).join("")}</select>
         <select data-pt><option value="">быстро</option><option value="1">думает</option></select>
-        <select data-pa><option value="">форма: как идёт</option><option>core</option><option>slim</option><option>full</option></select>
-        <button data-pin="${esc(s)}">Зафиксировать</button>${pin ? `<button data-unpin="${esc(s)}">Снять</button>` : ""}
-        <button data-ask="${esc(s)}">Консультанту</button></div></div>`;
+        <select data-pa><option value="">форма: по лестнице</option><option>core</option><option>slim</option><option>full</option></select>
+        <button data-pin="${x.rid}">Зафиксировать</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></div>`;
   }).join("");
 }
 document.addEventListener("click", async e => {
-  const p = e.target.closest("[data-pin]"), u = e.target.closest("[data-unpin]"), q = e.target.closest("[data-ask]");
-  if(p){ const row = p.closest(".pinrow");
-    const r = await post("/api/d/pin", {session: p.dataset.pin, model: row.querySelector("[data-pm]").value || undefined,
-      think: !!row.querySelector("[data-pt]").value, agent: row.querySelector("[data-pa]").value || undefined});
-    toast(r && r.ok ? "Зафиксировано — лестница этой сессии выключена" : (r && r.error) || "не вышло"); sessions(); }
-  if(u){ await post("/api/d/pin", {session: u.dataset.unpin, clear: true}); toast("Фиксация снята"); sessions(); }
-  if(q){ const proj = $("q-proj").value.trim();
-    if(!proj){ $("q-proj").focus(); toast("Укажи папку проекта в блоке «Ночной консультант»"); return; }
-    const r = await post("/api/d/consult", {session: q.dataset.ask, project: proj});
-    toast(r && r.ok ? `В очередь консультанта (№${r.id}), окно ${r.night}` : (r && r.error) || "не вышло"); consults(); }
+  const t = e.target;
+  const rs = t.closest("[data-resume]"), tr = t.closest("[data-tr]"), pn = t.closest("[data-pin]"), up = t.closest("[data-unpin]"), hd = t.closest("[data-hide]"), ak = t.closest("[data-ask]");
+  if(rs){ const r = await post(`/api/agent/resume/${rs.dataset.resume}`); toast(r && r.ok ? `${r.agent} продолжает сессию в окне терминала` : (r && r.error) || "не вышло"); setTimeout(launches, 1500); }
+  if(tr) transcript(tr.dataset.tr);
+  if(pn){ const row = pn.closest(".pins");
+    const r = await post(`/api/agent/pin/${pn.dataset.pin}`, {model: row.querySelector("[data-pm]").value || undefined, think: !!row.querySelector("[data-pt]").value, agent: row.querySelector("[data-pa]").value || undefined});
+    toast(r && r.ok ? "Зафиксировано — «Продолжить» сохранит фиксацию" : "не вышло"); launches(); }
+  if(up){ await post(`/api/agent/pin/${up.dataset.unpin}`, {clear: true}); toast("Фиксация снята"); launches(); }
+  if(hd){ await post(`/api/agent/hide/${hd.dataset.hide}`); launches(); }
+  if(ak){ const proj = "/mnt/e/Documents/Agents/" + ak.dataset.proj;
+    const live = (await j("/api/agent/launches") || []).find(x => x.rid === ak.dataset.ask);
+    const r = await post("/api/d/consult", {project: proj, session: live && live.live ? live.live.session : undefined, question: live && live.live ? undefined : `Проект ${proj}: что не получается у агента?`});
+    toast(r && r.ok ? `В очереди консультанта (№${r.id}), окно ${r.night}` : (r && r.error) || "не вышло"); consults(); }
 });
+async function transcript(rid){
+  $("drawer").hidden = false; $("d-title").textContent = `Транскрипт · ${rid}`; $("d-body").innerHTML = '<div class="empty">загружаю…</div>';
+  const t = await j(`/api/agent/transcript/${rid}`);
+  if(!t || t.error){ $("d-body").innerHTML = `<div class="empty">${esc((t && t.error) || "нет данных")} — агент ещё не обращался к моделям через Диспетчер.</div>`; return; }
+  const blocks = c => typeof c === "string" ? `<pre>${esc(c)}</pre>` : (c || []).map(b => b.type === "text" ? `<pre>${esc(b.text)}</pre>`
+      : b.type === "tool_use" ? `<div class="tool">→ ${esc(b.name)} ${esc(JSON.stringify(b.input).slice(0, 400))}</div>`
+      : b.type === "tool_result" ? `<div class="tool">← ${esc((typeof b.content === "string" ? b.content : JSON.stringify(b.content)).slice(0, 600))}</div>` : "").join("");
+  const msgs = (t.messages || []).map(m => `<div class="tm ${m.role}"><div class="who">${esc(m.role)}</div>${blocks(m.content)}
+      ${(m.tool_calls || []).map(c => `<div class="tool">→ ${esc(c.function && c.function.name)} ${esc(String(c.function && c.function.arguments).slice(0, 400))}</div>`).join("")}</div>`).join("");
+  $("d-body").innerHTML = `<div class="faint mono">${esc(t.model)} · ступень ${t.rung ?? "—"} · ${esc(t.form || "")} · ${ago(t.ts)}</div>` + msgs;
+  $("d-body").scrollTop = $("d-body").scrollHeight;
+}
+$("d-close").onclick = () => $("drawer").hidden = true;
+$("drawer").onclick = e => { if(e.target.id === "drawer") $("drawer").hidden = true; };
 async function consults(){
-  const c = await j("/api/d/consults"); if(!c || c.error){ $("cons").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
-  $("cons-night").textContent = `окно ${c.night}${c.in_night ? " · сейчас ночь" : ""}${c.running ? " · идёт №" + c.running : ""}`;
-  const S = {queued:"в очереди", running:"думает", done:"готово", failed:"сбой"}, P = {queued:"p-warn", running:"p-warn", done:"p-ok", failed:"p-bad"};
-  $("cons").innerHTML = !c.items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта, ничего не меняет, пишет диагноз, план и риски.</div>' :
-    `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Проект</th><th>Вопрос</th><th>Просмотров</th><th></th></tr></thead><tbody>${
-    c.items.slice(0, 12).map(x => `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span></td><td class="why">${esc(x.project)}</td>
-      <td class="why">${esc((x.question || "").slice(0, 140))}${x.note ? `<br><i>${esc(x.note)}</i>` : ""}</td><td>${x.steps ?? 0}</td>
-      <td>${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-run="${x.id}">Сейчас</button>` : ""}</td></tr>
-      <tr hidden id="rep-${x.id}"><td colspan="6"><div class="rep"></div></td></tr>`).join("")}</tbody></table></div>`;
+  const c = await j("/api/d/consults"); if(!c || c.error){ $("q-list").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
+  $("q-night").textContent = `окно ${c.night}${c.in_night ? " · сейчас ночь" : ""}${c.running ? " · идёт №" + c.running : ""}`;
+  const S = {queued: "в очереди", running: "думает", done: "готово", failed: "сбой"}, P = {queued: "p-warn", running: "p-warn", done: "p-ok", failed: "p-bad"};
+  $("q-list").innerHTML = !c.items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта, ничего не меняет, пишет диагноз, план и риски.</div>' :
+    `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${c.items.slice(0, 15).map(x =>
+      `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span></td><td>${esc((x.question || "").slice(0, 160))}<div class="faint mono">${esc(x.project)}</div></td>
+       <td>${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-run="${x.id}">Сейчас</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
 }
 document.addEventListener("click", async e => {
   const r = e.target.closest("[data-rep]"), n = e.target.closest("[data-run]");
-  if(r){ const row = $("rep-" + r.dataset.rep); if(!row.hidden){ row.hidden = true; return; }
-    const c = await j(`/api/d/consult/${r.dataset.rep}`); row.querySelector(".rep").textContent = (c && c.text) || "нет отчёта"; row.hidden = false; }
+  if(r){ const c = await j(`/api/d/consult/${r.dataset.rep}`); $("drawer").hidden = false; $("d-title").textContent = `Консультация №${r.dataset.rep}`;
+    $("d-body").innerHTML = `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
   if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }
 });
@@ -336,57 +472,80 @@ $("q-add").onclick = async () => {
   const r = await post("/api/d/consult", {project: $("q-proj").value.trim(), question: $("q-text").value.trim()});
   toast(r && r.ok ? `В очереди (№${r.id}), ночное окно ${r.night}` : (r && r.error) || "не вышло"); if(r && r.ok) $("q-text").value = ""; consults();
 };
-/* ---------------- фото и видео (ComfyUI) ---------------- */
-let MEDIA = {running: false}, genT;
+
+/* ---------- МЕДИА ---------- */
+let M = {running: false}, genT;
 async function media(){
-  const m = await j("/api/media"); if(!m) return;
-  MEDIA = m;
-  if(!$("g-kind").options.length) $("g-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("");
-  $("g-hint").textContent = (m.kinds[$("g-kind").value] || {}).eta || "";
-  $("comfy-state").className = "pill " + (m.running ? "p-ok" : "p-warn");
-  $("comfy-state").textContent = m.running ? "ComfyUI работает · языковые модели выключены" : "выключено";
-  $("comfy-toggle").textContent = m.running ? "Выключить (вернуть языковые модели)" : "Запустить";
-  $("g-go").disabled = !m.running;
+  const m = await j("/api/media"); if(!m) return; M = m;
+  if(!$("m-kind").options.length) $("m-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("");
+  $("m-eta").textContent = (m.kinds[$("m-kind").value] || {}).eta || "";
+  $("m-state").className = "pill " + (m.running ? "p-ok" : ""); $("m-state").textContent = m.running ? "ComfyUI работает · языковые модели выключены" : "выключено";
+  $("m-toggle").textContent = m.running ? "Выключить (вернуть языковые модели)" : "Запустить ComfyUI";
+  $("m-go").disabled = !m.running;
 }
-$("g-kind").onchange = media;
-$("comfy-toggle").onclick = async () => {
-  const b = $("comfy-toggle"); b.disabled = true;
-  if(MEDIA.running){ await post("/api/media/stop"); toast("ComfyUI выключен, языковые модели вернулись"); }
-  else { await post("/api/media/start"); toast("ComfyUI запускается — до минуты; языковые модели выключены");
-    for(let i = 0; i < 60 && !(await j("/api/media")).running; i++) await new Promise(r => setTimeout(r, 2000)); }
+$("m-kind").onchange = media;
+$("m-toggle").onclick = async () => {
+  const b = $("m-toggle"); b.disabled = true;
+  if(M.running){ await post("/api/media/stop"); toast("ComfyUI выключен, языковые модели вернулись"); }
+  else { await post("/api/media/start"); toast("ComfyUI запускается — до минуты");
+    for(let i = 0; i < 60 && !((await j("/api/media")) || {}).running; i++) await new Promise(r => setTimeout(r, 2000)); }
   b.disabled = false; media(); status();
 };
-$("g-go").onclick = async () => {
-  const r = await post("/api/media/gen", {kind: $("g-kind").value, prompt: $("g-text").value});
+$("m-go").onclick = async () => {
+  const r = await post("/api/media/gen", {kind: $("m-kind").value, prompt: $("m-text").value});
   if(!r || r.error){ toast((r && r.error) || "не вышло"); return; }
-  $("g-go").disabled = true; clearInterval(genT);
+  $("m-go").disabled = true; clearInterval(genT);
   genT = setInterval(async () => {
     const s = await j(`/api/media/job/${r.id}`); if(!s) return;
-    const S = {queued: "в очереди", running: "рисует", done: "готово", error: "ошибка"};
-    $("g-status").textContent = `${S[s.state] || s.state} · ${s.sec ?? 0} с${s.error ? " · " + s.error : ""}`;
-    if(s.state === "done" || s.state === "error"){ clearInterval(genT); $("g-go").disabled = false;
-      (s.files || []).forEach(f => { const u = `/api/media/file?path=${encodeURIComponent(f)}`;
-        $("g-out").insertAdjacentHTML("afterbegin", `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc($("g-text").value)}"></a>`); });
-      if(s.files && s.files.length) $("g-status").textContent += ` · сохранено в ${s.files[0].includes("/Videos/") ? "F:\\Videos\\FUJION" : "F:\\Pictures\\FUJION"}`; }
+    const S = {queued: "в очереди", running: "создаётся", done: "готово", error: "ошибка"};
+    $("m-status").textContent = `${S[s.state] || s.state} · ${s.sec ?? 0} с${s.error ? " · " + s.error : ""}`;
+    if(s.state === "done" || s.state === "error"){ clearInterval(genT); $("m-go").disabled = false; gallery(); }
   }, 3000);
 };
-media(); setInterval(media, 15000);
+async function gallery(){
+  const g = await j("/api/media/gallery") || [];
+  $("m-gallery").innerHTML = g.length ? g.map(f => { const u = `/api/media/file?path=${encodeURIComponent(f.path)}`;
+    return `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc(f.name)}" loading="lazy"><small>${esc(f.name)} · ${ago(f.ts)}</small></a>`; }).join("")
+    : '<div class="empty">Пока ничего не создано.</div>';
+}
 
-let sgT;
-$("a-task").addEventListener("input", () => { clearTimeout(sgT); sgT = setTimeout(async () => {
-  const s = await post("/api/agent/suggest", {text: $("a-task").value}); if(!s) return;
-  $("a-agent").value = s.agent; $("a-why").textContent = `Подсказка: ${s.agent} (${s.why}) — ${s.agents[s.agent] || ""}`; }, 500); });
-$("a-start").onclick = async () => {
-  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch"});
-  toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло");
+/* ---------- УПРАВЛЕНИЕ ---------- */
+$("g-pm").innerHTML = '<option value="">модель: по лестнице</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
+async function manage(){
+  const [m, st, L, b] = await Promise.all([j("/api/models"), j("/api/d/state"), j("/api/d/ladder"), j("/api/bridge")]);
+  if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>
+    ${x.loaded ? '<span class="pill p-ok">загружена</span>' : `<button data-load="${esc(x.id)}">Загрузить</button>`}</div>`).join("");
+  const gp = L && L.global_pin;
+  $("g-pinstate").textContent = gp ? `сейчас: ${rungLabel(gp)}` : "сейчас нет — у каждой сессии своя лестница";
+  if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
+    <span class="muted" style="font-size:.84rem">загружена: ${esc(st.running || "—")} · сессий ${Object.keys(st.sessions || {}).length}
+    · ${st.yielding_to_windows ? "УСТУПИЛ WINDOWS" : "Windows хватает памяти"} · консультант: ${st.consult_running ? "работает" : "ждёт ночи"}</span></div>`;
+  else $("g-disp").innerHTML = '<div class="empty">Диспетчер недоступен.</div>';
+  $("g-bridge").innerHTML = !b || !b.up ? '<div class="empty">Мост к Windows не запущен.</div>' : !b.history.length ? '<div class="empty">Команд ещё не было.</div>' :
+    `<table><thead><tr><th>Время</th><th>Агент</th><th>Команда</th><th>Решение</th><th>Код</th></tr></thead><tbody>${b.history.map(h =>
+    `<tr><td class="mono">${new Date(h.ts*1000).toLocaleTimeString("ru")}</td><td>${esc(h.agent)}</td><td class="mono">${esc(h.command)}</td><td>${esc(h.decision)}</td><td>${h.code ?? ""}</td></tr>`).join("")}</tbody></table>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-load]"); if(!b) return;
+  if(b.dataset.load === "monster" && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Windows останется ~4 ГБ"; return; }
+  b.disabled = true; b.textContent = "грузится…"; toast(`Загружаю ${b.dataset.load} — до 4 минут`);
+  const r = await post("/api/load", {model: b.dataset.load}); toast(r && r.ok ? `${r.model} загружена за ${r.sec} с` : "Не вышло загрузить"); manage(); status();
+});
+$("g-unload").onclick = async () => { await post("/api/unload"); toast("Модели выгружены"); manage(); };
+$("g-pin").onclick = async () => {
+  const r = await post("/api/d/pin", {model: $("g-pm").value || undefined, think: !!$("g-pt").value, agent: $("g-pa").value || undefined});
+  toast(r && r.ok ? "Зафиксировано для всех сессий — лестница выключена" : (r && r.error) || "не вышло"); manage();
 };
-let evT; try{ const es = new EventSource("/api/events");
-  es.onmessage = () => { clearTimeout(evT); evT = setTimeout(() => { sessions(); log(); consults(); }, 800); }; }catch(_){}
-renderConv(); sessions(); consults(); setInterval(sessions, 15000); setInterval(consults, 30000);
+$("g-unpin").onclick = async () => { await post("/api/d/pin", {clear: true}); toast("Фиксация снята"); manage(); };
 
-setInterval(()=>$("clock").textContent=new Date().toLocaleString("ru",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}),1000);
-status(); models(); bridge();
-setInterval(bridge,3000); setInterval(status,10000); setInterval(models,10000);
+/* ---------- старт ---------- */
+C = newConv(); renderConv();
+tab((location.hash || "").slice(1) || store.get("tab") || "chat");
+status(); bridge();
+setInterval(status, 8000); setInterval(bridge, 3000);
+setInterval(() => { const t = store.get("tab"); if(t === "agents"){ launches(); consults(); } if(t === "manage") manage(); }, 12000);
+let evT; try{ const es = new EventSource("/api/events");
+  es.onmessage = () => { clearTimeout(evT); evT = setTimeout(() => { if(store.get("tab") === "agents") launches(); }, 800); }; }catch(_){}
 </script>
 </body>
 </html>

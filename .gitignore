@@ -14,3 +14,5 @@ dispatcher/journal.db
 dispatcher/.venv/
 dispatcher/consults/
 dispatcher/pins.json
+dispatcher/transcripts/
+cup/cup.db

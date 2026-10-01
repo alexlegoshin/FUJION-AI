@@ -1,0 +1,74 @@
+"""Реестр ЦУП (01.10): разговоры чата и запуски агентов — чтобы из пульта продолжать одной кнопкой с теми же параметрами.
+sqlite cup/cup.db. Ничего не удаляется: «скрыть» — флаг hidden. Транскрипт агента — в Диспетчере (/admin/transcript), здесь —
+что, где и как запускали (агент, проект, профиль, фиксация), и цепочка «продолжено из»."""
+import json, os, sqlite3, threading, time, uuid
+
+DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cup.db")
+LOCK = threading.Lock()
+db = sqlite3.connect(DB, check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, project TEXT, created REAL, updated REAL, messages TEXT, hidden INTEGER DEFAULT 0)")
+db.execute("CREATE TABLE IF NOT EXISTS launches (rid TEXT PRIMARY KEY, agent TEXT, project TEXT, profile TEXT, pin TEXT, created REAL, parent TEXT, hidden INTEGER DEFAULT 0)")
+db.commit()
+
+
+def new_id(prefix=""):
+    return prefix + uuid.uuid4().hex[:8]
+
+
+# ---------------- чат
+def chats():
+    with LOCK:
+        rows = db.execute("SELECT id, title, project, created, updated, messages FROM chats WHERE hidden=0 ORDER BY updated DESC LIMIT 200").fetchall()
+    return [{"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "n": len(json.loads(r[5] or "[]"))} for r in rows]
+
+
+def chat(cid):
+    with LOCK:
+        r = db.execute("SELECT id, title, project, created, updated, messages FROM chats WHERE id=?", (cid,)).fetchone()
+    return {"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "messages": json.loads(r[5] or "[]")} if r else None
+
+
+def save_chat(cid, messages, title=None, project=None):
+    now = time.time()
+    first = next((m.get("content", "") for m in messages if m.get("role") == "user"), "") or "Новый разговор"
+    with LOCK:
+        if db.execute("SELECT 1 FROM chats WHERE id=?", (cid,)).fetchone():
+            db.execute("UPDATE chats SET messages=?, updated=?, title=COALESCE(?, title), project=COALESCE(?, project) WHERE id=?",
+                       (json.dumps(messages, ensure_ascii=False), now, title, project, cid))
+        else:
+            db.execute("INSERT INTO chats (id, title, project, created, updated, messages) VALUES (?,?,?,?,?,?)",
+                       (cid, title or first[:60], project, now, now, json.dumps(messages, ensure_ascii=False)))
+        db.commit()
+
+
+def hide_chat(cid):
+    with LOCK:
+        db.execute("UPDATE chats SET hidden=1 WHERE id=?", (cid,)); db.commit()
+
+
+# ---------------- агенты
+def add_launch(rid, agent, project, profile, pin=None, parent=None):
+    with LOCK:
+        db.execute("INSERT INTO launches (rid, agent, project, profile, pin, created, parent) VALUES (?,?,?,?,?,?,?)",
+                   (rid, agent, project, profile, json.dumps(pin) if pin else None, time.time(), parent))
+        db.commit()
+
+
+def launches(n=60):
+    with LOCK:
+        rows = db.execute("SELECT rid, agent, project, profile, pin, created, parent FROM launches WHERE hidden=0 ORDER BY created DESC LIMIT ?", (n,)).fetchall()
+    return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6]} for r in rows]
+
+
+def launch(rid):
+    return next((x for x in launches(10000) if x["rid"] == rid), None)
+
+
+def set_pin(rid, pin):
+    with LOCK:
+        db.execute("UPDATE launches SET pin=? WHERE rid=?", (json.dumps(pin) if pin else None, rid)); db.commit()
+
+
+def hide_launch(rid):
+    with LOCK:
+        db.execute("UPDATE launches SET hidden=1 WHERE rid=?", (rid,)); db.commit()

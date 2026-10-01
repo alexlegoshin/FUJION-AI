@@ -6,7 +6,7 @@ B1: пропуск обычных и потоковых запросов (OpenAI
 Адреса:  /a/<агент>/<id>/v1/…  — агенты (free-* запрещены)      /offline/v1/…  — только free-* (чат без сети)
          /v1/…                 — вручную (free-* запрещены)      /admin/state, /admin/log — для ЦУП
 Запуск:  .venv/bin/python app.py  (порт из dispatcher.yaml или DISPATCHER_PORT)"""
-import asyncio, hashlib, json, os, sqlite3, threading, time
+import asyncio, hashlib, json, os, re, sqlite3, threading, time
 from contextlib import asynccontextmanager
 
 import httpx, yaml
@@ -141,12 +141,28 @@ except Exception:
     PINS = {}          # "global" | <сессия> -> {model, think, agent, until, scope}
 
 
-def active_pin(session):
-    """фиксация для сессии (своя важнее глобальной); просроченные снимаются"""
+def active_pin(session, addr=None):
+    """фиксация для сессии (своя важнее глобальной); addr — «агент:id адреса запуска» (ЦУП ставит фиксацию до первого
+    запроса, когда ключ сессии агента ещё неизвестен — например, при «Продолжить»); просроченные снимаются"""
     now = time.time()
     for k in [k for k, v in PINS.items() if v.get("until") and v["until"] < now]:
         PINS.pop(k, None)
-    return PINS.get(session) or PINS.get("global")
+    return PINS.get(session) or (PINS.get(addr) if addr else None) or PINS.get("global")
+
+
+# ---------------------------------------------------------------- транскрипты сессий (01.10): переписка, какой её видела модель
+TRANS_DIR = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "transcripts")
+
+
+def save_transcript(session, body, meta):
+    """последнее тело запроса сессии = вся переписка до него (без описаний инструментов) — для просмотра и «Продолжить»"""
+    try:
+        os.makedirs(TRANS_DIR, exist_ok=True)
+        safe = re.sub(r"[^\w.\-]", "_", session or "unknown")[:120]
+        json.dump({"session": session, "ts": time.time(), **meta, "system": body.get("system"), "messages": body.get("messages")},
+                  open(os.path.join(TRANS_DIR, safe + ".json"), "w"), ensure_ascii=False)
+    except Exception:
+        pass
 
 
 def save_pins():
@@ -306,6 +322,7 @@ async def route(model_req, est, client, service=None, session=None):
 
 # ---------------------------------------------------------------- начальный выбор модели до загрузки (01.10, идея Алексея)
 HINTS = {}                       # "агент:id адреса" -> {"model", "ts", "need"} — выбор estimate для сессии, маршрут auto берёт его
+ADDR = {}                        # сессия -> "агент:id адреса запуска" (ЦУП связывает свой запуск с сессией агента)
 SEEN = {}                        # сессия -> время последнего запроса агента (для «работают параллельно»)
 OVERHEAD = {"opencode": 4500, "hermes": 4900, "kimi": 7500, "prime": 1900, "claude": 3200, "cup": 600}   # промпт агента в core, замер 01.10
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", ".idea", ".mypy_cache"}
@@ -490,7 +507,7 @@ async def admin_ladder():
     for s, st in ESC.st.items():
         lad = ESC.ladder(st["base"], st.get("aware", False)) if st.get("base") else []
         out[s] = {"rung": st["rung"], "base": st["base"], "turn": st["turn"], "tried": st["tried"], "aware": st.get("aware", False),
-                  "ladder": lad, "pin": active_pin(s)}
+                  "ladder": lad, "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s)}
     return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global")}
 
 
@@ -507,8 +524,8 @@ async def admin_pin(request: Request):
         return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
     if m and not PROFILES[m].get("agents", True):
         return JSONResponse({"error": f"{m} — только для чата без сети"}, status_code=400)
-    if j.get("agent") not in (None, "core", "full"):
-        return JSONResponse({"error": "agent: core | full"}, status_code=400)
+    if j.get("agent") not in (None, "core", "slim", "full"):
+        return JSONResponse({"error": "agent: core | slim | full"}, status_code=400)
     p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent"), "scope": key,
          "until": time.time() + float(j["ttl_s"]) if j.get("ttl_s") else None}
     PINS[key] = p; save_pins(); publish("pin", {"session": key, "pin": p})
@@ -602,6 +619,23 @@ async def admin_consult_run(request: Request):
     return {"ok": True, "id": cid}
 
 
+@app.get("/admin/transcript")
+async def admin_transcript(session: str = "", addr: str = ""):
+    """переписка сессии, какой её видела модель (последний запрос): по ключу сессии или по адресу запуска «агент:id»"""
+    files = []
+    if os.path.isdir(TRANS_DIR):
+        for fn in os.listdir(TRANS_DIR):
+            try:
+                t = json.load(open(os.path.join(TRANS_DIR, fn)))
+            except Exception:
+                continue
+            if (session and t.get("session") == session) or (addr and t.get("addr") == addr):
+                files.append(t)
+    if not files:
+        return JSONResponse({"error": "транскрипта нет"}, status_code=404)
+    return max(files, key=lambda t: t.get("ts", 0))
+
+
 @app.post("/admin/unload")
 async def admin_unload():
     await unload_all(); publish("unload", {})
@@ -678,6 +712,8 @@ async def proxy(full: str, request: Request):
     rec["policy"] = POL["name"]
     if client == "agent" and agent != "cup" and not rec.get("service"):
         LAST_AGENT[0] = SEEN[rec["session"]] = time.time()
+    if client == "agent" and sid:
+        ADDR[rec["session"]] = f"{agent}:{sid}"
     # ---- выбор estimate до загрузки (ЦУП / cup agent) — для auto, пока контекст сессии не перерос его
     hint = HINTS.get(f"{agent}:{sid}") if sid else None
     if hint and (not body.get("model") or body.get("model") == "auto") and not rec.get("service"):
@@ -695,7 +731,7 @@ async def proxy(full: str, request: Request):
     # ---- B5: эскалация — escalate всегда в списке, сигналы застревания, лестница (passive — только журнал)
     esc_on = agent_turn and POL["escalation"] and not POL["passive"]
     done_on = agent_turn and not console and POL["done_check"] != "off" and not POL["passive"]
-    pin = active_pin(rec.get("session")) if agent_turn else None
+    pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
     if pin:
         esc_on = False                                       # фиксация в ЦУП выключает лестницу этой сессии
     if esc_on and ESC.tool_enabled() and body.get("tools"):
@@ -760,6 +796,9 @@ async def proxy(full: str, request: Request):
         return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
     body["model"] = model
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
+    if agent_turn and not rec.get("service"):
+        save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
+                                                   "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn")})
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)

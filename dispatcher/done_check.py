@@ -13,7 +13,10 @@ import json, re
 
 SHELLISH = re.compile(r"bash|shell|terminal|exec|command|run|ipython|python", re.I)
 EDITISH = re.compile(r"edit|write|patch|replace|create|apply|insert|str_replace", re.I)
-TESTCMD = re.compile(r"unittest|pytest|\bnpm (run )?test|\bgo test|cargo test|make test|\btox\b|\bjest\b|vitest|test_\w+\.py|tests?/")
+# 01.10: только настоящие запуски тестов. Было ещё «test_\w+\.py|tests?/» — ловило любые пути со словом test
+# (в InteropTools папка Testing: git/grep считались тестами → ложные отказы «тесты не зелёные» в живой сессии opencode)
+TESTCMD = re.compile(r"\b(python3?|py)\s+-m\s+(unittest|pytest)\b|\bpytest\b|\bnpm (run )?test\b|\byarn test\b|\bpnpm test\b|\bgo test\b|"
+                     r"\bcargo test\b|\bmake (test|check)\b|\btox\b|\bjest\b|\bvitest\b|\bdotnet test\b|\bmvn test\b|\bgradle test\b|\bctest\b")
 SHELL_EDIT = re.compile(r"sed -i|>\s*\S+\.\w+|tee \S+\.\w+|cat\s*>|apply_patch|patch -p")
 RED = re.compile(r"FAILED|\bFAIL\b|Traceback|\bError\b|\bfailed\b|errors?=\d|AssertionError|[1-9]\d* failed")
 GREEN = re.compile(r"\bOK\b|\bpassed\b|0 failed|PASSED|All tests pass")
@@ -94,7 +97,7 @@ def note_for(state, detail, mode, asked=()):
         if state == "no_tests_after_edit":
             return "tests", ("[FUJION] Ты закончил, но после последней правки тесты не запускались. Запусти тесты проекта и проверь вывод. "
                              "Если тестов нет — напиши минимальные на каждое требование задачи и запусти.")
-        if state in ("red", "red?"):
+        if state == "red":                      # «red?» (вывод неясный) — не повод отказывать
             return "tests", f"[FUJION] Последний запуск тестов не зелёный:\n{detail}\nИсправь и запусти тесты снова, прежде чем заканчивать."
         if state == "no_tests" and "no_tests" not in asked:
             return "no_tests", "[FUJION] Ты не запускал тесты. Запусти тесты проекта (или напиши минимальные на требования задачи) и проверь вывод."
