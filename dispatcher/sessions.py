@@ -57,6 +57,20 @@ def is_user_msg(m):
     return m.get("role") == "user" and bool(user_text(m))
 
 
+def is_human(msgs, i, markers=()):
+    """сообщение msgs[i] — настоящий ход человека (02.10, для ВСЕХ агентов). Не человек: служебное сообщение, которое агент
+    подкладывает от имени пользователя сразу ПОСЛЕ результатов инструментов, без ответа ассистента между ними (opencode:
+    «Attached media from tool result…» после чтения картинки; человек не может вклиниться, пока ассистент не ответил), и
+    сообщения с маркерами «продолжай» (continue_markers в dispatcher.yaml: общие + у агента)"""
+    m = msgs[i]
+    if not is_user_msg(m):
+        return False
+    if i > 0 and msgs[i - 1].get("role") == "tool":
+        return False
+    t = user_text(m)
+    return not any(c in t for c in markers)
+
+
 def tool_results(msgs):
     """тексты результатов инструментов: OpenAI role=tool, Anthropic tool_result (+ is_error)"""
     out = []
@@ -78,7 +92,11 @@ class Sessions:
 
     def adapter(self, agent):
         base = dict(self.ad.get("default", {}))
-        base.update(self.ad.get(agent or "", {}))
+        own = self.ad.get(agent or "", {})
+        marks = list(base.get("continue_markers") or []) + list(own.get("continue_markers") or [])   # маркеры общие + агента (не заменяют друг друга)
+        base.update(own)
+        if marks:
+            base["continue_markers"] = marks
         return base
 
     def classify(self, body, headers, client, agent, sid_addr):
@@ -114,12 +132,9 @@ class Sessions:
         # ---- последнее настоящее сообщение пользователя (служебные «продолжай» — мимо)
         cont = ad.get("continue_markers", [])
         u = ""
-        for m in reversed(msgs):
-            if is_user_msg(m):
-                t = user_text(m)
-                if any(c in t for c in cont):
-                    continue
-                u = t
+        for i in range(len(msgs) - 1, -1, -1):
+            if is_human(msgs, i, cont):
+                u = user_text(msgs[i])
                 break
         uh = h(u) if u else None
         bh = h(json.dumps(body, sort_keys=True, ensure_ascii=False))

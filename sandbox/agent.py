@@ -38,6 +38,39 @@ def base_url(agent, rid):
         return "http://127.0.0.1:8080", "llama-swap напрямую (Диспетчер не запущен)", False
 
 
+SNAP_ROOT = "/mnt/e/Documents/Agents/_snapshots"
+SNAP_SKIP = {"venv", ".venv", "node_modules", ".git", "__pycache__", ".fujion-trash", ".jobs"}
+SNAP_MAX = 300 * 1024 * 1024
+
+
+def snapshot_project(project):
+    """02.10: перед запуском агента — копия проекта (без venv/node_modules/.git…), чтобы порча файлов агентом была обратимой
+    (в первой же сессии сайта Q4 затёрла до 0 байт три фото заказчика). Не больше SNAP_MAX; ошибка снимка запуску не мешает."""
+    import shutil, time
+    try:
+        total = 0
+        for dp, dn, fn in os.walk(project):
+            dn[:] = [d for d in dn if d not in SNAP_SKIP]
+            for f in fn:
+                try:
+                    total += os.path.getsize(os.path.join(dp, f))
+                except OSError:
+                    pass
+        if total == 0:
+            return None
+        if total > SNAP_MAX:
+            print(f"снимок проекта пропущен: {total // 1048576} МБ больше лимита {SNAP_MAX // 1048576} МБ")
+            return None
+        dst = f"{SNAP_ROOT}/{os.path.basename(project)}/{time.strftime('%Y-%m-%d_%H%M')}"
+        if os.path.exists(dst):
+            return dst
+        shutil.copytree(project, dst, ignore=shutil.ignore_patterns(*SNAP_SKIP))
+        return dst
+    except Exception as e:
+        print("снимок проекта не сделан:", e)
+        return None
+
+
 def estimate(agent, rid, project):
     """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает базу (Q6/Q4/двойные) и грузит её
     (если на запуск поставлена фиксация модели — грузит её)"""
@@ -53,7 +86,8 @@ def configs(cfgdir, url, default="omni-q4"):
     os.makedirs(cfgdir, exist_ok=True)
     json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"fujion/{default}", "small_model": f"fujion/{default}",
                "provider": {"fujion": {"npm": "@ai-sdk/openai-compatible", "name": "FUJION", "options": {"baseURL": f"{url}/v1"},
-                                       "models": {m: {"name": m, "attachment": m == "gen", "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
+                                       "models": {m: {"name": m, "attachment": m in ("gen", "auto"), "modalities": {"input": ["text", "image"] if m in ("gen", "auto") else ["text"], "output": ["text"]},
+                                                      "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
               open(f"{cfgdir}/opencode.json", "w"))
     # context_length: hermes сжимает историю по нему (порог % окна); у нашего /v1/models окна нет — без него угадывал (01.10 вечер)
     # background_review: после хода hermes сам гонял «обзор навыков» (до 16 запросов к модели от имени пользователя) —
@@ -191,6 +225,10 @@ def main():
         sys.exit(__doc__)
     agent = a[0]; project = os.path.join(AGENTS_DIR, a[1] if len(a) > 1 else "scratch")
     os.makedirs(project, exist_ok=True)
+    if "--check" not in argv:
+        sp = snapshot_project(project)
+        if sp:
+            print(f"снимок проекта перед запуском: {sp.replace('/mnt/e/', 'E:/')}")
     rid = rid or secrets.token_hex(3)
     if "--resume" in argv:
         CMD[agent] = ([CMD[agent][0], "--continue"] + CMD[agent][1:]) if agent == "hermes" else CMD[agent] + CONTINUE[agent]

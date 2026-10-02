@@ -399,24 +399,57 @@ def compat(body, up_path):
     return body
 
 
+IMG_TYPES = ("image_url", "image", "input_image")
+
+
+def needs_vision(body):
+    """в сообщениях есть картинки (OpenAI image_url / Anthropic image) — такой запрос может обработать только модель с зрением"""
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("type") in IMG_TYPES:
+                return True
+            return any(walk(v) for v in o.values() if isinstance(v, (dict, list)))
+        if isinstance(o, list):
+            return any(walk(v) for v in o if isinstance(v, (dict, list)))
+        return False
+    return walk(body.get("messages") or [])
+
+
+def _strip_images(o):
+    """картинка в оценке — ~1200 токенов (4000 символов), а не её base64 (3 МБ скриншот давал бы «переполнение» на ровном месте)"""
+    if isinstance(o, dict):
+        if o.get("type") in IMG_TYPES:
+            return {"type": "image", "n": "x" * 4000}
+        return {k: _strip_images(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_strip_images(v) for v in o]
+    return o
+
+
 def est_tokens(body):
-    n = len(json.dumps(body.get("messages", []), ensure_ascii=False)) + len(json.dumps(body.get("tools", []), ensure_ascii=False)) + len(str(body.get("system", "")))
+    msgs = body.get("messages", [])
+    if needs_vision(body):
+        msgs = _strip_images(msgs)
+    n = len(json.dumps(msgs, ensure_ascii=False)) + len(json.dumps(body.get("tools", []), ensure_ascii=False)) + len(str(body.get("system", "")))
     return int(n / CFG["route"].get("chars_per_token", 3.3))
 
 
-def last_user(body):
-    """последнее сообщение человека (без tool_result и служебных <system-reminder>) — для журнала и оценок"""
+def last_user(body, markers=()):
+    """последнее сообщение человека (без tool_result, <system-reminder> и служебных сообщений агента — sessions.is_human) —
+    для журнала, шагов и оценок"""
     import sessions as _S
-    for m in reversed(body.get("messages") or []):
-        if _S.is_user_msg(m):
-            return _S.user_text(m)
+    msgs = body.get("messages") or []
+    for i in range(len(msgs) - 1, -1, -1):
+        if _S.is_human(msgs, i, markers):
+            return _S.user_text(msgs[i])
     return ""
 
 
-def prev_user(body):
+def prev_user(body, markers=()):
     """предыдущее сообщение человека (контекст для оценки шага: «ещё раз», «не то» без него непонятны)"""
     import sessions as _S
-    us = [_S.user_text(m) for m in (body.get("messages") or []) if _S.is_user_msg(m)]
+    msgs = body.get("messages") or []
+    us = [_S.user_text(msgs[i]) for i in range(len(msgs)) if _S.is_human(msgs, i, markers)]
     return us[-2] if len(us) > 1 else None
 
 
@@ -1305,7 +1338,7 @@ async def proxy(full: str, request: Request):
     anthropic = up_path.split("?")[0].endswith("/messages")
     body = compat(body, up_path)
     est = est_tokens(body)
-    u = last_user(body)
+    u = last_user(body, SESS.adapter(agent).get("continue_markers", []))
     rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
                n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), est_tokens=est, keepalives=0,
                user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500])
@@ -1445,6 +1478,9 @@ async def proxy(full: str, request: Request):
     if consult_note and not note_done[0]:                    # путь без build() (нет лестницы и фиксации)
         body = E.add_note(body, anthropic, consult_note)
     orig = body
+    # ---- 02.10: картинки в запросе — только gen (единственная модель с зрением); явная фиксация человека сильнее
+    if agent_turn and not console and not pin and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
+        model, rule = "gen", rule + " · картинки в запросе → gen (зрение только у него)"
     # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
     lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
     if client == "agent" and not console and not rec.get("service") and lim > 0 and est > lim:
@@ -1498,7 +1534,7 @@ async def proxy(full: str, request: Request):
             # не загружено ничего подходящего (пусто, монстр, без цензуры) — модель шага: её всё равно грузить
             rp = PROFILES.get(running or "", {})
             tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
-            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body), info.get("project")))
+            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])), info.get("project")))
         rec["step_id"] = STEP_OF.get(s_)
         if s_ in DELIVER and rec["step_id"]:
             CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])

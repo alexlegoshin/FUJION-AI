@@ -13,7 +13,7 @@ profiles:
   omni-q6x2:  {ctx: 65536,  slots: 2, agents: true}
   omni-q4:    {ctx: 163840, slots: 1, agents: true}
   omni-q4x2:  {ctx: 81920,  slots: 2, agents: true}
-  gen:        {ctx: 65536,  slots: 1, agents: true}
+  gen:        {ctx: 65536,  slots: 1, agents: true, vision: true}   # 02.10: единственная модель с зрением (mmproj) — запросы с картинками идут только сюда
   monster:    {ctx: 16384,  slots: 1, agents: true, night: true}
   free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
   free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
@@ -118,6 +118,8 @@ adapters:
   default:
     session_headers: [x-fujion-session]   # 01.10: чат ЦУП с явной моделью / без цензуры — сессия = разговор (удаляется вместе с ним)
     parent_headers: []
+    # 02.10: служебные сообщения агентов от имени пользователя — не ход человека (общие для всех; у агента добавляются свои)
+    continue_markers: ["Attached media from tool result:"]
     service_max_tokens: 0            # эвристика «короткий без инструментов = служебный» выключена по умолчанию
     # 01.10 вечер: сжатие истории агентом — служебный запрос: не новый ход, без оценки шага и без «переполнения» в ответ
     # (иначе петля: агент сжимает -> Диспетчер «слишком длинно» -> снова сжимает); маршрут — в модель, что вмещает всю историю
@@ -133,7 +135,9 @@ adapters:
       title: ["You are a title generator"]
       compaction: ["You are a context summarization agent"]
       summary: ["Summarize what was done in this conversation"]
-    continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."]
+    # 02.10: «Attached media from tool result: …» opencode кладёт от имени пользователя после чтения картинки — это не ход человека
+    # (из-за него закончилась разовая фиксация «первый шаг генералистом» и дальше всё делала Q4 без зрения)
+    continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", "Attached media from tool result:"]
   hermes:                            # 01.10 вечер: hermes кладёт служебное от имени пользователя — это не шаги человека
     continue_markers: ["You've reached the maximum number of tool-calling iterations"]   # лимит итераций — тот же шаг
     service_text_markers:

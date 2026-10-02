@@ -224,6 +224,53 @@ class Live(unittest.TestCase):
         m3 = m2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "третий"}]
         self.assertNotEqual(ask(m3)[1], "gen")
 
+    def test_opencode_attached_media_message_is_not_a_turn(self):
+        """02.10: «Attached media from tool result…» (opencode кладёт от имени пользователя после чтения картинки) — не ход человека"""
+        U = f"{T1.U}/a/opencode/am1/v1/chat/completions"
+        ask = lambda msgs: httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+        m1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": "задача"}]
+        ask(m1)
+        m2 = m1 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                   {"role": "tool", "tool_call_id": "c1", "content": "Image read successfully"},
+                   {"role": "user", "content": "Attached media from tool result: ERROR: Cannot read image (this model does not support image input). Inform the user."}]
+        ask(m2)
+        log = httpx.get(f"{T1.U}/admin/log?n=2").json()
+        self.assertEqual([r["turn_new"] for r in log], [0, 1])              # новые сверху: второй запрос — тот же ход
+        self.assertEqual(log[0]["turn"], log[1]["turn"])
+
+    def test_images_go_to_vision_model_and_do_not_inflate_estimate(self):
+        """02.10: запрос с картинками — только gen (зрение), а оценка размера не раздувается base64"""
+        U = f"{T1.U}/a/opencode/im1/v1/chat/completions"
+        big = "A" * 3_000_000
+        body = {"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": [{"type": "text", "text": "что на фото?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + big}}]}]}
+        n0 = n_events()
+        r = httpx.post(U, json=body, timeout=60)
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        self.assertEqual(events_since(n0)[0][1], "gen")
+        log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
+        self.assertLess(log["est_tokens"], 20000)
+        self.assertIn("картинки", log.get("rule") or "")
+
+    def test_service_message_after_tool_results_is_not_a_turn_for_any_agent(self):
+        """02.10: пользовательское сообщение сразу после результатов инструментов (без ответа ассистента) — не ход; для всех агентов"""
+        for agent, sid in (("hermes", "hm1"), ("kimi", "km1"), ("prime", "pr1")):
+            U = f"{T1.U}/a/{agent}/{sid}/v1/chat/completions"
+            ask = lambda msgs: httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+            m1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": "сделай сайт"}]
+            ask(m1)
+            m2 = m1 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                       {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+                       {"role": "user", "content": "служебная вставка агента, которую человек не писал"}]
+            ask(m2)
+            log = httpx.get(f"{T1.U}/admin/log?n=2").json()
+            self.assertEqual([r["turn_new"] for r in log], [0, 1], agent)
+            self.assertEqual(log[0]["user_preview"][:10], "сделай сай", agent)           # в шаг/журнал попадает слова человека, не вставка
+            # а настоящий новый ход (после ответа ассистента) — считается
+            m3 = m2 + [{"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь добавь футер"}]
+            ask(m3)
+            self.assertEqual(httpx.get(f"{T1.U}/admin/log?n=1").json()[0]["turn_new"], 1, agent)
+
     def test_estimate_and_hint(self):
         d = tempfile.mkdtemp()
         open(os.path.join(d, "a.py"), "w").write("x = 1\n" * 50000)                       # ~300 КБ текста ≈ 90K токенов
