@@ -10,10 +10,12 @@ WAIT = float(os.environ.get("FUJION_BRIDGE_WAIT", 600))
 
 TOOLS = [
     {"name": "win_cmd", "description": "Run ONE Windows cmd.exe command on the host (not in Linux). A human must approve it in the FUJION control panel first; "
-     "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start.",
-     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string", "description": "Linux path like /mnt/e/Documents/Agents/proj"}}, "required": ["command"]}},
-    {"name": "job_start", "description": "Start a long-running Windows command in the background (simulation, build). Needs human approval. Output goes to <cwd>/.jobs/<id>.log.",
-     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}}, "required": ["command"]}},
+     "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start. Notes: cmd.exe syntax (chain with && , not ';'); "
+     "bare `python`/`python3` on the Windows PATH is only a Microsoft Store stub — use C:\\anaconda3\\python.exe; to serve a static site for the human use a job.",
+     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string", "description": "Absolute folder, either /mnt/e/Documents/Agents/proj or E:\\Documents\\Agents\\proj"}}, "required": ["command"]}},
+    {"name": "job_start", "description": "Start a long-running Windows command in the background (simulation, build, local web server). Needs human approval. Output goes to <cwd>/.jobs/<id>.log; "
+     "the reply says whether the process is still alive after 2 s. cmd.exe syntax; use C:\\anaconda3\\python.exe, not `python` (Store stub).",
+     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
     {"name": "job_status", "description": "Is the background job still running, and the last lines of its log. No approval needed.",
      "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
     {"name": "job_stop", "description": "Stop a background job. Needs human approval.",

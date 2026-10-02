@@ -51,6 +51,30 @@ def winpath(p):
         return None
 
 
+def lin(p):
+    """02.10: агент часто даёт Windows-путь (E:\\..., E:/...) — а мост работает в WSL: subprocess(cwd=) и makedirs от такого пути падали
+    («No such file»), а job_start молча создавал папку «E:» ОТНОСИТЕЛЬНО своей рабочей папки (E:\\Documents\\Claude Code\\_outside\\tools\\E\\…) и рапортовал
+    «запущена». Приводим к /mnt/<диск>/…; относительный путь — ошибка, а не молчаливое создание папок."""
+    if not p:
+        return p
+    p = str(p).strip().strip('"')
+    import re
+    m = re.match(r"^([A-Za-z]):[\\/]*(.*)$", p)
+    if m:
+        return f"/mnt/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
+    return p
+
+
+def cwd_error(cwd):
+    if not cwd:
+        return None
+    if not os.path.isabs(cwd):
+        return f"cwd должен быть абсолютным (/mnt/e/... или E:\\...), получено: {cwd}"
+    if not os.path.isdir(cwd):
+        return f"папки нет: {cwd} (WSL-вид пути; диски — /mnt/c, /mnt/e, /mnt/f)"
+    return None
+
+
 def run_cmd(command, cwd):
     if FAKE:
         return 0, f"[FAKE] {command} (в {cwd})"
@@ -80,7 +104,21 @@ def start_job(jid, command, cwd):
     except Exception:
         return 1, f"не запустилось: {err[-500:]}"
     JOBS[jid] = {"pid": pid, "log": log, "command": command}
-    return 0, f"задача {jid} запущена, PID {pid}, журнал {log}"
+    # 02.10: раньше «запущена, PID …» писалось всегда, хоть процесс умер за долю секунды (python-заглушка Store, битый cwd) — агент не знал
+    time.sleep(2)
+    alive = job_alive(JOBS[jid])
+    try:
+        raw = open(log, "rb").read()
+        txt = raw.decode("utf-8") if raw.strip() else ""
+    except UnicodeDecodeError:
+        txt = raw.decode("cp866", "replace")
+    except OSError:
+        txt = None
+    if txt is None:
+        return 1, f"задача {jid}: PID {pid}, но журнал не создан ({log}) — команда не стартовала (проверь cwd и путь программы)"
+    if not alive:
+        return 0, f"задача {jid} завершилась за 2 с (PID {pid}); вывод:\n{txt[-1500:] or '(пусто)'}"
+    return 0, f"задача {jid} запущена и работает, PID {pid}, журнал {log}"
 
 
 def job_alive(j):
@@ -119,9 +157,14 @@ async def request_(request: Request):
     if kind not in ("win_cmd", "job_start", "job_stop"):
         return JSONResponse({"error": "kind: win_cmd | job_start | job_stop"}, status_code=400)
     it = {"id": uuid.uuid4().hex[:10], "ts": time.time(), "kind": kind, "agent": b.get("agent", "?"), "session": b.get("session", "?"),
-          "command": str(b.get("command", ""))[:4000], "cwd": b.get("cwd"), "state": "pending", "event": asyncio.Event()}
+          "command": str(b.get("command", ""))[:4000], "cwd": lin(b.get("cwd")), "state": "pending", "event": asyncio.Event()}
     if kind == "job_start":
         it["job"] = "job_" + it["id"]
+    bad = None if FAKE else (cwd_error(it["cwd"]) if kind in ("win_cmd", "job_start") else None)
+    if bad:                                           # не будим человека из-за заведомо неисполнимой команды
+        it.update(decision="error", decided_by="мост", code=-1, output=f"ошибка: {bad}", state="done")
+        ITEMS[it["id"]] = it; journal(it); it["event"].set()
+        return {"id": it["id"], "state": it["state"]}
     it["risk"], it["risk_why"] = policy.classify(it["command"], kind, await asyncio.to_thread(winpath, it["cwd"]) if it["cwd"] else None)
     it["perms"] = perms()
     ITEMS[it["id"]] = it
