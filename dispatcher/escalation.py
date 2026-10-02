@@ -266,6 +266,18 @@ class Escalation:
         s["tried"].append(why)
         return s["rung"]
 
+    SNAP_KEYS = ("rung", "floor", "tried", "attempts", "rep", "requests")
+
+    def snapshot(self, session):
+        """02.10: снимок ступени и памяти провала — чтобы эффект оценки человека можно было откатить, когда он оценку поменял"""
+        s = self.state(session)
+        return {k: (list(s[k]) if isinstance(s[k], list) else s[k]) for k in self.SNAP_KEYS}
+
+    def restore(self, session, snap):
+        s = self.state(session)
+        for k in self.SNAP_KEYS:
+            s[k] = list(snap[k]) if isinstance(snap[k], list) else snap[k]
+
     def set_rung(self, session, rung, why="выбор человека"):
         """ступень вручную (ЦУП): в пределах лестницы; память провала держит её на следующих ходах (в авто)"""
         s = self.state(session)

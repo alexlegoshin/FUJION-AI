@@ -404,6 +404,37 @@ class Live(unittest.TestCase):
         self.assertGreaterEqual(g["step"]["requests"], 2)
         self.assertIn("NaN", httpx.get(f"{T1.U}/admin/steps.csv").text)
 
+    def test_rerating_a_step_replaces_the_effect(self):
+        """02.10: оценку шага можно менять — действует последняя (раньше эффект копился: 3 → 2 поднимало дважды, 3 → 6 ступень не
+        возвращало, а на модель влияла только первая оценка)"""
+        u = f"{T1.U}/a/opencode/rr1/v1/chat/completions"
+        m1 = [{"role": "system", "content": "You are opencode"}, {"role": "user", "content": "сделай сайт"}]
+        httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": m1}, timeout=30)
+
+        def next_req(k):              # следующий запрос ТОГО ЖЕ хода (результат инструмента); -> (модель, думает)
+            msgs = m1 + sum(([{"role": "assistant", "content": "", "tool_calls": [{"id": f"t{i}", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                              {"role": "tool", "tool_call_id": f"t{i}", "content": "ok"}] for i in range(k)), [])
+            n0 = n_events()
+            httpx.post(u, json={"model": "omni-q6", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+            e = [x for x in events_since(n0) if x[0] == "start"][0]
+            return e[1], e[3]["think"], e[3]["note"]
+
+        rate = lambda sc: httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "opencode:rr1", "score": sc}).json()
+        self.assertEqual(next_req(1), ("omni-q6", False, False))
+        self.assertIn("ступень 1", rate(3)["effect"])                    # «Плохо»: ступень вверх (та же Q6, другая форма агента, модель получает заметку «не удалось»)
+        self.assertEqual(next_req(2), ("omni-q6", False, True))
+        r = rate(2)                                                      # передумал: «Очень плохо» — от ИСХОДНОГО состояния, а не поверх «Плохо»
+        self.assertIn("ступень 3", r["effect"]); self.assertIn("заменён", r["effect"])
+        self.assertEqual(next_req(3), ("omni-q4", True, True))
+        r = rate(2)                                                      # та же оценка ещё раз — не поднимает второй раз
+        self.assertIn("ступень 3", r["effect"])
+        self.assertEqual(next_req(4), ("omni-q4", True, True))
+        r = rate(6)                                                      # передумал в другую сторону: «Отлично» — подъём откатан
+        self.assertIn("память провала сброшена", r["effect"])
+        self.assertEqual(next_req(5), ("omni-q6", False, False))
+        self.assertIn("ступень 1", rate(3)["effect"])                    # и снова вниз — работает
+        self.assertEqual(next_req(6), ("omni-q6", False, True))
+
     def test_forget_chat_completely(self):
         httpx.post(f"{T1.U}/a/cup/fg1/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "секрет фг1"}]}, timeout=30)
         httpx.post(f"{T1.U}/v1/chat/completions", headers={"X-Fujion-Session": "cup:fg1"}, timeout=30,

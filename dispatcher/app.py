@@ -216,6 +216,7 @@ def rung_label(session, rung):
 import steps as ST              # noqa: E402  (шаги агентов: оценка задачи, телеметрия, оценка человека — 01.10)
 STEPS = ST.Steps(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]), rung_label)
 STEP_OF = {}                     # сессия -> id текущего шага
+RATE_FX = {}                     # id шага -> {snap, after, turn, score}: что сделала с лестницей оценка человека (чтобы смена оценки откатывала её)
 SCANS = {}                       # папка проекта -> (время, скан) — не сканировать на каждом шаге
 
 
@@ -962,6 +963,14 @@ async def admin_step_rate(request: Request):
     effect = "записано"
     live = step["kind"] == "agent" and s and STEP_OF.get(s) == sid      # эскалация — только по текущему шагу
     if score is not None and live and SETTINGS["mode"] == "auto" and not POL["passive"] and POL["escalation"] and s in ESC.st:
+        # 02.10 (Алексей): оценку шага можно менять — последняя и решает. Раньше эффект применялся поверх предыдущего (3 → 2 копило
+        # подъёмы, 3 → 6 ступень не возвращало, повтор той же оценки поднимал снова): «первая оценка выбирала модель, дальше
+        # смена оценки на модель не влияла». Теперь: прежний эффект ЭТОЙ оценки откатывается (если ступень с тех пор никто
+        # другой — застревание, escalate — не двигал), потом применяется эффект новой оценки от того же исходного состояния.
+        prev = RATE_FX.pop(sid, None)
+        if prev and ESC.state(s)["rung"] == prev["after"] and ESC.state(s).get("turn") == prev["turn"]:
+            ESC.restore(s, prev["snap"])
+        snap0 = ESC.snapshot(s)
         if score <= 3:
             # без баллов в причине — модели они ни к чему. Плохо — ступень; Очень плохо — следующий пролёт; Провал — gen быстрый
             why = "человека не устроил результат"
@@ -972,6 +981,11 @@ async def admin_step_rate(request: Request):
             effect = f"ступень {ESC.state(s)['rung']}: {rung_label(s, ESC.state(s)['rung'])}"
         else:
             ESC.state(s)["floor"] = (0, 0); effect = "записано, память провала сброшена"
+        if prev:
+            effect += " · эффект прежней оценки заменён"
+        RATE_FX[sid] = {"snap": snap0, "after": ESC.state(s)["rung"], "turn": ESC.state(s).get("turn"), "score": score}
+        while len(RATE_FX) > 200:
+            RATE_FX.pop(next(iter(RATE_FX)))
     if score is not None:      # и в общую таблицу оценок (совместимость: good/ok/bad)
         JOURNAL.write_rating(dict(ts=time.time(), session=s, turn=step.get("turn"), verdict="bad" if score <= 3 else "ok" if score == 4 else "good",
                                   note=f"{score} {ST.SCORES[score]}" + (f": {j['note']}" if j.get("note") else ""), effect=effect, policy=POL["name"],
