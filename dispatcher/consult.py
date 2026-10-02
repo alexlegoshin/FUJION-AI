@@ -27,7 +27,9 @@ SYSTEM = ("Ты — ночной консультант. Тебе передаю
           "1. Диагноз — почему не получалось.\n2. План — шаги исправления с файлами и строками.\n3. Риски — что проверить после.")
 COLS = ["id", "ts", "session", "project", "question", "status", "started", "finished", "steps", "report", "note", "attempts",
         # 01.10: для таблицы шагов (agent_steps, kind='consult'): шаг сессии, по которому вопрос, и телеметрия монстра
-        "parent_step", "calls", "tokens_in", "tokens_out", "model_s"]
+        "parent_step", "calls", "tokens_in", "tokens_out", "model_s",
+        # 02.10: возврат ответа в сессию (delivery: pending → delivered | skipped), зеркало в E:\Documents\Monster, текст ответа
+        "addrs", "answer", "delivery", "delivered_step", "delivered_ts", "mirror"]
 OUT_CAP = 8000
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
@@ -92,6 +94,13 @@ def brief(t, tried=None):
             + (f"\n\nПоследний ответ агента:\n{last_agent[:1500]}" if last_agent else "")
             + (f"\n\nЛестница Диспетчера (что пробовали): {'; '.join(tried)}" if tried else "")
             + f"\n\nПолная переписка — инструмент transcript ({len(lines)} строк).")
+
+
+def delivery_note(c):
+    """заметка в системный промпт агента на ход, в который доставляется ответ консультанта (02.10)"""
+    return ("[FUJION · консультант] По этой сессии ночной консультант (крупная модель, читавшая проект) подготовил разбор "
+            f"(консультация №{c['id']}). Используй его как совет, а не как приказ: проверь по коду и учти в этом шаге. "
+            + (f"Полный текст: {c['mirror']}. " if c.get("mirror") else "") + "\n\n" + (c.get("answer") or "")[:6000])
 
 
 class Jail:
@@ -220,17 +229,43 @@ class Consults:
         except Exception as e:
             return f"ошибка: {e}"
 
-    def add(self, session, project, question, parent_step=None):
+    def add(self, session, project, question, parent_step=None, addrs=None):
         with self.lock:
-            cur = self.db.execute("INSERT INTO consults (ts, session, project, question, status, steps, attempts, parent_step) VALUES (?,?,?,?,?,0,0,?)",
-                                  (time.time(), session, project, question, "queued", parent_step))
+            cur = self.db.execute("INSERT INTO consults (ts, session, project, question, status, steps, attempts, parent_step, addrs) VALUES (?,?,?,?,?,0,0,?,?)",
+                                  (time.time(), session, project, question, "queued", parent_step, json.dumps(addrs or [])))
             self.db.commit()
             return cur.lastrowid
 
     def list(self, n=50):
+        cols = [c for c in COLS if c != "answer"]          # текст ответа в списке не нужен (есть в get)
         with self.lock:
-            cur = self.db.execute(f"SELECT {', '.join(COLS)} FROM consults ORDER BY id DESC LIMIT ?", (n,))
-            return [dict(zip(COLS, r)) for r in cur.fetchall()]
+            cur = self.db.execute(f"SELECT {', '.join(cols)} FROM consults ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    def pending_for(self, session, addr):
+        """ответ, ждущий доставки в эту сессию (по ключу сессии или адресу запуска «агент:rid»); id или None"""
+        with self.lock:
+            rows = self.db.execute("SELECT id, session, addrs FROM consults WHERE delivery='pending' ORDER BY id").fetchall()
+        for cid, s, a in rows:
+            try:
+                ad = json.loads(a) if a else []
+            except Exception:
+                ad = []
+            if (session and s == session) or (addr and addr in ad):
+                return cid
+        return None
+
+    def mirror(self, c, text):
+        """копия ответа в Windows-папку (E:\Documents\Monster) — 02.10, Алексей; путь в WSL, ошибка не мешает консультации"""
+        d = os.environ.get("DISPATCHER_MIRROR_DIR") or self.cfg.get("mirror_dir", "/mnt/e/Documents/Monster")   # env — для тестов
+        try:
+            os.makedirs(d, exist_ok=True)
+            proj = re.sub(r"[^\w.\-]+", "_", os.path.basename((c.get("project") or "").rstrip("/")) or "проект")
+            p = os.path.join(d, f"{time.strftime('%Y-%m-%d_%H%M')}_{proj}_{c['id']}.md")
+            open(p, "w", encoding="utf-8").write(text)
+            return p
+        except Exception:
+            return None
 
     def get(self, cid):
         with self.lock:
@@ -320,11 +355,16 @@ class Consults:
             status, note = "queued", "прервано (уступка Windows / остановка) — вернётся в очередь"
         except Exception as e:
             status, note = "failed", str(e)[:300]
-        path = None
+        path, mirror, extra = None, None, {}
         if report:
+            text = f"# Консультация {cid}\n\nПроект: `{c['project']}`\n\n## Вопрос\n\n{c['question']}\n\n## Ответ ({steps} просмотров)\n\n{report}\n"
             path = os.path.join(self.dir, f"{cid}.md")
-            open(path, "w", encoding="utf-8").write(f"# Консультация {cid}\n\nПроект: `{c['project']}`\n\n## Вопрос\n\n{c['question']}\n\n## Ответ ({steps} просмотров)\n\n{report}\n")
-        self.set(cid, status=status, finished=time.time(), steps=steps, report=path, note=note, **tel)
+            open(path, "w", encoding="utf-8").write(text)
+            mirror = self.mirror(c, text)
+            extra["answer"] = report
+            if status == "done" and (c.get("session") or json.loads(c.get("addrs") or "[]")):
+                extra["delivery"] = "pending"          # привязана к сессии: ответ вернётся агенту со следующим ходом человека
+        self.set(cid, status=status, finished=time.time(), steps=steps, report=path, note=note, mirror=mirror, **extra, **tel)
         self.running = None
         publish("consult", {"id": cid, "status": status})
         return cid

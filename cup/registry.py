@@ -82,6 +82,30 @@ def set_pin(rid, pin):
         db.execute("UPDATE launches SET pin=? WHERE rid=?", (json.dumps(pin) if pin else None, rid)); db.commit()
 
 
+# ---------------- уборка (02.10): ЦУП → Управление → «Уборка»
+def counts():
+    with LOCK:
+        return {"chats": db.execute("SELECT COUNT(*) FROM chats").fetchone()[0], "launches": db.execute("SELECT COUNT(*) FROM launches").fetchone()[0]}
+
+
+def all_chat_ids():
+    with LOCK:
+        return [r[0] for r in db.execute("SELECT id FROM chats").fetchall()]
+
+
+def wipe_chats():
+    """все разговоры чата, включая скрытые, насовсем"""
+    with LOCK:
+        n = db.execute("DELETE FROM chats").rowcount; db.commit()
+    return n
+
+
+def wipe_launches():
+    with LOCK:
+        n = db.execute("DELETE FROM launches").rowcount; db.commit()
+    return n
+
+
 def hide_launch(rid):
     with LOCK:
         db.execute("UPDATE launches SET hidden=1 WHERE rid=?", (rid,)); db.commit()

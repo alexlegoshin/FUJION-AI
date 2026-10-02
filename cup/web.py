@@ -142,7 +142,7 @@ from fastapi.responses import StreamingResponse  # noqa: E402
 DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
 ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
-            "consult/settings", "consult/drain", "consult/cancel", "consult/edit",
+            "consult/settings", "consult/drain", "consult/cancel", "consult/edit", "consult/skip",
             "settings", "rung", "step/rate", "steps", "steps/scales"}
 
 
@@ -458,6 +458,14 @@ async def agent_launches():
         pass
     for x in L:
         x["live"] = next((lad[a] for a in addrs_of(x["agent"], x["chain"]) if a in lad), None)
+    try:        # 02.10: последняя консультация по сессии (ответ ждёт / доставлен в шаг N / не отправлять)
+        cons = (await HC.get(f"{DISP}/admin/consults?n=60", timeout=5)).json().get("items", [])
+    except Exception:
+        cons = []
+    for x in L:
+        ads, sess = set(addrs_of(x["agent"], x["chain"])), (x["live"] or {}).get("session")
+        mine = [c for c in cons if (sess and c.get("session") == sess) or ads & set(json.loads(c.get("addrs") or "[]"))]
+        x["consult"] = {k: mine[0].get(k) for k in ("id", "status", "delivery", "delivered_step", "mirror", "finished")} if mine else None
     return L
 
 
@@ -521,13 +529,14 @@ def project_path(p):
 
 
 @app.get("/api/agent/consult/{rid}")
-async def agent_consult_draft(rid: str):
-    """черновик вопроса консультанту: контекст сессии (задача, шаги агента, лестница) — человек правит и отправляет"""
+async def agent_consult_draft(rid: str, dossier: int = 1):
+    """черновик вопроса консультанту: досье по сессии от ЗАГРУЖЕННОЙ модели (что не получилось, почему, подозрения, что пробовали;
+    до минуты) или краткая справка (dossier=0) — человек правит и отправляет"""
     x = await agent_launches_one(rid, full=True)
     if not x:
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
-    r = await HC.post(f"{DISP}/admin/consult/brief", json={"session": (x.get("live") or {}).get("session"),
-                                                          "addrs": addrs_of(x["agent"], x["chain"])}, timeout=20)
+    r = await HC.post(f"{DISP}/admin/consult/brief", json={"session": (x.get("live") or {}).get("session"), "dossier": bool(dossier),
+                                                          "addrs": addrs_of(x["agent"], x["chain"])}, timeout=300)
     return dict(r.json(), project=project_path(x["project"]))
 
 
@@ -540,8 +549,37 @@ async def agent_consult(rid: str, request: Request):
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
     r = await HC.post(f"{DISP}/admin/consult", json={"project": project_path(x["project"]), "question": j.get("question"),
                                                     "session": (x.get("live") or {}).get("session"), "transcript": j.get("transcript", True),
-                                                    "addrs": addrs_of(x["agent"], x["chain"])}, timeout=30)
+                                                    "dossier": bool(j.get("dossier")), "addrs": addrs_of(x["agent"], x["chain"])}, timeout=30)
     return JSONResponse(r.json(), status_code=r.status_code)
+
+
+# ---------------- уборка за собой (02.10): ЦУП → Управление → «Уборка»
+import cleanup  # noqa: E402
+
+
+@app.get("/api/cleanup/scan")
+async def cleanup_scan():
+    """что и сколько накопилось (замер идёт в потоке — кэши на сотни тысяч файлов считаются секунды)"""
+    return await asyncio.to_thread(cleanup.scan)
+
+
+@app.post("/api/cleanup/run")
+async def cleanup_run(request: Request):
+    """{what: [id…], ack: true, valuable?: true, phrase?: "снести"} — чистка в фоне; подтверждение проверяется и здесь, не только в кнопках"""
+    j = await request.json()
+    ids = [i for i in (j.get("what") or []) if isinstance(i, str)]
+    err = await asyncio.to_thread(cleanup.check, ids, bool(j.get("ack")), bool(j.get("valuable")), j.get("phrase"))
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    try:
+        return {"ok": True, "job": cleanup.start(ids)}
+    except RuntimeError as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
+
+
+@app.get("/api/cleanup/job/{jid}")
+async def cleanup_job(jid: str):
+    return cleanup.job(jid) or JSONResponse({"error": "нет такой задачи"}, status_code=404)
 
 
 @app.post("/api/agent/hide/{rid}")

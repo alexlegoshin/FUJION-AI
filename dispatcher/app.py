@@ -148,6 +148,15 @@ except Exception:
     PINS = {}          # "global" | <сессия> -> {model, think, agent, until, scope}
 
 
+DELIVER = {}                     # сессия -> {cid, turn}: ход, в который доставляется ответ консультанта (в памяти)
+
+
+def session_turn(key):
+    """номер хода сессии (ключ — сессия или адрес запуска «агент:rid»); None — сессии ещё нет"""
+    s = key if key in SESS.s else next((x for x, a in ADDR.items() if a == key), None)
+    return (SESS.s.get(s) or {}).get("turn") if s else None
+
+
 def end_once(key, pin):
     """конец разовой фиксации («только один шаг», 02.10): вернуть прежнюю постоянную фиксацию и состояние лестницы на момент
     начала шага (ступень, что пробовали, база, форма агента). Память провала обновляется — иначе за долгий шаг генералиста
@@ -754,6 +763,114 @@ async def admin_forget(request: Request):
     return {"ok": True, "chat": cid, **gone}
 
 
+# ---------------------------------------------------------------- уборка (02.10, ЦУП → Управление → «Уборка»): таблицы и файлы Диспетчера
+def _files(d, keep=()):
+    n = b = 0
+    if os.path.isdir(d):
+        for fn in os.listdir(d):
+            p = os.path.join(d, fn)
+            if fn not in keep and os.path.isfile(p) and not os.path.islink(p):
+                n += 1; b += os.path.getsize(p)
+    return n, b
+
+
+def _rows(db, lock, *tables):
+    n = 0
+    with lock:
+        for t in tables:
+            try:
+                n += db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            except sqlite3.OperationalError:
+                pass
+    return n
+
+
+def _wipe_files(d, keep=()):
+    """только обычные файлы папки (папки и ссылки не трогаем) -> (сколько, байт)"""
+    n = b = 0
+    if os.path.isdir(d):
+        for fn in os.listdir(d):
+            p = os.path.join(d, fn)
+            if fn in keep or os.path.islink(p) or not os.path.isfile(p):
+                continue
+            try:
+                b += os.path.getsize(p); os.remove(p); n += 1
+            except OSError:
+                pass
+    return n, b
+
+
+def _wipe_tables(db, lock, *tables):
+    n = 0
+    with lock:
+        for t in tables:
+            try:
+                n += db.execute(f"DELETE FROM {t}").rowcount
+            except sqlite3.OperationalError:
+                pass
+        db.commit()
+    return n
+
+
+CLEAN_IDS = ("transcripts", "journal", "consults", "state", "steps")
+
+
+@app.get("/admin/cleanup")
+async def admin_cleanup_scan():
+    """сколько чего накопилось в Диспетчере: переписки (файлы), журнал запросов, консультации, ступени/адреса/фиксации, шаги и оценки"""
+    JOURNAL._ratings_table()
+    tn, tb = _files(TRANS_DIR)
+    cn, cb = _files(CONS.dir, keep=("settings.json",))
+    jp = os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])
+    return {"transcripts": {"count": tn, "bytes": tb},
+            "journal": {"count": _rows(JOURNAL.db, JOURNAL.lock, "requests", "advice")},
+            "consults": {"count": _rows(CONS.db, CONS.lock, "consults"), "bytes": cb},
+            "state": {"count": len(ESC.st) + len(ADDR) + len(PINS) + len(HINTS)},
+            "steps": {"count": _rows(STEPS.db, STEPS.lock, "agent_steps"), "ratings": _rows(JOURNAL.db, JOURNAL.lock, "ratings")},
+            "db_bytes": os.path.getsize(jp) if os.path.exists(jp) else 0}
+
+
+@app.post("/admin/cleanup")
+async def admin_cleanup(request: Request):
+    """{what: [transcripts|journal|consults|state|steps]} — стереть насовсем (решение Алексея 02.10: чистка WSL одной кнопкой; подтверждение — в ЦУП).
+    Не трогает: настройки (settings.json, окно консультанта), код, модели. Идущую консультацию не прерывает — отказ."""
+    j = await request.json()
+    what = [w for w in (j.get("what") or []) if w in CLEAN_IDS]
+    if not what:
+        return JSONResponse({"error": "что чистить: " + " | ".join(CLEAN_IDS)}, status_code=400)
+    if CONS.running:
+        return JSONResponse({"error": f"сейчас идёт консультация {CONS.running} — дождись конца"}, status_code=409)
+    JOURNAL._ratings_table()
+    out = {}
+    for w in what:
+        if w == "transcripts":
+            n, b = _wipe_files(TRANS_DIR); out[w] = {"count": n, "bytes": b}
+        elif w == "journal":
+            out[w] = {"count": _wipe_tables(JOURNAL.db, JOURNAL.lock, "requests", "advice")}
+        elif w == "consults":
+            n, b = _wipe_files(CONS.dir, keep=("settings.json",))
+            out[w] = {"count": _wipe_tables(CONS.db, CONS.lock, "consults"), "bytes": b}
+            DELIVER.clear()
+        elif w == "state":
+            k = len(ESC.st) + len(ADDR) + len(PINS) + len(HINTS)
+            for d in (ESC.st, ADDR, SEEN, STEP_OF, HINTS, PIN, DELIVER, PINS):
+                d.clear()
+            with SESS.lock:
+                SESS.s.clear()
+            save_pins(); save_state(); out[w] = {"count": k}
+        elif w == "steps":
+            out[w] = {"count": _wipe_tables(STEPS.db, STEPS.lock, "agent_steps", "agent_step_types"),
+                      "ratings": _wipe_tables(JOURNAL.db, JOURNAL.lock, "ratings")}
+            STEP_OF.clear()
+    try:
+        with JOURNAL.lock:
+            JOURNAL.db.execute("VACUUM")          # вернуть место файлу журнала
+    except Exception:
+        pass
+    publish("cleanup", {"what": what})
+    return {"ok": True, "done": out}
+
+
 @app.get("/admin/settings")
 async def admin_settings_get():
     return SETTINGS
@@ -880,6 +997,7 @@ async def admin_pin(request: Request):
     if p["once"]:                  # разовая поверх постоянной: постоянную запомнить и вернуть после шага (разовую поверх разовой — прежняя остаётся)
         prev = PINS.get(key)
         p["prev"] = (prev.get("prev") if prev.get("once") else prev) if prev else None
+        p["after_turn"] = session_turn(key)       # 02.10: поставили посреди хода — он доигрывается как был, разовая начнётся со следующего
     PINS[key] = p; save_pins(); publish("pin", {"session": key, "pin": p})
     # 02.10: модель фиксации — грузим сразу (остальные выгружает llama-swap), если агенты сейчас не работают: иначе
     # текущий ход потянул бы обратно свою модель, и они бы гоняли друг друга
@@ -945,6 +1063,43 @@ async def admin_estimate(request: Request):
     return res
 
 
+DOSSIER_SYSTEM = ("Ты готовишь ДОСЬЕ для старшего консультанта. Тебе дана переписка человека с агентом-программистом (локальные модели). "
+                  "Консультант не видел сессию — ему нужно за минуту понять, что происходит. Пиши по-русски, СЖАТО (до 350 слов), без воды; "
+                  "ничего не выдумывай — только то, что есть в переписке; чего не видно — так и напиши. Структура:\n"
+                  "1. Цель — что человек хочет получить (1–2 предложения).\n"
+                  "2. Что уже работает / сделано.\n"
+                  "3. Что не получается и как проявляется — дословные ошибки, команды, файлы.\n"
+                  "4. Что пробовали (агент и Диспетчер) и что не помогло.\n"
+                  "5. Подозрения о причине — гипотезы, насколько подтверждены.\n"
+                  "6. Непонятное — вопросы, на которые нужен ответ консультанта.\n"
+                  "Файлы называй путями.")
+
+
+async def make_dossier(t, tried):
+    """02.10 (Алексей): выжимка сессии ЗАГРУЖЕННОЙ моделью — что не получилось, почему, подозрения, что пробовали. Идёт на вход монстру
+    вместо механической справки. Нет подходящей загруженной модели / ошибка / долго → None (ЦУП даст краткую справку)."""
+    cur = await running_model()
+    model = cur if cur and PROFILES.get(cur, {}).get("agents", True) and cur != "monster" else "omni-q4"
+    lines = C.render_transcript(t, 300)
+    if len(lines) > 60000:
+        lines = lines[:6000] + "\n…(середина переписки пропущена)…\n" + lines[-54000:]
+    user = (f"Что пробовала лестница Диспетчера (ступени, застревания): {'; '.join(tried) if tried else 'нет данных'}.\n\n"
+            f"ПЕРЕПИСКА:\n{lines}")
+    t0 = time.monotonic()
+    try:
+        await GUARD.acquire(model, 120)
+        try:
+            r = await CLIENT.post(UP + "/v1/chat/completions", timeout=240,
+                                  json={"model": model, "messages": [{"role": "system", "content": DOSSIER_SYSTEM}, {"role": "user", "content": user}],
+                                        "max_tokens": 900, "temperature": 0.3, "stream": False, "chat_template_kwargs": {"enable_thinking": False}})
+        finally:
+            await GUARD.release(model)
+        txt = (((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip() if r.status_code < 400 else ""
+    except Exception:
+        return None
+    return {"text": txt, "model": model, "sec": round(time.monotonic() - t0, 1)} if txt else None
+
+
 @app.post("/admin/consult")
 async def admin_consult(request: Request):
     """вопрос ночному консультанту: {project, question?, session?}. Без question — собирается из сессии: последнее сообщение
@@ -965,7 +1120,9 @@ async def admin_consult(request: Request):
              f"Что пробовали агенты: {'; '.join(tried or []) or 'нет данных'}.") if not ctx else "Что не получается у агента и как это исправить?"
     if not q:
         return JSONResponse({"error": "нужен question или session"}, status_code=400)
-    cid = CONS.add(s, project, q + (f"\n\n--- Контекст сессии агента ---\n{ctx}" if ctx else ""), parent_step=STEP_OF.get(s) if s else None)
+    # 02.10: с досье (выжимка загруженной моделью) механическая справка не добавляется — досье её заменяет
+    cid = CONS.add(s, project, q + (f"\n\n--- Контекст сессии агента ---\n{ctx}" if ctx and not j.get("dossier") else ""),
+                   parent_step=STEP_OF.get(s) if s else None, addrs=addrs)
     if t:
         CONS.attach(cid, C.render_transcript(t))
     publish("consult", {"id": cid, "status": "queued"})
@@ -979,8 +1136,20 @@ async def admin_consult_brief(request: Request):
     t = find_transcript(j.get("session"), j.get("addrs") or [])
     s = j.get("session") or (t or {}).get("session")
     tried = (ESC.st.get(s) or {}).get("tried") if s else None
-    return {"question": "Что не получается у агента и как это исправить?", "context": C.brief(t, tried) if t else None,
-            "has_transcript": bool(t), "session": s}
+    d = await make_dossier(t, tried) if t and j.get("dossier", True) else None       # досье — загруженной моделью, до минуты
+    return {"question": d["text"] if d else "Что не получается у агента и как это исправить?", "context": C.brief(t, tried) if t else None,
+            "has_transcript": bool(t), "session": s, "dossier": bool(d), "dossier_model": d and d["model"], "dossier_s": d and d["sec"]}
+
+
+@app.post("/admin/consult/skip")
+async def admin_consult_skip(request: Request):
+    """не отправлять ответ консультанта агенту (он остаётся в ЦУП и в E:\\Documents\\Monster)"""
+    cid = int((await request.json()).get("id") or 0)
+    c = CONS.get(cid)
+    if not c or c.get("delivery") != "pending":
+        return JSONResponse({"error": "нечего отменять: ответ уже доставлен или не ждёт доставки"}, status_code=400)
+    CONS.set(cid, delivery="skipped"); publish("consult", {"id": cid, "delivery": "skipped"})
+    return {"ok": True}
 
 
 @app.post("/admin/consult/settings")
@@ -1188,7 +1357,9 @@ async def proxy(full: str, request: Request):
     pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
     if pin and pin.get("once"):
         # 02.10: фиксация «на один шаг» — привязывается к ходу, чей запрос пришёл первым, и снимается, когда начался следующий ход
-        if "turn" not in pin:
+        if "turn" not in pin and pin.get("after_turn") is not None and rec.get("turn") == pin["after_turn"]:
+            pin = pin.get("prev")                       # текущий ход доигрывается на прежней фиксации/лестнице
+        elif "turn" not in pin:
             pin["turn"], pin["sess"] = rec.get("turn"), rec.get("session")
             st0 = ESC.st.get(rec.get("session"))      # снимок лестницы (ступень, что пробовали, база, форма) — вернём после шага
             pin["esc"] = json.loads(json.dumps(st0, default=list)) if st0 else None
@@ -1201,6 +1372,21 @@ async def proxy(full: str, request: Request):
     esc_tool = False
     if esc_on and ESC.tool_enabled() and body.get("tools") and not console:    # чату ЦУП escalate не нужен (эскалация — кнопками)
         E.inject_tool(body, anthropic); esc_tool = True
+    # ---- 02.10: ответ консультанта возвращается агенту — со следующего хода человека, заметкой в системный промпт на весь ход
+    # (в транскрипт сессии заметка попадает вместе с запросом; ЦУП показывает «доставлено в шаг N»)
+    consult_note, note_done = None, [False]
+    if agent_turn and not console and not rec.get("service") and rec.get("session"):
+        dl = DELIVER.get(rec["session"])
+        if dl and dl["turn"] != rec.get("turn"):
+            DELIVER.pop(rec["session"], None); dl = None
+        if not dl and rec.get("turn_new"):
+            pend = CONS.pending_for(rec["session"], f"{agent}:{sid}" if sid else None)
+            if pend:
+                dl = DELIVER[rec["session"]] = {"cid": pend, "turn": rec.get("turn")}
+                CONS.set(pend, delivery="delivered", delivered_ts=time.time())
+                publish("consult", {"id": pend, "delivery": "delivered"})
+        if dl:       # заметка добавляется в build() — ПОСЛЕ смены формы агента (она подменяет системный промпт)
+            consult_note = C.delivery_note(CONS.get(dl["cid"]))
     raw_body = body                                          # после escalate, до ступени и формы агента
 
     def build(spec, rung, tried):
@@ -1216,6 +1402,8 @@ async def proxy(full: str, request: Request):
                 b = E.add_note(b, anthropic, f"[FUJION] Предыдущая попытка не удалась ({'; '.join(tried)}). Подойди к задаче иначе.")
         elif spec.get("model") and spec["model"] != b.get("model"):    # ступень 0, переход вбок по контексту
             b = dict(b, model=spec["model"])
+        if consult_note:
+            b = E.add_note(b, anthropic, consult_note); note_done[0] = True
         return b
 
     # ---- ручная фиксация (ЦУП, §14): модель / рассуждение / форма агента — лестница для этой сессии выключена
@@ -1254,6 +1442,8 @@ async def proxy(full: str, request: Request):
         rec["form"] = spec.get("agent") if aware else None
         if st["rung"] > 0:
             rule += f" · эскалация: ступень {st['rung']}" + (f" ({spec['agent']})" if spec.get("agent") and aware else "")
+    if consult_note and not note_done[0]:                    # путь без build() (нет лестницы и фиксации)
+        body = E.add_note(body, anthropic, consult_note)
     orig = body
     # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
     lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
@@ -1310,6 +1500,8 @@ async def proxy(full: str, request: Request):
             tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
             pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body), info.get("project")))
         rec["step_id"] = STEP_OF.get(s_)
+        if s_ in DELIVER and rec["step_id"]:
+            CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)
     tri_model = TRI.should(rec, running, model) if not pre else None    # шаг агента уже оценивается — старая B3 не нужна
     if tri_model:

@@ -120,7 +120,20 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 
 /* агенты */
 /* поля форм: подпись одной строкой над полем, все поля и кнопка — по нижней линии (01.10 вечер: поля «плавали») */
-.launch{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(160px,1.4fr) minmax(150px,1fr) minmax(170px,1.1fr) auto;gap:10px;align-items:end}
+.launch{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(160px,1.6fr) auto;gap:10px;align-items:end}
+.launch details{grid-column:1/-1}
+.launch .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px;align-items:end}
+details.more>summary{cursor:pointer;color:var(--muted);font-size:.82rem;list-style:none;padding:2px 0} details.more>summary::-webkit-details-marker{display:none}
+details.more>summary::before{content:"▸ ";color:var(--faint)} details.more[open]>summary::before{content:"▾ "}
+details.more>summary:hover{color:var(--ink)}
+details.more[open]>summary{margin-bottom:6px}
+button.danger{border-color:var(--bad);color:var(--bad)} button.danger:disabled{opacity:.45}
+.cl-grp{margin:14px 0 4px;font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.cl-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
+.cl-row .t{font-size:.9rem} .cl-row .w{grid-column:2;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere} .cl-row .sz{font-family:var(--mono);font-size:.78rem;color:var(--muted);white-space:nowrap}
+.cl-row.blocked{opacity:.55}
+.cl-warn{border:1px solid var(--line2);border-radius:7px;padding:12px 14px;margin-top:10px;background:var(--soft)}
+.cl-warn b{font-weight:400;font-size:1.02rem}
 @media (max-width:1100px){.launch{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .field>span{font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -236,13 +249,15 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
         <div class="card launch">
           <label class="field"><span>агент</span><select id="a-agent"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
           <label class="field" title="папка в E:\Documents\Agents (нет — создастся)"><span>проект</span><input id="a-proj" placeholder="папка в E:\Documents\Agents"></label>
-          <label class="field"><span>форма агента</span><select id="a-prof">
+          <button id="a-start">Запустить в окне терминала</button>
+          <details class="more" id="a-more"><summary>Параметры запуска: форма агента, модель, «первый шаг генералистом»</summary>
+            <div class="opts"><label class="field"><span>форма агента</span><select id="a-prof">
             <option value="auto">нет — лестница</option><option value="core">core</option>
             <option value="slim">slim</option><option value="stock">full (как есть)</option></select></label>
           <label class="field"><span>модель</span><select id="a-pin"><option value="">нет — лестница</option></select></label>
           <label class="field" title="форма агента на фиксации (core / slim / full); «лестница» — как решит Диспетчер"><span>форма на фиксации</span><select id="a-pf"><option value="">лестница</option><option>core</option><option>slim</option><option value="full">full (stock)</option></select></label>
           <label class="field" title="Фиксация действует только на первый шаг (модель грузится сразу, остальные выгружаются), со второго — обычная лестница с Q4. Например: модель gen + «только первый шаг» = первый шаг генералистом (режим планирования)."><span>только первый шаг</span><span style="display:flex;gap:.45rem;align-items:center"><input type="checkbox" id="a-once" style="width:auto;margin:0"> потом лестница</span></label>
-          <button id="a-start">Запустить в окне терминала</button>
+          </div></details>
         </div>
       </section>
       <section>
@@ -334,6 +349,24 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
           <button id="g-sok-clear">Сбросить «на эту сессию»</button></div>
         <div class="card tbl" id="g-bridge"></div>
       </section>
+      <section>
+        <h2>Уборка за собой</h2>
+        <details class="more" id="cl-det"><summary>Кэши, истории агентов, журналы и логи в WSL — посчитать и почистить</summary>
+          <div class="card" id="cl-card">
+            <div class="muted" style="font-size:.84rem">Чистит только внутри WSL. Модели, код FUJION, окружения и архив не затрагиваются, папки проектов и Documents в Windows чистишь сам.
+              В WSL нет корзины: стёртое не вернуть.</div>
+            <div id="cl-list"></div>
+            <div class="row" style="margin-top:10px">
+              <button id="cl-rescan" class="ghost">Посчитать заново</button>
+              <button id="cl-sel">Очистить выбранное</button>
+              <button id="cl-all" class="danger">Снести всё…</button>
+              <span class="muted" id="cl-sum" style="font-size:.84rem"></span>
+            </div>
+            <div id="cl-confirm" hidden></div>
+            <div id="cl-result"></div>
+          </div>
+        </details>
+      </section>
     </div>
   </main>
 </div>
@@ -419,7 +452,7 @@ document.addEventListener("click", async e => {
 
 /* ---------- оценка шага агента: ползунок 1–7 и твоя сложность 1–10 (таблица agent_steps) ---------- */
 const SCORES = {1: "Провал", 2: "Очень плохо", 3: "Плохо", 4: "Нормально", 5: "Хорошо", 6: "Отлично", 7: "Блестяще"};
-const UI = {drag: false};
+const UI = {drag: false, open: new Set()};
 let SCALES = {types: {}, axes: {}};
 j("/api/d/steps/scales").then(s => { if(s && !s.error) SCALES = s; });
 // подпись над бегунком: у краёв прижимается внутрь (не вылезает за ползунок), посередине — по центру
@@ -633,6 +666,27 @@ $("a-start").onclick = async () => {
   const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch", profile: $("a-prof").value, pin: launchPin()});
   toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
 };
+/* ответ консультанта по сессии: в очереди / думает / ждёт доставки агенту / доставлен / не отправлен (02.10) */
+function consultPill(x){
+  const c = x.consult; if(!c) return "";
+  const rep = `<button class="ghost" data-rep="${c.id}">Показать</button>`;
+  if(c.status === "queued") return `<span class="pill p-warn" title="вопрос ждёт ночного окна или кнопки «Сейчас» в Консультанте">консультант: в очереди №${c.id}</span>`;
+  if(c.status === "running") return `<span class="pill p-warn">консультант думает №${c.id}</span>`;
+  if(c.status === "failed") return `<span class="pill p-bad">консультант: сбой №${c.id}</span>`;
+  if(c.status !== "done") return "";
+  if(c.delivery === "pending") return `<span class="pill p-ok" title="Агент получит ответ заметкой в системный промпт со следующим сообщением человека. Копия — в E:\\Documents\\Monster">ответ №${c.id} ждёт отправки агенту</span>${rep}<button class="ghost" data-skip="${c.id}">Не отправлять</button>`;
+  if(c.delivery === "delivered") return `<span class="pill" title="ответ был добавлен в системный промпт хода агента">ответ №${c.id} доставлен агенту</span>${rep}`;
+  if(c.delivery === "skipped") return `<span class="pill">ответ №${c.id} не отправлен</span>${rep}`;
+  return `<button class="ghost" data-rep="${c.id}">Ответ консультанта №${c.id}</button>`;
+}
+document.addEventListener("click", async e => {
+  const sk = e.target.closest("[data-skip]"); if(!sk) return;
+  const r = await post("/api/d/consult/skip", {id: +sk.dataset.skip});
+  toast(r && r.ok ? "Ответ не будет отправлен агенту (остаётся в ЦУП и в E:\\Documents\\Monster)" : (r && r.error) || "не вышло"); launches();
+});
+document.addEventListener("toggle", e => {          // «Ещё» не должно схлопываться при обновлении списка
+  const d = e.target; if(d.matches && d.matches("details.more[data-rid]")){ d.open ? UI.open.add(d.dataset.rid) : UI.open.delete(d.dataset.rid); }
+}, true);
 async function launches(){
   // не перерисовывать под рукой: тянешь ползунок или открыт список
   const ae = document.activeElement;
@@ -663,13 +717,15 @@ async function launches(){
       ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
       ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
-        <button class="ghost" data-ask="${x.rid}">Консультанту</button>
+        ${consultPill(x)}</div>
+      <details class="more" data-rid="${esc(x.rid)}" ${UI.open.has(x.rid) ? "open" : ""}><summary>Ещё: фиксация модели, консультант, скрыть</summary>
+      <div class="row"><button class="ghost" data-ask="${x.rid}">Консультанту</button>
         <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
       <div class="row pins"><select data-pm><option value="">модель: лестница</option>${MODELS.map(m => `<option ${sel(pin && pin.model, m)}>${m}</option>`).join("")}</select>
         <select data-pt><option value="">быстро</option><option value="1" ${pin && pin.think ? "selected" : ""}>думает</option></select>
         <select data-pa><option value="">форма: лестница</option>${["core", "slim", "full"].map(f => `<option ${sel(pin && pin.agent, f)}>${f}</option>`).join("")}</select>
         <label class="row" style="font-size:.8rem;gap:.3rem" title="фиксация только на один шаг: сама снимется, когда начнётся следующий ход; модель грузится сразу, если агент сейчас не работает"><input type="checkbox" data-po ${pin && pin.once ? "checked" : ""}> только один шаг</label>
-        <button data-pin="${x.rid}">${pin ? "Изменить фиксацию" : "Зафиксировать"}</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></div>`;
+        <button data-pin="${x.rid}">${pin ? "Изменить фиксацию" : "Зафиксировать"}</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></details></div>`;
   }).join("");
 }
 document.addEventListener("click", async e => {
@@ -713,21 +769,31 @@ async function stepsDrawer(rid){
     ${s.open ? `<div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div>`
       : `<div class="faint" style="font-size:.82rem">шаг закрыт · оценка: ${s.user_score ? esc(s.user_label) : "NaN"} · твоя сложность: ${s.user_complexity ?? "NaN"}</div>`}</div>`).join("");
 }
-/* вопрос консультанту: черновик с контекстом сессии — правится перед отправкой */
+/* вопрос консультанту (02.10): досье по сессии готовит ЗАГРУЖЕННАЯ модель (цель, что не получается и почему, подозрения, что пробовали);
+   человек правит — это вход монстру вместе с папкой проекта и перепиской. Ответ вернётся в сессию и ляжет в E:\Documents\Monster */
 async function askDraft(rid){
-  $("drawer").hidden = false; $("d-title").textContent = "Вопрос ночному консультанту"; $("d-body").innerHTML = '<div class="empty">собираю контекст сессии…</div>';
-  const d = await j(`/api/agent/consult/${rid}`);
+  $("drawer").hidden = false; $("d-title").textContent = "Вопрос ночному консультанту";
+  const ctl = new AbortController(); let skipped = false;
+  $("d-body").innerHTML = `<div class="empty">Загруженная модель готовит досье по сессии: цель, что не получается и почему, подозрения, что пробовали. До минуты…</div>
+    <div class="row"><button id="k-skipdos">Пропустить досье — краткая справка</button></div>`;
+  $("k-skipdos").onclick = () => { skipped = true; ctl.abort(); };
+  let d = null;
+  try { d = await (await fetch(`/api/agent/consult/${rid}`, {signal: ctl.signal})).json(); } catch(_){ d = null; }
+  if(skipped) d = await j(`/api/agent/consult/${rid}?dossier=0`);
   if(!d || d.error){ $("d-body").innerHTML = `<div class="empty">${esc((d && d.error) || "пульт недоступен")}</div>`; return; }
   $("d-body").innerHTML = `<div class="faint mono">проект ${esc(d.project)}</div>
-    <label class="label">вопрос<textarea id="k-q" rows="4" style="width:100%">${esc(d.question)}</textarea></label>
+    <div class="muted" style="font-size:.84rem">${d.dossier ? `Досье подготовила ${esc(d.dossier_model)} за ${d.dossier_s} с — поправь, если что-то не так. Это вход монстру: досье + папка проекта + переписка.`
+      : "Краткая справка без досье модели — допиши, что не получается и что подозреваешь."}</div>
+    <label class="label">вопрос и досье<textarea id="k-q" rows="${d.dossier ? 18 : 6}" style="width:100%">${esc(d.question)}</textarea></label>
     <label class="row" style="font-size:.86rem"><input type="checkbox" id="k-tr" ${d.has_transcript ? "checked" : "disabled"}>
-      ${d.has_transcript ? "приложить переписку сессии (кратко — в вопрос, целиком — консультант читает сам)" : "переписки нет — агент ещё не обращался к моделям через Диспетчер"}</label>
-    ${d.context ? `<details open><summary class="muted" style="font-size:.84rem">что увидит консультант</summary><pre class="tm" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem">${esc(d.context)}</pre></details>` : ""}
+      ${d.has_transcript ? "приложить переписку сессии (монстр читает её сам, инструментом)" : "переписки нет — агент ещё не обращался к моделям через Диспетчер"}</label>
+    ${d.context && !d.dossier ? `<details open><summary class="muted" style="font-size:.84rem">что увидит консультант</summary><pre class="tm" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem">${esc(d.context)}</pre></details>` : ""}
+    <div class="faint" style="font-size:.8rem">Ответ вернётся этой сессии: агент получит его заметкой со следующим сообщением человека (можно отменить в карточке сессии). Копия ляжет в E:\\Documents\\Monster.</div>
     <div class="row"><button id="k-send">В очередь</button></div>`;
   $("k-send").onclick = async () => {
-    const r = await post(`/api/agent/consult/${rid}`, {question: $("k-q").value.trim(), transcript: $("k-tr").checked});
+    const r = await post(`/api/agent/consult/${rid}`, {question: $("k-q").value.trim(), transcript: $("k-tr").checked, dossier: !!d.dossier});
     toast(r && r.ok ? `В очереди консультанта (№${r.id})${r.transcript ? " с перепиской" : ""} · окно ${r.night}` : (r && r.error) || "не вышло");
-    if(r && r.ok){ $("drawer").hidden = true; consults(); }
+    if(r && r.ok){ $("drawer").hidden = true; consults(); launches(); }
   };
 }
 async function transcript(rid){
@@ -744,6 +810,75 @@ async function transcript(rid){
 }
 $("d-close").onclick = () => $("drawer").hidden = true;
 $("drawer").onclick = e => { if(e.target.id === "drawer") $("drawer").hidden = true; };
+/* ---------- УБОРКА (02.10) ---------- */
+const CL = {cats: [], sel: new Set(), busy: false, vhdx: "Место внутри WSL освободится сразу, а файл ext4.vhdx на диске C: уменьшится только после «сжатия» — админ-шаг E:\\Documents\\Claude Code\\_outside\\FUJION_wsl_compact.cmd (закроет WSL)."};
+const fmtB = b => b == null ? "" : b >= 1073741824 ? (b / 1073741824).toFixed(1) + " ГБ" : b >= 1048576 ? Math.round(b / 1048576) + " МБ" : b >= 1024 ? Math.round(b / 1024) + " КБ" : b + " Б";
+const CL_GROUPS = ["Чаты и сессии", "Агенты", "Диспетчер", "Логи и временное", "Кэши установщиков", "Медиа", "Память"];
+async function clScan(){
+  $("cl-list").innerHTML = '<div class="empty">считаю…</div>'; $("cl-result").innerHTML = "";
+  const s = await j("/api/cleanup/scan");
+  if(!s || s.error){ $("cl-list").innerHTML = `<div class="empty">${esc((s && s.error) || "пульт недоступен")}</div>`; return; }
+  CL.cats = s.cats; CL.all = s.all_ids; CL.agents = s.agents_running;
+  CL.sel = new Set([...CL.sel].filter(i => CL.cats.some(c => c.id === i && !c.blocked)));
+  clRender();
+}
+function clRender(){
+  $("cl-list").innerHTML = CL_GROUPS.map(g => {
+    const cs = CL.cats.filter(c => c.group === g); if(!cs.length) return "";
+    return `<div class="cl-grp">${esc(g)}</div>` + cs.map(c => `<label class="cl-row ${c.blocked ? "blocked" : ""}">
+      <input type="checkbox" data-cl="${c.id}" ${CL.sel.has(c.id) ? "checked" : ""} ${c.blocked || CL.busy ? "disabled" : ""}>
+      <span class="t">${esc(c.title)}${c.risk === "valuable" ? ' <span class="pill p-warn" title="ценные данные — стираются только по отдельному согласию">ценное</span>' : ""}</span>
+      <span class="sz">${c.bytes != null ? fmtB(c.bytes) : ""}${c.bytes != null && c.count != null ? " · " : ""}${c.count != null ? c.count + (c.id === "chats" || c.id === "launches" ? "" : c.bytes != null ? " ф." : " зап.") : ""}</span>
+      <span class="w">${esc(c.what)}${c.extra ? " · " + esc(c.extra) : ""}${c.blocked ? ` <b style="font-weight:400;color:var(--warn,#a60)">${esc(c.blocked)}</b>` : ""}</span></label>`).join("");
+  }).join("");
+  clSum();
+}
+function clSum(){
+  const sel = CL.cats.filter(c => CL.sel.has(c.id)), b = sel.reduce((a, c) => a + (c.bytes || 0), 0);
+  $("cl-sum").textContent = sel.length ? `выбрано ${sel.length}${b ? ` · ~${fmtB(b)}` : ""}` : "";
+  $("cl-sel").disabled = !sel.length || CL.busy; $("cl-all").disabled = CL.busy;
+}
+$("cl-det").addEventListener("toggle", () => { if($("cl-det").open && !CL.cats.length) clScan(); });
+$("cl-rescan").onclick = clScan;
+$("cl-list").onchange = e => { const c = e.target.closest("[data-cl]"); if(!c) return; c.checked ? CL.sel.add(c.dataset.cl) : CL.sel.delete(c.dataset.cl); $("cl-confirm").hidden = true; clSum(); };
+function clAsk(ids, all){
+  const cats = CL.cats.filter(c => ids.includes(c.id)), val = cats.filter(c => c.risk === "valuable");
+  CL.pending = {ids, all};
+  $("cl-confirm").hidden = false;
+  $("cl-confirm").innerHTML = `<div class="cl-warn"><b>${all ? "Вы понимаете, что сейчас снесёте всё к чертям?" : "Вы понимаете, что выбранное будет стёрто насовсем?"}</b>
+    <div class="muted" style="font-size:.84rem;margin-top:6px">${esc(cats.map(c => c.title).join(" · "))}</div>
+    ${val.length ? `<div style="margin-top:6px;font-size:.84rem;color:var(--warn,#a60)">В списке ценное: ${esc(val.map(c => c.title).join(", "))} — не восстанавливается.</div>` : ""}
+    ${all ? `<label class="row" style="margin-top:8px;font-size:.84rem"><input type="checkbox" id="cl-val"> включить и ценное (шаги и оценки, результаты ComfyUI)</label>
+      <label class="field" style="margin-top:8px;max-width:340px"><span style="white-space:normal">для подтверждения напиши слово «снести»</span><input id="cl-phrase" autocomplete="off"></label>` : ""}
+    <div class="row" style="margin-top:10px"><button id="cl-go" class="danger" ${all ? "disabled" : ""}>Да, понимаю — стереть</button><button id="cl-no" class="ghost">Отмена</button></div></div>`;
+  if(all){ $("cl-phrase").oninput = () => $("cl-go").disabled = $("cl-phrase").value.trim().toLowerCase() !== "снести"; $("cl-phrase").focus(); }
+  $("cl-no").onclick = () => $("cl-confirm").hidden = true;
+  $("cl-go").onclick = clRun;
+}
+$("cl-sel").onclick = () => clAsk([...CL.sel], false);
+$("cl-all").onclick = () => clAsk(CL.cats.filter(c => !c.blocked && c.risk !== "valuable").map(c => c.id), true);
+async function clRun(){
+  const {ids, all} = CL.pending; const val = all && $("cl-val") && $("cl-val").checked;
+  const what = val ? CL.cats.filter(c => !c.blocked).map(c => c.id) : ids;
+  const body = {what, ack: true, valuable: CL.cats.some(c => what.includes(c.id) && c.risk === "valuable"), phrase: all ? $("cl-phrase").value : undefined};
+  $("cl-confirm").hidden = true;
+  const r = await post("/api/cleanup/run", body);
+  if(!r || !r.ok){ toast((r && r.error) || "не вышло"); return; }
+  CL.busy = true; clSum(); clRender();
+  const names = Object.fromEntries(CL.cats.map(c => [c.id, c.title]));
+  const poll = async () => {
+    const jb = await j(`/api/cleanup/job/${r.job}`);
+    if(!jb || jb.error){ $("cl-result").innerHTML = '<div class="empty">задача потеряна — пересчитай</div>'; CL.busy = false; return; }
+    if(jb.state === "running"){ $("cl-result").innerHTML = `<div class="cl-warn">чищу: ${esc(names[jb.cur] || jb.cur || "…")} · готово ${Object.keys(jb.done || {}).length} из ${jb.ids.length}</div>`; setTimeout(poll, 1000); return; }
+    CL.busy = false;
+    const tot = Object.values(jb.done || {}).reduce((a, x) => a + (x.bytes || 0), 0);
+    $("cl-result").innerHTML = `<div class="cl-warn"><b>${jb.state === "done" ? "Готово" : "Ошибка: " + esc(jb.error || "")}</b> · освобождено ~${fmtB(tot)}
+      <div class="muted" style="font-size:.82rem;margin-top:6px">${Object.entries(jb.done || {}).map(([k, v]) => `${esc(names[k] || k)}${v.bytes != null ? " — " + fmtB(v.bytes) : v.count != null ? " — " + v.count + " зап." : ""}`).join("<br>")}</div>
+      <div class="muted" style="font-size:.82rem;margin-top:8px">${esc(CL.vhdx)}</div></div>`;
+    CL.sel.clear(); clScan(); toast(jb.state === "done" ? "Уборка завершена" : "Уборка прервана");
+  };
+  poll();
+}
 async function consults(){
   const c = await j("/api/d/consults"); if(!c || c.error){ $("q-list").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
   const live = c.force ? " · выполняет очередь сейчас" : c.draining ? " · до победного" : c.in_night ? " · окно открыто" : "";
@@ -767,7 +902,7 @@ async function consults(){
   const items = c.items.filter(x => x.status !== "cancelled");
   $("q-list").innerHTML = !items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта и переписку агента, ничего не меняет, пишет диагноз, план и риски.</div>' :
     `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${items.slice(0, 15).map(x =>
-      `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span>${x.status === "running" ? `<div class="faint">шагов ${x.steps || 0}</div>` : ""}</td>
+      `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span>${x.status === "running" ? `<div class="faint">шагов ${x.steps || 0}</div>` : ""}${x.delivery ? `<div class="faint">${{pending: "ответ ждёт — уйдёт агенту", delivered: "доставлен агенту", skipped: "агенту не отправлен"}[x.delivery] || ""}</div>` : ""}</td>
        <td>${esc((x.question || "").split("\n--- Контекст")[0].slice(0, 200))}${x.question && x.question.includes("--- Контекст") ? ' <span class="faint">+ переписка</span>' : ""}<div class="faint mono">${esc(x.project)}</div></td>
        <td class="row" style="flex-wrap:nowrap">${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-edit="${x.id}">Изменить</button><button data-run="${x.id}">Сейчас</button><button class="ghost" data-cancel="${x.id}">Убрать</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   consults.items = c.items;
@@ -790,6 +925,7 @@ document.addEventListener("click", async e => {
   const r = e.target.closest("[data-rep]"), n = e.target.closest("[data-run]"), cn = e.target.closest("[data-cancel]"), ed = e.target.closest("[data-edit]");
   if(r){ const c = await j(`/api/d/consult/${r.dataset.rep}`); $("drawer").hidden = false; $("d-title").textContent = `Консультация №${r.dataset.rep}`;
     $("d-body").innerHTML = (c && c.step ? `<div class="row" style="gap:18px;align-items:flex-end"><span class="muted" style="font-size:.84rem">оценка отчёта</span>${scoreBox(c.step.id, c.step.user_score)}</div>` : "")
+      + (c && c.mirror ? `<div class="faint mono">копия: ${esc(c.mirror.replace("/mnt/e/", "E:\\").replace(/\//g, "\\"))}</div>` : "")
       + `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
   if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }

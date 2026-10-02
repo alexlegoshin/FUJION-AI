@@ -79,8 +79,12 @@ class LadderSystem(unittest.TestCase):
         self.assertTrue(any("пропущена" in x for x in es.state("s")["tried"]))
 
 
+MIRROR = tempfile.mkdtemp(prefix="mirror_")        # тесты не пишут в настоящую E:\Documents\Monster
+
+
 def start(policy="fujion", **env):
     os.environ["DISPATCHER_POLICY"] = policy
+    os.environ["DISPATCHER_MIRROR_DIR"] = MIRROR
     T1.B1.start()
 
 
@@ -169,6 +173,56 @@ class Live(unittest.TestCase):
         ev = model_of(m5)
         self.assertNotEqual((ev[1], ev[3]["think"]), ("gen", True)); self.assertEqual(rung(), 1)
         self.assertIn("escalate", ev[3]["tools"])                                          # лестница снова включена
+
+    def test_consult_answer_returns_to_session_and_mirror(self):
+        """02.10: ответ консультанта (привязанный к сессии) уходит в Windows-папку и возвращается агенту со следующим ходом человека"""
+        d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
+        U, addr = f"{T1.U}/a/claude/dv1/v1/chat/completions", "claude:dv1"
+        ask = lambda msgs: httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+        tr = lambda: httpx.get(f"{T1.U}/admin/transcript", params={"addr": addr}).json()["messages"][0]["content"]
+        m1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": "почини сборку"}]
+        ask(m1)
+        b = httpx.post(f"{T1.U}/admin/consult/brief", json={"addrs": [addr]}, timeout=60).json()        # досье загруженной моделью (или справка)
+        self.assertIn("dossier", b); self.assertTrue(b["has_transcript"])
+        cid = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": b["question"], "addrs": [addr], "dossier": b["dossier"]}).json()["id"]
+        httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid, "wait": True}, timeout=60)
+        c = httpx.get(f"{T1.U}/admin/consult/{cid}").json()
+        self.assertEqual((c["status"], c["delivery"]), ("done", "pending"))
+        self.assertTrue(c["mirror"] and c["mirror"].startswith(MIRROR) and os.path.exists(c["mirror"]))   # копия в Windows-папку
+        self.assertNotIn("консультант", tr())                                                             # пока не доставлено
+        # то же сообщение (тот же ход, мид-ход) — не доставляем; новое сообщение человека — доставляем на весь ход
+        ask(m1 + [{"role": "assistant", "content": "ok"}, {"role": "tool", "tool_call_id": "t", "content": "r"}])
+        self.assertNotIn("консультант", tr())
+        m2 = m1 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "что дальше?"}]
+        ask(m2)
+        self.assertIn(f"консультация №{cid}", tr())
+        self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{cid}").json()["delivery"], "delivered")
+        ask(m2 + [{"role": "assistant", "content": "x"}, {"role": "tool", "tool_call_id": "t2", "content": "r"}])
+        self.assertIn(f"консультация №{cid}", tr())                                                       # заметка держится весь ход
+        ask(m2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "ещё"}])
+        self.assertNotIn(f"консультация №{cid}", tr())                                                    # следующий ход — уже нет
+        # «Не отправлять»
+        cid2 = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "ещё вопрос", "addrs": [addr]}).json()["id"]
+        httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid2, "wait": True}, timeout=60)
+        self.assertTrue(httpx.post(f"{T1.U}/admin/consult/skip", json={"id": cid2}).json()["ok"])
+        self.assertEqual(httpx.post(f"{T1.U}/admin/consult/skip", json={"id": cid2}).status_code, 400)
+        # без привязки к сессии — доставлять некуда
+        cid3 = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "общий вопрос"}).json()["id"]
+        httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid3, "wait": True}, timeout=60)
+        self.assertFalse(httpx.get(f"{T1.U}/admin/consult/{cid3}").json().get("delivery"))
+
+    def test_pin_once_set_mid_turn_waits_for_next_step(self):
+        """02.10: фиксация «на один шаг», поставленная посреди хода, доигрывает ход как был и начинается со следующего"""
+        U, addr = f"{T1.U}/a/opencode/mt1/v1/chat/completions", "opencode:mt1"
+        ask = lambda msgs: (lambda n0: (httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30), events_since(n0)[0])[1])(n_events())
+        m1 = [{"role": "user", "content": "первый"}]
+        self.assertNotEqual(ask(m1)[1], "gen")
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "model": "gen", "once": True})            # ход 1 ещё идёт
+        self.assertNotEqual(ask(m1 + [{"role": "assistant", "content": "x"}, {"role": "tool", "tool_call_id": "t", "content": "r"}])[1], "gen")
+        m2 = m1 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "второй"}]
+        self.assertEqual(ask(m2)[1], "gen")                                                                # следующий шаг — генералист
+        m3 = m2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "третий"}]
+        self.assertNotEqual(ask(m3)[1], "gen")
 
     def test_estimate_and_hint(self):
         d = tempfile.mkdtemp()
@@ -333,6 +387,42 @@ class Live(unittest.TestCase):
     def test_ladder_view(self):
         j = httpx.get(f"{T1.U}/admin/ladder").json()
         self.assertEqual(j["policy"], "fujion")
+
+
+class CleanupLive(unittest.TestCase):
+    """02.10: уборка (ЦУП → Управление): Диспетчер стирает только то, что просили; ценное (шаги, оценки) — отдельно"""
+    @classmethod
+    def setUpClass(cls):
+        start("fujion")
+
+    @classmethod
+    def tearDownClass(cls):
+        stop()
+
+    def test_cleanup_wipes_only_what_is_asked(self):
+        U = f"{T1.U}/a/opencode/cl1/v1/chat/completions"
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "привет"}]}, timeout=30)
+        sc = lambda: httpx.get(f"{T1.U}/admin/cleanup").json()
+        a = sc()
+        self.assertGreaterEqual(a["transcripts"]["count"], 1); self.assertGreaterEqual(a["journal"]["count"], 1)
+        self.assertGreaterEqual(a["state"]["count"], 1); self.assertGreaterEqual(a["steps"]["count"], 1)
+        self.assertEqual(httpx.post(f"{T1.U}/admin/cleanup", json={"what": ["etc"]}).status_code, 400)
+        r = httpx.post(f"{T1.U}/admin/cleanup", json={"what": ["transcripts", "journal", "state"]}).json()
+        self.assertTrue(r["ok"]); self.assertGreaterEqual(r["done"]["transcripts"]["count"], 1)
+        b = sc()
+        self.assertEqual((b["transcripts"]["count"], b["journal"]["count"], b["state"]["count"]), (0, 0, 0))
+        self.assertEqual(b["steps"]["count"], a["steps"]["count"])                         # шаги и оценки — не тронуты
+        self.assertEqual(httpx.get(f"{T1.U}/admin/ladder").json()["sessions"], {})        # ступени сброшены
+        # консультации: настройки окна переживают очистку
+        httpx.post(f"{T1.U}/admin/consult/settings", json={"start": "02:00", "end": "06:00"})
+        httpx.post(f"{T1.U}/admin/cleanup", json={"what": ["consults"]})
+        self.assertEqual(httpx.get(f"{T1.U}/admin/consults").json()["settings"], {"start": "02:00", "end": "06:00"})
+        # ценное — только по отдельному запросу
+        r = httpx.post(f"{T1.U}/admin/cleanup", json={"what": ["steps"]}).json()
+        self.assertGreaterEqual(r["done"]["steps"]["count"], 1); self.assertEqual(sc()["steps"]["count"], 0)
+        # после уборки Диспетчер работает как новый
+        r = httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "снова"}]}, timeout=30)
+        self.assertEqual(r.status_code, 200)
 
 
 class Spans(unittest.TestCase):
