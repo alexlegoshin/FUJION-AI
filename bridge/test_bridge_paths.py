@@ -22,5 +22,38 @@ class Paths(unittest.TestCase):
         self.assertIn("папки нет", S.cwd_error("/mnt/e/нет_такой_папки_xyz"))
 
 
+class Scripts(unittest.TestCase):
+    """02.10: команда агента уходит в Windows ФАЙЛОМ — через аргумент cmd.exe двойные кавычки превращались в \\" и команда ломалась"""
+    def setUp(self):
+        self._dir = S.SCRIPT_DIR
+        S.SCRIPT_DIR = tempfile.mkdtemp()
+
+    def tearDown(self):
+        S.SCRIPT_DIR = self._dir
+
+    def test_cmd_script_keeps_quotes_and_unicode(self):
+        p, w = S.make_script("t1", 'dir "C:\\anaconda3" | findstr /c:"python.exe"\r\necho привет')
+        raw = open(p, "rb").read()
+        self.assertTrue(w.endswith("\\t1.cmd") and " " not in w)                  # путь без пробелов — не нужны кавычки в командной строке
+        self.assertIn(b'"C:\\anaconda3"', raw); self.assertIn("привет".encode(), raw)
+        self.assertTrue(raw.startswith(b"@echo off\r\nchcp 65001"))
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))                          # только CRLF
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))                          # cmd BOM не любит
+
+    def test_powershell_script_has_bom(self):
+        p, w = S.make_script("t2", "Get-ChildItem 'C:\\'", shell="powershell")
+        raw = open(p, "rb").read()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf") and w.endswith(".ps1"))
+
+    def test_job_script_redirects_to_log(self):
+        p, _ = S.make_script("t3", "echo hi", log="E:\\x y\\.jobs\\t3.log")
+        self.assertIn(b'call :main > "E:\\x y\\.jobs\\t3.log" 2>&1', open(p, "rb").read())
+
+    def test_decode(self):
+        self.assertEqual(S._decode("привет".encode("utf-8")), "привет")
+        self.assertEqual(S._decode("привет".encode("cp866")), "привет")
+        self.assertEqual(S._decode("hi".encode("utf-16")), "hi")
+
+
 if __name__ == "__main__":
     unittest.main()

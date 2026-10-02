@@ -120,7 +120,10 @@ def add_bridge(agent, cfgdir, rid):
     env = {"FUJION_AGENT": agent, "FUJION_SESSION": rid}
     if agent == "opencode":
         f = f"{cfgdir}/opencode.json"; c = json.load(open(f))
-        c["mcp"] = {"bridge": {"type": "local", "command": ["python3", MCP_BRIDGE], "environment": env, "enabled": True, "timeout": 15000}}
+        c["mcp"] = {"bridge": {"type": "local", "command": ["python3", MCP_BRIDGE], "environment": env, "enabled": True,
+                                  # 02.10: это ещё и предел ОДНОГО вызова инструмента (opencode: requestTimeout). С 15 с команда, ждущая «Разрешить» в ЦУП
+                                  # дольше, обрывалась у агента «MCP error -32001: Request timed out», но потом выполнялась (человек разрешил) — агент об этом не знал
+                                  "timeout": 660000}}
         json.dump(c, open(f, "w"))
         return [], [], {}
     if agent == "claude":

@@ -75,18 +75,74 @@ def cwd_error(cwd):
     return None
 
 
-def run_cmd(command, cwd):
+# 02.10: команда агента запускается ФАЙЛОМ, а не аргументом cmd.exe. Через аргумент (`cmd.exe /c <команда>` из WSL) двойные кавычки
+# превращались в \" (interop экранирует их по правилам Windows-argv), и любая команда с кавычками ломалась: `dir "C:\anaconda3"` -> «No Anaconda»,
+# `"C:\...\python.exe" --version` -> «не является внутренней командой» — агент делал неверные выводы и в итоге сдался (транскрипт opencode 02.10).
+# Каталог без пробелов: C:\Users\Public — писать может любой пользователь, и путь не требует кавычек в командной строке.
+SCRIPT_DIR_WIN = "C:\\Users\\Public\\fujion-bridge"
+SCRIPT_DIR = "/mnt/c/Users/Public/fujion-bridge"
+
+
+def _decode(raw):
+    if raw[:2] == b"\xff\xfe":
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp866", "replace")           # вывод старых программ — OEM-кодировка
+
+
+def make_script(sid, command, shell="cmd", log=None):
+    """файл-скрипт с командой агента -> (путь в WSL, путь в Windows). log — вывод в файл (для задач)"""
+    os.makedirs(SCRIPT_DIR, exist_ok=True)
+    for f in os.listdir(SCRIPT_DIR):                        # свои старые скрипты (> 2 суток) — убираем
+        p = os.path.join(SCRIPT_DIR, f)
+        try:
+            if time.time() - os.path.getmtime(p) > 172800:
+                os.remove(p)
+        except OSError:
+            pass
+    if shell == "powershell":
+        name = f"{sid}.ps1"
+        body = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n"
+        if log:
+            body += f"& {{\r\n{command}\r\n}} *> '{log.replace(chr(39), chr(39) * 2)}'\r\n"
+        else:
+            body += command + "\r\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\r\n"
+        data = b"\xef\xbb\xbf" + body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
+    else:
+        name = f"{sid}.cmd"
+        if log:
+            body = f'@echo off\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
+        else:
+            body = f"@echo off\r\nchcp 65001 >nul\r\n{command}\r\n"
+        data = body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
+    p = os.path.join(SCRIPT_DIR, name)
+    with open(p, "wb") as fh:
+        fh.write(data)
+    return p, SCRIPT_DIR_WIN + "\\" + name
+
+
+def run_cmd(command, cwd, shell="cmd", sid=None):
     if FAKE:
         return 0, f"[FAKE] {command} (в {cwd})"
+    sp, sw = make_script(sid or uuid.uuid4().hex[:10], command, shell)
+    argv = ([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", sw] if shell == "powershell"
+            else [f"{WIN}/cmd.exe", "/d", "/c", sw])
     try:
-        r = subprocess.run([f"{WIN}/cmd.exe", "/d", "/c", command], cwd=cwd or "/mnt/c", capture_output=True, timeout=CMD_TIMEOUT)
-        out = (r.stdout + r.stderr).decode("cp866", "replace")
+        r = subprocess.run(argv, cwd=cwd or "/mnt/c", capture_output=True, timeout=CMD_TIMEOUT)
+        out = _decode(r.stdout + r.stderr)
         return r.returncode, out[-OUT_MAX:]
     except subprocess.TimeoutExpired:
         return -1, f"таймаут {CMD_TIMEOUT} с — для долгого используй job_start"
+    finally:
+        try:
+            os.remove(sp)
+        except OSError:
+            pass
 
 
-def start_job(jid, command, cwd):
+def start_job(jid, command, cwd, shell="cmd"):
     logdir = os.path.join(cwd or "/mnt/e/Documents/Agents/scratch", ".jobs")
     os.makedirs(logdir, exist_ok=True)
     log = os.path.join(logdir, f"{jid}.log")
@@ -95,8 +151,12 @@ def start_job(jid, command, cwd):
         open(log, "w").write(f"[FAKE] {command}\n")
         return 0, f"задача {jid} запущена (FAKE), журнал {log}"
     q = lambda s: "'" + s.replace("'", "''") + "'"                     # строка PowerShell в одинарных кавычках
-    args = f'/d /c {command} > "{winpath(log)}" 2>&1'
-    ps = f"$p = Start-Process -FilePath cmd.exe -ArgumentList {q(args)} -WorkingDirectory {q(winpath(cwd) or 'C:' + chr(92))} -WindowStyle Hidden -PassThru; $p.Id"
+    _, sw = make_script(jid, command, shell, log=winpath(log))        # команда — файлом (см. make_script: кавычки в аргументах ломались)
+    if shell == "powershell":
+        exe, args = "powershell.exe", f"-NoProfile -ExecutionPolicy Bypass -File {sw}"
+    else:
+        exe, args = "cmd.exe", f"/d /c {sw}"
+    ps = f"$p = Start-Process -FilePath {exe} -ArgumentList {q(args)} -WorkingDirectory {q(winpath(cwd) or 'C:' + chr(92))} -WindowStyle Hidden -PassThru; $p.Id"
     r = subprocess.run([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
     out, err = r.stdout.decode("cp866", "replace"), r.stderr.decode("cp866", "replace")
     try:
@@ -109,9 +169,7 @@ def start_job(jid, command, cwd):
     alive = job_alive(JOBS[jid])
     try:
         raw = open(log, "rb").read()
-        txt = raw.decode("utf-8") if raw.strip() else ""
-    except UnicodeDecodeError:
-        txt = raw.decode("cp866", "replace")
+        txt = _decode(raw) if raw.strip() else ""
     except OSError:
         txt = None
     if txt is None:
@@ -142,9 +200,9 @@ def stop_job(jid):
 def execute(it):
     k = it["kind"]
     if k == "win_cmd":
-        return run_cmd(it["command"], it["cwd"])
+        return run_cmd(it["command"], it["cwd"], it.get("shell", "cmd"), it["id"])
     if k == "job_start":
-        return start_job(it["job"], it["command"], it["cwd"])
+        return start_job(it["job"], it["command"], it["cwd"], it.get("shell", "cmd"))
     if k == "job_stop":
         return stop_job(it["command"])
     return 1, f"неизвестный вид {k}"
@@ -157,7 +215,8 @@ async def request_(request: Request):
     if kind not in ("win_cmd", "job_start", "job_stop"):
         return JSONResponse({"error": "kind: win_cmd | job_start | job_stop"}, status_code=400)
     it = {"id": uuid.uuid4().hex[:10], "ts": time.time(), "kind": kind, "agent": b.get("agent", "?"), "session": b.get("session", "?"),
-          "command": str(b.get("command", ""))[:4000], "cwd": lin(b.get("cwd")), "state": "pending", "event": asyncio.Event()}
+          "command": str(b.get("command", ""))[:4000], "cwd": lin(b.get("cwd")), "state": "pending", "event": asyncio.Event(),
+          "shell": "powershell" if str(b.get("shell", "cmd")).lower() in ("powershell", "pwsh", "ps") else "cmd"}
     if kind == "job_start":
         it["job"] = "job_" + it["id"]
     bad = None if FAKE else (cwd_error(it["cwd"]) if kind in ("win_cmd", "job_start") else None)
@@ -257,10 +316,7 @@ async def job_status(jid: str, tail: int = 40):
     alive = await asyncio.to_thread(job_alive, j)
     try:
         raw = open(j["log"], "rb").read()
-        try:
-            txt = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            txt = raw.decode("cp866", "replace")       # вывод cmd.exe в файл — OEM-кодировка
+        txt = _decode(raw)                            # utf-8 (chcp 65001) / utf-16 (PowerShell *>) / cp866 (старые программы)
         lines = txt.splitlines()[-tail:]
     except OSError:
         lines = []

@@ -9,13 +9,19 @@ AGENT, SESSION = os.environ.get("FUJION_AGENT", "?"), os.environ.get("FUJION_SES
 WAIT = float(os.environ.get("FUJION_BRIDGE_WAIT", 600))
 
 TOOLS = [
-    {"name": "win_cmd", "description": "Run ONE Windows cmd.exe command on the host (not in Linux). A human must approve it in the FUJION control panel first; "
-     "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start. Notes: cmd.exe syntax (chain with && , not ';'); "
-     "bare `python`/`python3` on the Windows PATH is only a Microsoft Store stub — use C:\\anaconda3\\python.exe; to serve a static site for the human use a job.",
-     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string", "description": "Absolute folder, either /mnt/e/Documents/Agents/proj or E:\\Documents\\Agents\\proj"}}, "required": ["command"]}},
+    {"name": "win_cmd", "description": "Run ONE Windows command on the host (not in Linux): cmd.exe by default, PowerShell with shell=powershell (cmdlets like Get-ChildItem / Start-Process "
+     "work ONLY there). Quotes are fine either way. A human may need to approve it in the FUJION control panel first (can take a while); "
+     "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start. cmd syntax: chain with && , not ';'. "
+     "Facts about this PC: bare `python`/`python3` on the Windows PATH is NOT reliable (Store stub or whatever the user installed) — the real interpreter is C:\\anaconda3\\python.exe "
+     "(Python 3.13, many packages). Do NOT install software (scoop/winget/pip install) to work around a missing tool — ask the human instead. "
+     "To serve a static site for the human use job_start.",
+     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"], "description": "default cmd"},
+                                                       "cwd": {"type": "string", "description": "Absolute folder, either /mnt/e/Documents/Agents/proj or E:\\Documents\\Agents\\proj"}}, "required": ["command"]}},
     {"name": "job_start", "description": "Start a long-running Windows command in the background (simulation, build, local web server). Needs human approval. Output goes to <cwd>/.jobs/<id>.log; "
-     "the reply says whether the process is still alive after 2 s. cmd.exe syntax; use C:\\anaconda3\\python.exe, not `python` (Store stub).",
-     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
+     "the reply says whether the process is still alive after 2 s. cmd by default, shell=powershell for PowerShell; use C:\\anaconda3\\python.exe (not bare `python`). "
+     "Example web server: command `C:\\anaconda3\\python.exe -m http.server 8000`, cwd = the site folder.",
+     "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"]},
+                                                       "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
     {"name": "job_status", "description": "Is the background job still running, and the last lines of its log. No approval needed.",
      "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
     {"name": "job_stop", "description": "Stop a background job. Needs human approval.",
@@ -29,8 +35,8 @@ def http(method, path, obj=None, timeout=30):
         return json.load(r)
 
 
-def ask(kind, command, cwd=None):
-    r = http("POST", "/request", {"kind": kind, "command": command, "cwd": cwd, "agent": AGENT, "session": SESSION})
+def ask(kind, command, cwd=None, shell="cmd"):
+    r = http("POST", "/request", {"kind": kind, "command": command, "cwd": cwd, "shell": shell, "agent": AGENT, "session": SESSION})
     w = http("GET", f"/wait/{r['id']}?timeout={WAIT}", timeout=WAIT + 30)
     if w["state"] == "denied":
         return f"ОТКАЗ: {w['output']}", True
@@ -41,9 +47,9 @@ def ask(kind, command, cwd=None):
 def call(name, a):
     try:
         if name == "win_cmd":
-            return ask("win_cmd", a["command"], a.get("cwd") or os.getcwd())
+            return ask("win_cmd", a["command"], a.get("cwd") or os.getcwd(), a.get("shell") or "cmd")
         if name == "job_start":
-            return ask("job_start", a["command"], a.get("cwd") or os.getcwd())
+            return ask("job_start", a["command"], a.get("cwd") or os.getcwd(), a.get("shell") or "cmd")
         if name == "job_stop":
             return ask("job_stop", a["job"])
         if name == "job_status":
