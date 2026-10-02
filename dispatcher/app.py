@@ -148,6 +148,23 @@ except Exception:
     PINS = {}          # "global" | <сессия> -> {model, think, agent, until, scope}
 
 
+def end_once(key, pin):
+    """конец разовой фиксации («только один шаг», 02.10): вернуть прежнюю постоянную фиксацию и состояние лестницы на момент
+    начала шага (ступень, что пробовали, база, форма агента). Память провала обновляется — иначе за долгий шаг генералиста
+    её 30 минут истекли бы, и лестница вернулась бы к базе"""
+    prev = pin.get("prev")
+    if prev:
+        PINS[key] = prev
+    else:
+        PINS.pop(key, None)
+    snap, sess = pin.get("esc"), pin.get("sess")
+    if snap and sess:
+        snap = dict(snap)
+        snap["floor"] = (snap.get("rung", 0), time.time())
+        ESC.st[sess] = snap
+    save_pins(); publish("pin", {"session": key, "pin": PINS.get(key)})
+
+
 def active_pin(session, addr=None):
     """фиксация для сессии (своя важнее глобальной); addr — «агент:id адреса запуска» (ЦУП ставит фиксацию до первого
     запроса, когда ключ сессии агента ещё неизвестен — например, при «Продолжить»); просроченные снимаются"""
@@ -845,7 +862,11 @@ async def admin_pin(request: Request):
     j = await request.json()
     key = j.get("session") or "global"
     if j.get("clear"):
-        PINS.pop(key, None); save_pins(); publish("pin", {"session": key, "pin": None})
+        old = PINS.get(key)
+        if old and old.get("once"):
+            end_once(key, old)       # снимаем разовую до конца шага: вернуть прежнюю фиксацию и ступень
+        else:
+            PINS.pop(key, None); save_pins(); publish("pin", {"session": key, "pin": None})
         return {"ok": True, "cleared": key}
     m = j.get("model")
     if m and m not in PROFILES:
@@ -854,10 +875,42 @@ async def admin_pin(request: Request):
         return JSONResponse({"error": f"{m} — только для чата без сети"}, status_code=400)
     if j.get("agent") not in (None, "core", "slim", "full"):
         return JSONResponse({"error": "agent: core | slim | full"}, status_code=400)
-    p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent"), "scope": key,
+    p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent"), "scope": key, "once": bool(j.get("once")),
          "until": time.time() + float(j["ttl_s"]) if j.get("ttl_s") else None}
+    if p["once"]:                  # разовая поверх постоянной: постоянную запомнить и вернуть после шага (разовую поверх разовой — прежняя остаётся)
+        prev = PINS.get(key)
+        p["prev"] = (prev.get("prev") if prev.get("once") else prev) if prev else None
     PINS[key] = p; save_pins(); publish("pin", {"session": key, "pin": p})
-    return {"ok": True, "pin": p}
+    # 02.10: модель фиксации — грузим сразу (остальные выгружает llama-swap), если агенты сейчас не работают: иначе
+    # текущий ход потянул бы обратно свою модель, и они бы гоняли друг друга
+    loading = False
+    if m and p["once"] and time.time() - LAST_AGENT[0] > 30:
+        loading = await start_preload(m)
+    return {"ok": True, "pin": p, "preloading": loading}
+
+
+async def start_preload(model):
+    """сразу начать загрузку модели (llama-swap сам выгружает прежнюю). 01.10: не перебивает чужую загрузку (иначе llama-swap
+    рвёт её: «starting gen failed: aborted») и не выгоняет тяжёлую модель, которую загрузили руками (gen / monster) —
+    её сменит только сам запрос"""
+    cur = await running_model()
+    if model == cur or await running_model("starting") or cur in ("gen", "monster"):
+        return False
+    ok, free = GUARD.fits(model, cur)
+    if not ok:
+        return False
+
+    async def _pre(m=model):
+        try:
+            await GUARD.acquire(m, 600)
+            try:
+                await CLIENT.post(UP + "/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}, timeout=600)
+            finally:
+                await GUARD.release(m)
+        except Exception:
+            pass
+    asyncio.create_task(_pre())
+    return True
 
 
 @app.post("/admin/estimate")
@@ -873,27 +926,20 @@ async def admin_estimate(request: Request):
     need = OVERHEAD.get(agent, 5000) + msg_t + (scan["tokens"] if scan else 0)
     parallel = bool(j.get("parallel")) or parallel_now()
     model, why = choose_base(need, parallel)
+    normal = model                    # база по оценке — для hint (после разовой фиксации сессия идёт на ней)
+    # 02.10 (Алексей): фиксация модели, поставленная на запуск (ЦУП, «только на первый шаг» или навсегда), — грузим её сразу, а не базу
+    pin = active_pin(None, f"{agent}:{j['rid']}") if j.get("rid") else None
+    pin_note = None
+    if pin and pin.get("model") in PROFILES:
+        if need <= PROFILES[pin["model"]]["ctx"] - CFG.get("max_tokens_cap", 8192):
+            model, why = pin["model"], "фиксация в ЦУП" + (" — только на первый шаг, дальше лестница" if pin.get("once") else "")
+        else:
+            pin_note = f"контекст ~{need // 1000}K не влезает в {pin['model']} (окно {PROFILES[pin['model']]['ctx'] // 1000}K) — грузится база: {why}"
     if j.get("rid"):
-        HINTS[f"{agent}:{j['rid']}"] = {"model": model, "ts": time.time(), "need": need}
-    loading = False
-    # 01.10: предзагрузка не перебивает чужую загрузку (иначе llama-swap рвёт её: «starting gen failed: aborted»)
-    # и не выгоняет тяжёлую модель, которую загрузили руками (gen / monster) — её сменит только сам запрос
-    cur = await running_model()
-    if j.get("preload") and model != cur and not await running_model("starting") and cur not in ("gen", "monster"):
-        ok, free = GUARD.fits(model, await running_model())
-        if ok:
-            async def _pre(m=model):
-                try:
-                    await GUARD.acquire(m, 600)
-                    try:
-                        await CLIENT.post(UP + "/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}, timeout=600)
-                    finally:
-                        await GUARD.release(m)
-                except Exception:
-                    pass
-            asyncio.create_task(_pre()); loading = True
+        HINTS[f"{agent}:{j['rid']}"] = {"model": normal, "ts": time.time(), "need": need}
+    loading = await start_preload(model) if j.get("preload") else False
     res = {"need_tokens": need, "message_tokens": msg_t, "agent_prompt_tokens": OVERHEAD.get(agent, 5000), "project": scan,
-           "parallel": parallel, "model": model, "why": why, "preloading": loading,
+           "parallel": parallel, "model": model, "why": why, "preloading": loading, "pin_note": pin_note,
            "gen_reachable": need <= PROFILES["gen"]["ctx"] - CFG.get("max_tokens_cap", 8192)}
     publish("estimate", {k: res[k] for k in ("need_tokens", "model", "why")})
     return res
@@ -1140,6 +1186,16 @@ async def proxy(full: str, request: Request):
     esc_on = ladder_on and not manual
     done_on = agent_turn and not console and POL["done_check"] != "off" and not POL["passive"]
     pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
+    if pin and pin.get("once"):
+        # 02.10: фиксация «на один шаг» — привязывается к ходу, чей запрос пришёл первым, и снимается, когда начался следующий ход
+        if "turn" not in pin:
+            pin["turn"], pin["sess"] = rec.get("turn"), rec.get("session")
+            st0 = ESC.st.get(rec.get("session"))      # снимок лестницы (ступень, что пробовали, база, форма) — вернём после шага
+            pin["esc"] = json.loads(json.dumps(st0, default=list)) if st0 else None
+            save_pins()
+        elif pin["turn"] != rec.get("turn"):
+            end_once(pin.get("scope"), pin)
+            pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None)
     if pin:
         esc_on = ladder_on = False                           # фиксация в ЦУП выключает лестницу этой сессии
     esc_tool = False

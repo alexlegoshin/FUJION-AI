@@ -39,7 +39,8 @@ def base_url(agent, rid):
 
 
 def estimate(agent, rid, project):
-    """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает базу (Q6/Q4/двойные) и грузит её"""
+    """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает базу (Q6/Q4/двойные) и грузит её
+    (если на запуск поставлена фиксация модели — грузит её)"""
     try:
         req = urllib.request.Request(f"{DISP}/admin/estimate", json.dumps({"agent": agent, "rid": rid, "project": project, "preload": True}).encode(),
                                      {"Content-Type": "application/json"}, method="POST")
@@ -205,6 +206,8 @@ def main():
             p = e.get("project") or {}
             print(f"оценка: ~{e['need_tokens'] // 1000}K токенов ({p.get('files', 0)} файлов проекта) → {e['model']} — {e['why']}"
                   + (" · загружается" if e.get("preloading") else ""))
+            if e.get("pin_note"):
+                print("фиксация не влезает: " + e["pin_note"])
     args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level)
     win = bridge_up() and "--no-bridge" not in sys.argv
     if win:

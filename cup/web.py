@@ -391,14 +391,15 @@ async def put_pin(agent, rid, pin):
 
 @app.post("/api/agent/start")
 async def agent_start(request: Request):
-    """{agent, project, profile?, pin?} — новый запуск: запись в реестр, фиксация (если задана), окно терминала"""
+    """{agent, project, profile?, pin?} — новый запуск: запись в реестр, фиксация (если задана), окно терминала.
+    pin.once (02.10) — фиксация только на первый шаг («первый шаг генералистом»): в реестр не пишется, «Продолжить» её не повторит"""
     j = await request.json()
     a, p, prof = j.get("agent"), (j.get("project") or "scratch").strip(), j.get("profile") or "auto"
     if a not in AGENT_NAMES or prof not in PROFILES_OK or not re.fullmatch(r"[\w.\- ]{1,60}", p):
         return JSONResponse({"error": "агент из списка, проект — имя папки (буквы, цифры, . _ -)"}, status_code=400)
     rid = registry.new_id("r")
     pm = await current_perms()
-    registry.add_launch(rid, a, p, prof, j.get("pin"), perms=pm)
+    registry.add_launch(rid, a, p, prof, None if (j.get("pin") or {}).get("once") else j.get("pin"), perms=pm)
     await put_pin(a, rid, j.get("pin"))
     try:
         open_terminal(a, p, rid, prof, perms=pm)
@@ -471,7 +472,7 @@ async def agent_pin(rid: str, request: Request):
     keys = {f"{old['agent']}:{rid}"} | ({live["session"]} if live.get("session") else set())
     for k in keys:
         await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True} if j.get("clear") else {"session": k, **j}, timeout=10)
-    registry.set_pin(rid, None if j.get("clear") else j)
+    registry.set_pin(rid, None if (j.get("clear") or j.get("once")) else j)     # разовая фиксация («только этот шаг») в реестр не пишется
     return {"ok": True}
 
 

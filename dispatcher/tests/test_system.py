@@ -136,6 +136,40 @@ class Live(unittest.TestCase):
         self.assertEqual(httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:pn1", "clear": True}).json()["cleared"], "opencode:pn1")
         self.assertEqual(httpx.post(f"{T1.U}/admin/pin", json={"model": "free-qwen"}).status_code, 400)
 
+    def test_pin_once_returns_to_ladder_and_prior_pin(self):
+        """02.10: фиксация «на один шаг»: действует на ход, чей запрос пришёл первым, потом сама снимается; ступень лестницы
+        и прежняя постоянная фиксация возвращаются"""
+        U, addr = f"{T1.U}/a/opencode/on1/v1/chat/completions", "opencode:on1"
+        ask = lambda msgs: httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+        m1 = [{"role": "user", "content": "первый"}]
+        m2 = m1 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "второй"}]
+        m3 = m2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "третий"}]
+        m4 = m3 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "четвёртый"}]
+        model_of = lambda msgs: (lambda n0: (ask(msgs), events_since(n0)[0])[1])(n_events())
+        sess = lambda: next(s for s, x in httpx.get(f"{T1.U}/admin/ladder").json()["sessions"].items() if x.get("addr") == addr)
+        model_of(m1)                                                                       # сессия создана, ход 1 на лестнице
+        s_ = sess()
+        self.assertEqual(httpx.post(f"{T1.U}/admin/rate", json={"session": s_, "verdict": "bad"}).json()["effect"], "ступень 1")
+        rung = lambda: httpx.get(f"{T1.U}/admin/ladder").json()["sessions"][s_]["rung"]
+        self.assertEqual(rung(), 1)
+        # постоянная фиксация + поверх неё разовая gen
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "model": "omni-q6"})
+        r = httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "model": "gen", "once": True}).json()
+        self.assertTrue(r["pin"]["once"]); self.assertEqual(r["pin"]["prev"]["model"], "omni-q6")
+        self.assertEqual(model_of(m2)[1], "gen")                                           # ход 2 — генералист
+        self.assertEqual(model_of(m2 + [{"role": "assistant", "content": "x"}, {"role": "tool", "tool_call_id": "t", "content": "r"}])[1], "gen")   # тот же ход — он же
+        self.assertEqual(model_of(m3)[1], "omni-q6")                                       # ход 3 — вернулась прежняя постоянная фиксация
+        self.assertEqual(rung(), 1)                                                        # ступень лестницы не потеряна
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "clear": True})
+        # разовая без прежней: после хода — обратно на лестницу (ступень 1 сохранилась)
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "model": "gen", "think": True, "once": True})
+        ev = model_of(m4)
+        self.assertEqual((ev[1], ev[3]["think"]), ("gen", True))
+        m5 = m4 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "пятый"}]
+        ev = model_of(m5)
+        self.assertNotEqual((ev[1], ev[3]["think"]), ("gen", True)); self.assertEqual(rung(), 1)
+        self.assertIn("escalate", ev[3]["tools"])                                          # лестница снова включена
+
     def test_estimate_and_hint(self):
         d = tempfile.mkdtemp()
         open(os.path.join(d, "a.py"), "w").write("x = 1\n" * 50000)                       # ~300 КБ текста ≈ 90K токенов

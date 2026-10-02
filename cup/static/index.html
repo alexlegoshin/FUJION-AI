@@ -240,6 +240,8 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
             <option value="auto">нет — лестница</option><option value="core">core</option>
             <option value="slim">slim</option><option value="stock">full (как есть)</option></select></label>
           <label class="field"><span>модель</span><select id="a-pin"><option value="">нет — лестница</option></select></label>
+          <label class="field" title="форма агента на фиксации (core / slim / full); «лестница» — как решит Диспетчер"><span>форма на фиксации</span><select id="a-pf"><option value="">лестница</option><option>core</option><option>slim</option><option value="full">full (stock)</option></select></label>
+          <label class="field" title="Фиксация действует только на первый шаг (модель грузится сразу, остальные выгружаются), со второго — обычная лестница с Q4. Например: модель gen + «только первый шаг» = первый шаг генералистом (режим планирования)."><span>только первый шаг</span><span style="display:flex;gap:.45rem;align-items:center"><input type="checkbox" id="a-once" style="width:auto;margin:0"> потом лестница</span></label>
           <button id="a-start">Запустить в окне терминала</button>
         </div>
       </section>
@@ -620,8 +622,15 @@ $("c-mic").onclick = async () => {
 /* ---------- АГЕНТЫ ---------- */
 $("a-pin").innerHTML += MODELS.map(m => `<option value="${m}">${m} · быстро</option><option value="${m}|1">${m} · думает</option>`).join("");
 const pinOf = v => v ? {model: v.split("|")[0], think: v.endsWith("|1")} : null;
+function launchPin(){        // модель и/или форма на фиксации; «только первый шаг» — разовая
+  const p = pinOf($("a-pin").value) || {}; const f = $("a-pf").value;
+  if(f) p.agent = f;
+  if(!p.model && !p.agent) return null;
+  if($("a-once").checked) p.once = true;
+  return p;
+}
 $("a-start").onclick = async () => {
-  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch", profile: $("a-prof").value, pin: pinOf($("a-pin").value)});
+  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch", profile: $("a-prof").value, pin: launchPin()});
   toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
 };
 async function launches(){
@@ -634,7 +643,7 @@ async function launches(){
   if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
   const manual = S && S.mode === "manual";
   $("a-list").innerHTML = L.map(x => {
-    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin, st = v && v.step;
+    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
     const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
         ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err ? `<span class="pill" title="${esc(st.triage_err)}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
@@ -643,7 +652,7 @@ async function launches(){
         <select data-rung="${esc(v.session)}">${lad.map((s, i) => `<option value="${i}" ${i === v.rung ? "selected" : ""}>${i}: ${esc(rungLabel(s))}</option>`).join("")}</select></label>` : "";
     // зафиксировано руками — лестница не работает, её не рисуем (01.10 вечер: сбивало с толку)
     const steps = pin ? "" : lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${i}: ${esc(rungLabel(lad[i]))}"></i>`).join("");
-    const pinTxt = p => `${p.model || "модель по лестнице"} · ${p.think ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""}`;
+    const pinTxt = p => `${p.model || "модель по лестнице"} · ${p.think ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""}${p.once ? " · только один шаг" : ""}`;
     const state = pin ? `<span class="pill p-warn">фиксация: ${esc(pinTxt(pin))}</span>` : !v ? '<span class="pill">ещё не обращался к моделям</span>' :
       `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">ступень ${v.rung}/${lad.length - 1}: ${esc(rungLabel(cur))}</span>`;
     const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
@@ -659,6 +668,7 @@ async function launches(){
       <div class="row pins"><select data-pm><option value="">модель: лестница</option>${MODELS.map(m => `<option ${sel(pin && pin.model, m)}>${m}</option>`).join("")}</select>
         <select data-pt><option value="">быстро</option><option value="1" ${pin && pin.think ? "selected" : ""}>думает</option></select>
         <select data-pa><option value="">форма: лестница</option>${["core", "slim", "full"].map(f => `<option ${sel(pin && pin.agent, f)}>${f}</option>`).join("")}</select>
+        <label class="row" style="font-size:.8rem;gap:.3rem" title="фиксация только на один шаг: сама снимется, когда начнётся следующий ход; модель грузится сразу, если агент сейчас не работает"><input type="checkbox" data-po ${pin && pin.once ? "checked" : ""}> только один шаг</label>
         <button data-pin="${x.rid}">${pin ? "Изменить фиксацию" : "Зафиксировать"}</button>${pin ? `<button data-unpin="${x.rid}">Снять</button>` : ""}</div></div>`;
   }).join("");
 }
@@ -668,8 +678,8 @@ document.addEventListener("click", async e => {
   if(rs){ const r = await post(`/api/agent/resume/${rs.dataset.resume}`); toast(r && r.ok ? `${r.agent} продолжает сессию в окне терминала` : (r && r.error) || "не вышло"); setTimeout(launches, 1500); }
   if(tr) transcript(tr.dataset.tr);
   if(pn){ const row = pn.closest(".pins");
-    const r = await post(`/api/agent/pin/${pn.dataset.pin}`, {model: row.querySelector("[data-pm]").value || undefined, think: !!row.querySelector("[data-pt]").value, agent: row.querySelector("[data-pa]").value || undefined});
-    toast(r && r.ok ? "Зафиксировано — «Продолжить» сохранит фиксацию" : "не вышло"); launches(); }
+    const r = await post(`/api/agent/pin/${pn.dataset.pin}`, {model: row.querySelector("[data-pm]").value || undefined, think: !!row.querySelector("[data-pt]").value, agent: row.querySelector("[data-pa]").value || undefined, once: row.querySelector("[data-po]").checked || undefined});
+    toast(r && r.ok ? (row.querySelector("[data-po]").checked ? "Зафиксировано на один шаг" + (r.preloading ? " · модель загружается" : "") : "Зафиксировано — «Продолжить» сохранит фиксацию") : "не вышло"); launches(); }
   if(up){ await post(`/api/agent/pin/${up.dataset.unpin}`, {clear: true}); toast("Фиксация снята"); launches(); }
   if(hd){ await post(`/api/agent/hide/${hd.dataset.hide}`); launches(); }
   if(ak) askDraft(ak.dataset.ask);
