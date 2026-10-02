@@ -57,18 +57,45 @@ def is_user_msg(m):
     return m.get("role") == "user" and bool(user_text(m))
 
 
-def is_human(msgs, i, markers=()):
-    """сообщение msgs[i] — настоящий ход человека (02.10, для ВСЕХ агентов). Не человек: служебное сообщение, которое агент
-    подкладывает от имени пользователя сразу ПОСЛЕ результатов инструментов, без ответа ассистента между ними (opencode:
-    «Attached media from tool result…» после чтения картинки; человек не может вклиниться, пока ассистент не ответил), и
-    сообщения с маркерами «продолжай» (continue_markers в dispatcher.yaml: общие + у агента)"""
+def _is_mark(t, markers):
+    """блок текста — служебная вставка агента: маркер «^текст» — совпадение по началу блока, без «^» — вхождение"""
+    t = t.strip()
+    for c in markers:
+        if (t.startswith(c[1:]) if c.startswith("^") else c in t):
+            return True
+    return False
+
+
+def human_text(msgs, i, markers=()):
+    """текст ЧЕЛОВЕКА в msgs[i] (02.10, для ВСЕХ агентов) или "", если это не ход человека. Не человек:
+    - сообщение пользователя СРАЗУ после результатов инструментов, без ответа ассистента между ними (opencode: «Attached media
+      from tool result…»; человек не может вклиниться, пока ассистент не ответил);
+    - блоки текста с маркерами (continue_markers: общие + агента; «^…» — по началу блока): прерывание claude-code, уведомления о
+      фоновых задачах, nudge-вставки hermes и т.п. Исключается сам БЛОК, а не сообщение: у hermes часть служебных заметок идёт
+      в одном сообщении с настоящим текстом человека — тот остаётся.
+    Служебные <system-reminder> вырезаются всегда."""
     m = msgs[i]
-    if not is_user_msg(m):
-        return False
+    if m.get("role") != "user":
+        return ""
     if i > 0 and msgs[i - 1].get("role") == "tool":
-        return False
-    t = user_text(m)
-    return not any(c in t for c in markers)
+        return ""
+    c = m.get("content")
+    if isinstance(c, str):
+        blocks = [c]
+    elif isinstance(c, list):
+        blocks = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
+    else:
+        blocks = []
+    keep = []
+    for b in blocks:
+        b = REMINDER.sub("", b).strip()
+        if b and not _is_mark(b, markers):
+            keep.append(b)
+    return "\n".join(keep).strip()
+
+
+def is_human(msgs, i, markers=()):
+    return bool(human_text(msgs, i, markers))
 
 
 def tool_results(msgs):
@@ -133,8 +160,9 @@ class Sessions:
         cont = ad.get("continue_markers", [])
         u = ""
         for i in range(len(msgs) - 1, -1, -1):
-            if is_human(msgs, i, cont):
-                u = user_text(msgs[i])
+            t = human_text(msgs, i, cont)
+            if t:
+                u = t
                 break
         uh = h(u) if u else None
         bh = h(json.dumps(body, sort_keys=True, ensure_ascii=False))

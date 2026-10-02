@@ -271,6 +271,21 @@ class Live(unittest.TestCase):
             ask(m3)
             self.assertEqual(httpx.get(f"{T1.U}/admin/log?n=1").json()[0]["turn_new"], 1, agent)
 
+    def test_step_row_opens_before_the_model_is_ready(self):
+        """02.10: строка шага появляется сразу, а не после ожидания/загрузки модели (раньше — через 10–55 с, без события для ЦУП)"""
+        import threading, time
+        slow = threading.Thread(target=lambda: httpx.post(f"{T1.U}/v1/chat/completions", headers={"x-fake-delay": "4"},
+                                json={"model": "omni-q6", "messages": [{"role": "user", "content": "медленный"}]}, timeout=30))
+        slow.start(); time.sleep(0.8)                                  # omni-q6 занята 4 с — запрос на gen ждёт в очереди
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "model": "gen"})
+        w = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/so2/v1/chat/completions", timeout=30,
+                             json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "второй ход"}]}))
+        w.start(); time.sleep(1.0)
+        S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:so2"}).json()
+        self.assertEqual(len(S), 1, S)                                  # шаг уже есть, хотя ответа ещё нет (модель занята)
+        w.join(); slow.join()
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "clear": True})
+
     def test_estimate_and_hint(self):
         d = tempfile.mkdtemp()
         open(os.path.join(d, "a.py"), "w").write("x = 1\n" * 50000)                       # ~300 КБ текста ≈ 90K токенов
@@ -539,6 +554,76 @@ class TurnsClaude(unittest.TestCase):
         t4 = S.classify({"messages": [u, a1, r1, a2, r2, {"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь тесты"}], "tools": [1]},
                         {}, "agent", "claude", "s1")["turn"]
         self.assertEqual(t4, 2)
+
+
+class TurnsClaudeSynthetic(unittest.TestCase):
+    """02.10: служебные тексты claude-code (прерывание, фоновая задача, вывод локальных команд, сводка сжатия) — не новый ход; конфиг настоящий"""
+    def test_synthetic_texts_from_config(self):
+        import yaml
+        from sessions import Sessions
+        cfg = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dispatcher.yaml"), encoding="utf-8"))["adapters"]
+        S = Sessions(cfg)
+        u = {"role": "user", "content": [{"type": "text", "text": "почини баг"}]}
+        a = lambda i: {"role": "assistant", "content": [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": "ls"}}]}
+        res = lambda i, extra: {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok"}] + [{"type": "text", "text": extra}]}
+        synth = ["<task-notification>\n<task-id>b1</task-id>\nBackground command completed\n</task-notification>", "[Request interrupted by user]",
+                 "<local-command-stdout>Set model to x</local-command-stdout>", "This session is being continued from a previous conversation that ran out of context.",
+                 "Continue from where you left off.", "Stop hook feedback: проверь тесты"]
+        msgs, turns = [u], []
+        turns.append(S.classify({"messages": list(msgs), "tools": [1]}, {}, "agent", "claude", "cs1")["turn"])
+        for i, t in enumerate(synth, 1):
+            msgs += [a(i), res(i, t)]
+            turns.append(S.classify({"messages": list(msgs), "tools": [1]}, {}, "agent", "claude", "cs1")["turn"])
+        self.assertEqual(set(turns), {1}, turns)                                           # ни одна вставка не открыла ход
+        msgs += [{"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь тесты"}]
+        self.assertEqual(S.classify({"messages": msgs, "tools": [1]}, {}, "agent", "claude", "cs1")["turn"], 2)     # человек — открыл
+
+
+class TurnsSyntheticAllAgents(unittest.TestCase):
+    """02.10: служебные «сообщения пользователя» всех агентов (тексты — из их исходников/бинарников) не открывают ход; настоящий конфиг"""
+    def cfg(self):
+        import yaml
+        from sessions import Sessions
+        return Sessions(yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dispatcher.yaml"), encoding="utf-8"))["adapters"])
+
+    def run_case(self, agent, synth_after_assistant, human_mixed=None):
+        S = self.cfg()
+        sid = f"x-{agent}"
+        base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "сделай сайт"}]
+        turns = [S.classify({"messages": list(base), "tools": [1]}, {}, "agent", agent, sid)["turn"]]
+        msgs = list(base)
+        for t in synth_after_assistant:
+            msgs += [{"role": "assistant", "content": "ответ"}, {"role": "user", "content": t}]
+            turns.append(S.classify({"messages": list(msgs), "tools": [1]}, {}, "agent", agent, sid)["turn"])
+        self.assertEqual(set(turns), {1}, (agent, turns))                               # служебное — тот же ход
+        if human_mixed:                                                                  # человек + служебная заметка в одном сообщении — ход
+            msgs += [{"role": "assistant", "content": "готово"}, {"role": "user", "content": human_mixed}]
+            self.assertEqual(S.classify({"messages": msgs, "tools": [1]}, {}, "agent", agent, sid)["turn"], 2, agent)
+
+    def test_hermes(self):
+        self.run_case("hermes", ["[System: The previous response was cut off by a network error mid-stream. Continue.]",
+                                 "[System: Your previous response was truncated by the output length limit. Continue exactly.]",
+                                 "[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]",
+                                 "You just executed tool calls but returned an empty response. Please process the tool results above.",
+                                 "[SYSTEM NOTICE — iteration budget checkpoint] You have used 40 of 90 iterations",
+                                 "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response"],
+                      human_mixed="[System note: The following is recalled memory context, NOT new user input.]\nтеперь добавь футер")
+
+    def test_kimi_prime_opencode(self):
+        self.run_case("kimi", ['<notification type="task.failed">фоновая задача упала</notification>'], human_mixed="добавь футер")
+        self.run_case("prime", ["Continue from the saved transcript and restored tool/kernel state."], human_mixed="добавь футер")
+        self.run_case("opencode", ["Summarize the task tool output above and continue with your task.",
+                                   "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."], human_mixed="добавь футер")
+
+    def test_claude_text_block_level(self):
+        """служебный блок в одном сообщении с текстом человека: блок отсекается, человек остаётся"""
+        S = self.cfg()
+        u = {"role": "user", "content": [{"type": "text", "text": "задача"}]}
+        m = [u, {"role": "assistant", "content": "ок"},
+             {"role": "user", "content": [{"type": "text", "text": "<task-notification>\nфон завершён\n</task-notification>"}, {"type": "text", "text": "а теперь тесты"}]}]
+        S.classify({"messages": [u], "tools": [1]}, {}, "agent", "claude", "cb1")
+        r = S.classify({"messages": m, "tools": [1]}, {}, "agent", "claude", "cb1")
+        self.assertEqual(r["turn"], 2)
 
 
 class JailTest(unittest.TestCase):

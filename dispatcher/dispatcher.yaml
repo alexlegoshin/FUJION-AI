@@ -137,14 +137,47 @@ adapters:
       summary: ["Summarize what was done in this conversation"]
     # 02.10: «Attached media from tool result: …» opencode кладёт от имени пользователя после чтения картинки — это не ход человека
     # (из-за него закончилась разовая фиксация «первый шаг генералистом» и дальше всё делала Q4 без зрения)
-    continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", "Attached media from tool result:"]
+    continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", "Attached media from tool result:",
+                       "^Summarize the task tool output above and continue with your task."]    # subagent (task) вернул результат
   hermes:                            # 01.10 вечер: hermes кладёт служебное от имени пользователя — это не шаги человека
-    continue_markers: ["You've reached the maximum number of tool-calling iterations"]   # лимит итераций — тот же шаг
+    # 02.10: nudge-вставки hermes (role=user после ответа ассистента: структурное правило их не ловит) — из исходников hermes
+    continue_markers:
+      - "You've reached the maximum number of tool-calling iterations"          # лимит итераций — тот же шаг
+      - "^[System: The previous response was cut off"
+      - "^[System: Your previous response was truncated"
+      - "^[System: Your previous tool call"
+      - "^[System: Your previous response contained only internal reasoning"
+      - "^[System: Continue now."
+      - "^[System: Your previous message ended the turn with a fragment"
+      - "^[System: You are a Hermes kanban worker"
+      - "^[System: You edited code in this turn"
+      - "^[SYSTEM NOTICE"
+      - "^[IMPORTANT: Background process"
+      - "^[Note: Some earlier conversation turns have been compacted"
+      - "^Your previous turn indicated a tool call but none was included"
+      - "^You just executed tool calls but returned an empty response"
+      # НЕ маркеры: «[System note: …память…» и «[System: This conversation is now being answered on a different interface» —
+      # hermes может ставить их В НАЧАЛО обычного сообщения человека
     service_text_markers:
       skill_review: ["Review the conversation above and update the skill library"]       # фоновый обзор навыков
       compaction: ["You are a summarization agent creating a context checkpoint"]
   claude:                            # claude-code шлёт короткие боковые запросы без инструментов (заголовки, классификация)
     service_max_tokens: 1024
+    # 02.10: служебные «сообщения пользователя», которые claude-code кладёт сам (строки из его бинарника 2.1.285; «^» — по началу блока)
+    continue_markers:
+      - "^[Request interrupted by user"                              # Esc: прерывание (и «for tool use»)
+      - "^<task-notification>"                                       # уведомление о завершении фоновой задачи
+      - "^<local-command-stdout>"                                    # вывод локальных команд (/model, !cmd)
+      - "^<local-command-stderr>"
+      - "^<bash-stdout>"
+      - "^This session is being continued from a previous conversation"   # сводка после сжатия
+      - "^Continue from where you left off"                          # возобновление сессии
+      - "^<user-prompt-submit-hook>"                                 # вывод хука
+      - "^Stop hook feedback"
+  kimi:                              # 02.10: из бинарника kimi 2.1.1: уведомления фоновых задач; «Steer:» — это человек
+    continue_markers: ["^<notification"]
+  prime:                             # 02.10: из бинарника prime 0.9.8: сообщение при возобновлении; других вставок в строках не найдено
+    continue_markers: ["^Continue from the saved transcript"]
 
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:

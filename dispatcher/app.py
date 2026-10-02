@@ -440,8 +440,9 @@ def last_user(body, markers=()):
     import sessions as _S
     msgs = body.get("messages") or []
     for i in range(len(msgs) - 1, -1, -1):
-        if _S.is_human(msgs, i, markers):
-            return _S.user_text(msgs[i])
+        t = _S.human_text(msgs, i, markers)
+        if t:
+            return t
     return ""
 
 
@@ -449,7 +450,7 @@ def prev_user(body, markers=()):
     """предыдущее сообщение человека (контекст для оценки шага: «ещё раз», «не то» без него непонятны)"""
     import sessions as _S
     msgs = body.get("messages") or []
-    us = [_S.user_text(msgs[i]) for i in range(len(msgs)) if _S.is_human(msgs, i, markers)]
+    us = [t for t in (_S.human_text(msgs, i, markers) for i in range(len(msgs))) if t]
     return us[-2] if len(us) > 1 else None
 
 
@@ -1488,6 +1489,36 @@ async def proxy(full: str, request: Request):
         JOURNAL.write(rec)
         return overflow_reply(anthropic, est, lim)
 
+    # ---- шаг агента (01.10): новый ход человека = новый шаг. 02.10: открывается ДО ожидания/загрузки модели (раньше строка шага
+    # появлялась в ЦУП через 10–55 с — после загрузки gen/Q4 — и без события);  перед работой текущая модель оценивает задачу (типы, сложность, оси)
+    pre = None
+    if agent_turn and not console and not rec.get("service"):
+        s_ = rec.get("session")
+        running = await running_model()
+        rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
+        # новый шаг = сменился ход сессии (а не флаг «первый запрос хода»): первый запрос хода мог уйти в «переполнение»,
+        # агент сжал историю и повторил — это всё тот же новый шаг (01.10 вечер: шаг потерялся после сжатия opencode)
+        cur_step = STEPS.get(STEP_OF[s_]) if s_ in STEP_OF else None
+        if cur_step is None or (cur_step.get("turn") != rec.get("turn") and not rec.get("retry")):
+            info = dict(addr=f"{agent}:{sid}" if sid else None, mode=SETTINGS["mode"], perms=SETTINGS["perms"], policy=POL["name"],
+                        pinned=int(bool(pin)), pin_scope=(pin or {}).get("scope"), pin_model=(pin or {}).get("model"),
+                        pin_think=int(bool((pin or {}).get("think"))) if pin else None, pin_form=(pin or {}).get("agent"),
+                        model_start=model, think_start=rec["think"], form_start=rec.get("form"), rung_start=rec.get("rung"),
+                        rung_label_start=rung_label(s_, rec.get("rung")) if rec.get("rung") is not None else ("фиксация" if pin else None),
+                        route_why=rule[:300], user_chars=len(u))
+            cwd = SH.find_cwd(sys_text(body))
+            if cwd and os.path.isdir(cwd):
+                info["project"] = cwd
+            STEP_OF[s_] = STEPS.open(rec, info)
+            publish("step", {"id": STEP_OF[s_], "open": True, "session": s_})     # ЦУП видит шаг сразу, не после загрузки модели
+            # оценивает уже загруженная модель (ничего не перезагружаем ради оценки; до переключения — без «туда-обратно»);
+            # не загружено ничего подходящего (пусто, монстр, без цензуры) — модель шага: её всё равно грузить
+            rp = PROFILES.get(running or "", {})
+            tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
+            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])), info.get("project")))
+        rec["step_id"] = STEP_OF.get(s_)
+        if s_ in DELIVER and rec["step_id"]:
+            CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])
     # ---- B4: страховка — авария, приоритет Windows, «влезет ли», очередь
     age = GUARD.relief()
     if age is not None:
@@ -1512,32 +1543,6 @@ async def proxy(full: str, request: Request):
                                                    "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn")})
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
-    # ---- шаг агента (01.10): новый ход человека = новый шаг; перед работой текущая модель оценивает задачу (типы, сложность, оси)
-    pre = None
-    if agent_turn and not console and not rec.get("service"):
-        s_ = rec.get("session")
-        # новый шаг = сменился ход сессии (а не флаг «первый запрос хода»): первый запрос хода мог уйти в «переполнение»,
-        # агент сжал историю и повторил — это всё тот же новый шаг (01.10 вечер: шаг потерялся после сжатия opencode)
-        cur_step = STEPS.get(STEP_OF[s_]) if s_ in STEP_OF else None
-        if cur_step is None or (cur_step.get("turn") != rec.get("turn") and not rec.get("retry")):
-            info = dict(addr=f"{agent}:{sid}" if sid else None, mode=SETTINGS["mode"], perms=SETTINGS["perms"], policy=POL["name"],
-                        pinned=int(bool(pin)), pin_scope=(pin or {}).get("scope"), pin_model=(pin or {}).get("model"),
-                        pin_think=int(bool((pin or {}).get("think"))) if pin else None, pin_form=(pin or {}).get("agent"),
-                        model_start=model, think_start=rec["think"], form_start=rec.get("form"), rung_start=rec.get("rung"),
-                        rung_label_start=rung_label(s_, rec.get("rung")) if rec.get("rung") is not None else ("фиксация" if pin else None),
-                        route_why=rule[:300], user_chars=len(u))
-            cwd = SH.find_cwd(sys_text(body))
-            if cwd and os.path.isdir(cwd):
-                info["project"] = cwd
-            STEP_OF[s_] = STEPS.open(rec, info)
-            # оценивает уже загруженная модель (ничего не перезагружаем ради оценки; до переключения — без «туда-обратно»);
-            # не загружено ничего подходящего (пусто, монстр, без цензуры) — модель шага: её всё равно грузить
-            rp = PROFILES.get(running or "", {})
-            tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
-            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])), info.get("project")))
-        rec["step_id"] = STEP_OF.get(s_)
-        if s_ in DELIVER and rec["step_id"]:
-            CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)
     tri_model = TRI.should(rec, running, model) if not pre else None    # шаг агента уже оценивается — старая B3 не нужна
     if tri_model:
