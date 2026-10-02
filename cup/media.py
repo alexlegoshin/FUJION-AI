@@ -4,7 +4,7 @@ ComfyUI занимает всю видеокарту → на время раб�
 недоступны»), при выключении ComfyUI — снова запущен. Рабочие связки — как на стенде N5 (comfy/comfy_tests.py):
 SDXL Illustrious 1024² (~2 мин), LayerDiffuse RGBA (прозрачный фон, экспериментально), Wan 2.1 1.3B видео 480p 2 с (~23 мин).
 Qwen-Image не работает (нода GGUF не знает архитектуру) — не предлагается."""
-import json, os, random, shutil, subprocess, time, urllib.request
+import filecmp, json, os, random, shutil, subprocess, time, urllib.request
 
 C = "http://127.0.0.1:8188"
 ENGINE = "/home/phoenix/engines/ComfyUI"
@@ -280,7 +280,15 @@ def job(pid):
                     if isinstance(f, dict) and f.get("filename") and f.get("type") == "output":
                         src = os.path.join(OUTDIR, f.get("subfolder", ""), f["filename"])
                         if os.path.exists(src):
-                            dst = os.path.join(j["dest"], f["filename"]); shutil.copy(src, dst); files.append(dst)
+                            dst = os.path.join(j["dest"], f["filename"])
+                            # 02.10: счётчик имён ComfyUI после сброса output начинается заново -> прежний файл на F: затирался.
+                            # Файл с тем же именем, но другим содержимым не трогаем: кладём рядом с суффиксом _N.
+                            if os.path.exists(dst) and not filecmp.cmp(src, dst, shallow=False):
+                                root, ext = os.path.splitext(dst); k = 1
+                                while os.path.exists(f"{root}_{k}{ext}"):
+                                    k += 1
+                                dst = f"{root}_{k}{ext}"
+                            shutil.copy(src, dst); files.append(dst)
         if j.get("kind") == "transparent" and files:
             # прозрачный фон: выгрузить модели ComfyUI (освободить VRAM) и вырезать фон BiRefNet; исходник с фоном — в «вход»
             try:

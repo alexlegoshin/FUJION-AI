@@ -996,12 +996,18 @@ $("m-go").onclick = async () => {
     if(s.state === "done" || s.state === "error"){ clearInterval(genT); $("m-go").disabled = false; gallery(); }
   }, 3000);
 };
+let GSIG = "";
 async function gallery(){
   const g = await j("/api/media/gallery") || [];
-  $("m-gallery").innerHTML = g.length ? g.map(f => { const u = `/api/media/file?path=${encodeURIComponent(f.path)}`;
+  // версия в адресе (время+размер файла): тот же файл с новым содержимым — другой URL, браузер не покажет старый рисунок из кэша
+  const sig = g.map(f => `${f.path}|${f.ts}|${f.size}`).join(";");
+  if(sig === GSIG && $("m-gallery").children.length) return; GSIG = sig;
+  $("m-gallery").innerHTML = g.length ? g.map(f => { const u = `/api/media/file?path=${encodeURIComponent(f.path)}&v=${f.ts}-${f.size}`;
     return `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc(f.name)}" loading="lazy"><small>${esc(f.name)} · ${ago(f.ts)}</small></a>`; }).join("")
     : '<div class="empty">Пока ничего не создано.</div>';
 }
+// файлы в F:\Pictures\FUJION меняют и снаружи (проводник) — пока открыта вкладка «Медиа», сверяем раз в 5 с
+setInterval(() => { if(!document.hidden && !$("m-gallery").closest("[hidden]")) gallery(); }, 5000);
 
 /* ---------- УПРАВЛЕНИЕ ---------- */
 const MODE_TXT = {

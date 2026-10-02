@@ -706,7 +706,8 @@ async def media_gallery(n: int = 60):
             for fn in os.listdir(d):
                 p = os.path.join(d, fn)
                 if os.path.isfile(p) and fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm")):
-                    out.append({"path": p, "name": fn, "ts": os.path.getmtime(p), "video": d == media.VID})
+                    st = os.stat(p)
+                    out.append({"path": p, "name": fn, "ts": st.st_mtime, "size": st.st_size, "video": d == media.VID})
     return sorted(out, key=lambda x: -x["ts"])[:n]
 
 
@@ -714,7 +715,9 @@ async def media_gallery(n: int = 60):
 async def media_file(path: str):
     if not media.allowed_file(path):
         return JSONResponse({"error": "нет такого файла"}, status_code=404)
-    return FileResponse(path)
+    # 02.10: без Cache-Control браузер кэшировал картинку по имени — а имена повторяются (счётчик ComfyUI начинается заново и файл
+    # на F: затирается), в галерее оставался старый рисунок. no-cache = каждый раз спросить сервер (ETag), 304 дёшево.
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/events")
