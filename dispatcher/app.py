@@ -748,12 +748,24 @@ STEP_BRIEF = ("id", "turn", "types", "complexity", "user_preview", "user_score",
 async def admin_ladder():
     """ступени сессий для ЦУП: где каждая сессия на лестнице, что пробовали, какая следующая, текущий шаг"""
     out = {}
+    snap = SESS.snapshot()
     for s, st in ESC.st.items():
         lad = ESC.ladder(st["base"], st.get("aware", False)) if st.get("base") else []
         step = STEPS.get(STEP_OF[s]) if s in STEP_OF else None
         out[s] = {"rung": st["rung"], "base": st["base"], "turn": st["turn"], "tried": st["tried"], "aware": st.get("aware", False),
                   "ladder": lad, "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
-                  "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None}
+                  "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None,
+                  "parent": snap.get(s, {}).get("parent")}
+    # 03.10: сессии с ФИКСАЦИЕЙ модели лестницу не заводят (ESC.st их не знает) — карточка запуска в ЦУП не видела их шага вообще
+    # (первый шаг не отображался). Добавляем такие сессии: шаг, фиксация, адрес; лестницы нет.
+    for s in set(STEP_OF) | {k for k in ADDR if k in snap}:
+        if s in out or not ADDR.get(s):
+            continue
+        step = STEPS.get(STEP_OF[s]) if s in STEP_OF else None
+        out[s] = {"rung": None, "base": None, "turn": snap.get(s, {}).get("turn"), "tried": [], "aware": False, "ladder": [],
+                  "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
+                  "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None,
+                  "parent": snap.get(s, {}).get("parent")}
     return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global"), "mode": SETTINGS["mode"], "perms": SETTINGS["perms"]}
 
 
@@ -1512,8 +1524,14 @@ async def proxy(full: str, request: Request):
         rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
         # новый шаг = сменился ход сессии (а не флаг «первый запрос хода»): первый запрос хода мог уйти в «переполнение»,
         # агент сжал историю и повторил — это всё тот же новый шаг (01.10 вечер: шаг потерялся после сжатия opencode)
+        # 03.10: подагент (opencode task) — отдельная сессия с x-parent-session-id. Её первый «ход» — это задание от модели, а не человека:
+        # свой шаг не открывается (раньше появлялся «шаг 2» с чужим промптом и лишней оценкой задачи), запросы и токены идут в шаг родителя
+        pkey = f"{agent}:{rec['parent']}" if rec.get("parent") else None
+        child = bool(pkey and pkey != s_ and pkey in STEP_OF)
+        if child:
+            STEP_OF[s_] = STEP_OF[pkey]
         cur_step = STEPS.get(STEP_OF[s_]) if s_ in STEP_OF else None
-        if cur_step is None or (cur_step.get("turn") != rec.get("turn") and not rec.get("retry")):
+        if not child and (cur_step is None or (cur_step.get("turn") != rec.get("turn") and not rec.get("retry"))):
             info = dict(addr=f"{agent}:{sid}" if sid else None, mode=SETTINGS["mode"], perms=SETTINGS["perms"], policy=POL["name"],
                         pinned=int(bool(pin)), pin_scope=(pin or {}).get("scope"), pin_model=(pin or {}).get("model"),
                         pin_think=int(bool((pin or {}).get("think"))) if pin else None, pin_form=(pin or {}).get("agent"),

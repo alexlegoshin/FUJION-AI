@@ -452,7 +452,8 @@ async def agent_launches():
     try:
         r = await HC.get(f"{DISP}/admin/ladder", timeout=5)
         for s, x in r.json().get("sessions", {}).items():
-            if x.get("addr"):
+            # 03.10: у адреса может быть несколько сессий (подагент opencode — отдельная сессия с parent): карточка показывает главную
+            if x.get("addr") and (x["addr"] not in lad or not x.get("parent")):
                 lad[x["addr"]] = dict(x, session=s)
     except Exception:
         pass

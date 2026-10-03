@@ -435,6 +435,32 @@ class Live(unittest.TestCase):
         self.assertIn("ступень 1", rate(3)["effect"])                    # и снова вниз — работает
         self.assertEqual(next_req(6), ("omni-q6", False, True))
 
+    def test_subagent_session_joins_parent_step_and_pinned_session_is_listed(self):
+        """03.10: (1) подагент opencode (отдельная сессия с x-parent-session-id) не открывает свой «шаг» — идёт в шаг родителя;
+        (2) сессия с фиксацией модели попадает в /admin/ladder (раньше её там не было — карточка запуска в ЦУП не показывала шаг)"""
+        u = f"{T1.U}/a/opencode/sub1/v1/chat/completions"
+        main = {"x-session-affinity": "ses_p1"}
+        child = {"x-session-affinity": "ses_c1", "x-parent-session-id": "ses_p1"}
+        m1 = [{"role": "system", "content": "You are opencode"}, {"role": "user", "content": "проанализируй папку и сделай план"}]
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sub1", "model": "omni-q6"})
+        try:
+            httpx.post(u, headers=main, json={"model": "auto", "tools": TOOLS_OC, "messages": m1}, timeout=30)
+            mc = [{"role": "system", "content": "You are a subagent"}, {"role": "user", "content": "I need you to thoroughly analyze all files"}]
+            httpx.post(u, headers=child, json={"model": "auto", "tools": TOOLS_OC, "messages": mc}, timeout=30)
+            httpx.post(u, headers=child, json={"model": "auto", "tools": TOOLS_OC, "messages": mc + [
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "ok"}]}, timeout=30)
+            S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sub1"}).json()
+            self.assertEqual(len(S), 1, [(x["id"], x["session"], x["user_preview"][:30]) for x in S])      # один шаг, а не два
+            self.assertIn("проанализируй", S[0]["user_preview"])                                             # промпт человека, не задание подагенту
+            self.assertEqual(S[0]["requests"], 3)                                                            # запросы подагента — в шаге родителя
+            lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]
+            self.assertIn("opencode:ses_p1", lad)                                                            # сессия с фиксацией видна
+            self.assertEqual(lad["opencode:ses_p1"]["step"]["n"], 1)
+            self.assertIsNone(lad["opencode:ses_p1"]["parent"]); self.assertEqual(lad["opencode:ses_c1"]["parent"], "ses_p1")
+        finally:
+            httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sub1", "clear": True})
+
     def test_forget_chat_completely(self):
         httpx.post(f"{T1.U}/a/cup/fg1/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "секрет фг1"}]}, timeout=30)
         httpx.post(f"{T1.U}/v1/chat/completions", headers={"X-Fujion-Session": "cup:fg1"}, timeout=30,
