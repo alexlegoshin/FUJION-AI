@@ -457,7 +457,8 @@ class Live(unittest.TestCase):
             lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]
             self.assertIn("opencode:ses_p1", lad)                                                            # сессия с фиксацией видна
             self.assertEqual(lad["opencode:ses_p1"]["step"]["n"], 1)
-            self.assertIsNone(lad["opencode:ses_p1"]["parent"]); self.assertEqual(lad["opencode:ses_c1"]["parent"], "ses_p1")
+            self.assertIsNone(lad["opencode:ses_p1"]["parent"])
+            self.assertNotIn("opencode:ses_c1", lad)                                                         # у подагента отдельной «живой» записи нет
         finally:
             httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sub1", "clear": True})
 

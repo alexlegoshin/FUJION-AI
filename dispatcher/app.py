@@ -327,9 +327,13 @@ def load_state():
         if (d.get("seen") or {}).get(s, time.time()) >= old:
             st["floor"] = tuple(st.get("floor") or (0, 0))
             ESC.st[s] = st
-    ADDR.update({s: a for s, a in (d.get("addr") or {}).items() if s in ESC.st})
-    SEEN.update({s: t for s, t in (d.get("seen") or {}).items() if s in ESC.st})
-    STEP_OF.update({s: i for s, i in (d.get("step_of") or {}).items() if s in ESC.st or s in ADDR})
+    # 03.10: раньше адреса/шаги брались только для сессий с лестницей (ESC.st) — а сессии с ФИКСАЦИЕЙ модели лестницы не имеют, и после
+    # перезапуска Диспетчера терялись: карточка запуска пустая, шаг «закрыт» (не оценить). Теперь — по свежести (seen), независимо от лестницы.
+    seen = d.get("seen") or {}
+    fresh = lambda s: seen.get(s, time.time()) >= old
+    ADDR.update({s: a for s, a in (d.get("addr") or {}).items() if fresh(s)})
+    SEEN.update({s: t for s, t in seen.items() if t >= old})
+    STEP_OF.update({s: i for s, i in (d.get("step_of") or {}).items() if fresh(s)})
 
 
 def save_state():
@@ -762,6 +766,8 @@ async def admin_ladder():
         if s in out or not ADDR.get(s):
             continue
         step = STEPS.get(STEP_OF[s]) if s in STEP_OF else None
+        if step and step.get("session") != s:        # сессия подагента: её шаг — шаг родителя, отдельной карточки/«живой» записи не нужно
+            continue
         out[s] = {"rung": None, "base": None, "turn": snap.get(s, {}).get("turn"), "tried": [], "aware": False, "ladder": [],
                   "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
                   "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None,
