@@ -135,9 +135,11 @@ def make_script(sid, command, shell="cmd", log=None):
                 os.remove(p)
         except OSError:
             pass
+    # 07.10 (живой прогон kimi): Windows-python в канал пишет в cp1251 — кириллица в выводе pytest приходила агенту «������», и он
+    # отлаживал вслепую. PYTHONIOENCODING=utf-8 — stdout/stderr Python в UTF-8 (как ждёт мост)
     if shell == "powershell":
         name = f"{sid}.ps1"
-        body = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n"
+        body = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n$env:PYTHONIOENCODING = 'utf-8'\r\n"
         if log:
             body += f"& {{\r\n{command}\r\n}} *> '{log.replace(chr(39), chr(39) * 2)}'\r\n"
         else:
@@ -146,9 +148,9 @@ def make_script(sid, command, shell="cmd", log=None):
     else:
         name = f"{sid}.cmd"
         if log:
-            body = f'@echo off\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
+            body = f'@echo off\r\nset PYTHONIOENCODING=utf-8\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
         else:
-            body = f"@echo off\r\nchcp 65001 >nul\r\n{command}\r\n"
+            body = f"@echo off\r\nset PYTHONIOENCODING=utf-8\r\nchcp 65001 >nul\r\n{command}\r\n"
         data = body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
     p = os.path.join(SCRIPT_DIR, name)
     with open(p, "wb") as fh:

@@ -68,7 +68,7 @@ class Scripts(unittest.TestCase):
         raw = open(p, "rb").read()
         self.assertTrue(w.endswith("\\t1.cmd") and " " not in w)                  # путь без пробелов — не нужны кавычки в командной строке
         self.assertIn(b'"C:\\anaconda3"', raw); self.assertIn("привет".encode(), raw)
-        self.assertTrue(raw.startswith(b"@echo off\r\nchcp 65001"))
+        self.assertTrue(raw.startswith(b"@echo off\r\nset PYTHONIOENCODING=utf-8\r\nchcp 65001"))   # 07.10: вывод Python — UTF-8
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))                          # только CRLF
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))                          # cmd BOM не любит
 
