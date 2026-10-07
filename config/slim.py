@@ -41,7 +41,13 @@ BASE_TOOLS = {
 
 
 def rule(agent):
-    return open(os.path.join(SKILLS, f"RULE-{SKILL_DIR.get(agent, agent)}.md"), encoding="utf-8").read()
+    """правило skills + (07.10, Алексей) заметка «разработка — в Windows через мост, WSL не трогать» (config/prompts/windows.md).
+    Идёт и в slim (добавкой к родному промпту), и в core (в составе ядра), и в формы Диспетчера (shape.py)"""
+    r = open(os.path.join(SKILLS, f"RULE-{SKILL_DIR.get(agent, agent)}.md"), encoding="utf-8").read()
+    w = f"{PROMPTS}/windows.md"
+    if os.path.exists(w):
+        r = r.rstrip() + "\n\n" + open(w, encoding="utf-8").read().strip() + "\n"
+    return r
 
 
 def core(agent):

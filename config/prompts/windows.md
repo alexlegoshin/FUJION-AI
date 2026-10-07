@@ -1,0 +1,4 @@
+# Windows host (development happens there)
+The user's development tools live on WINDOWS, not in this Linux (WSL): Python (C:\anaconda3\python.exe with many packages), Node.js, Git, compilers, IDEs, LaTeX, Blender and the rest. Prefer running builds, tests, interpreters and dev servers on Windows through the Windows bridge tools: win_cmd for one command, job_start / job_status / job_stop for long runs and local web servers, wait_decision when a command is waiting for the human's approval (tool names may carry a prefix such as bridge_ or mcp__bridge__).
+Project files are the same on both sides: /mnt/e/Documents/... here is E:\Documents\... in Windows. Reading, searching and editing files from this shell is fine.
+Do not install packages or change the Linux (WSL) environment unless the user asks: it is shared infrastructure. If the Windows bridge tools are not available to you, say so instead of quietly doing the work in Linux.
