@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """MCP-сервер (stdio) моста к Windows для агентов в песочнице. Инструменты: win_cmd, job_start, job_status, job_stop.
-Каждый win_cmd / job_start / job_stop ждёт решения человека в ЦУП (до 10 мин). Агент и сессия — из FUJION_AGENT / FUJION_SESSION.
+Каждый win_cmd / job_start / job_stop ждёт решения человека в ЦУП (до 10 мин; один вызов — до 25 с, дальше wait_decision). Агент и сессия — из FUJION_AGENT / FUJION_SESSION.
 Служба моста — http://127.0.0.1:7010 (bridge/server.py)."""
 import json, os, sys, urllib.parse, urllib.request
 
 BR = os.environ.get("FUJION_BRIDGE", "http://127.0.0.1:7010")
 AGENT, SESSION = os.environ.get("FUJION_AGENT", "?"), os.environ.get("FUJION_SESSION", "?")
 WAIT = float(os.environ.get("FUJION_BRIDGE_WAIT", 600))
+# 07.10: один вызов ждёт решения человека не дольше STEP с — дальше агенту ответ «ждёт подтверждения, вызови wait_decision».
+# Раньше вызов висел до 10 мин, и клиент MCP агента обрывал его своим таймаутом («Request timed out») — агент решал, что инструмент
+# недоступен, хотя человек потом разрешал и команда выполнялась. 25 с — меньше таймаута любого из наших агентов.
+STEP = float(os.environ.get("FUJION_BRIDGE_STEP", 25))
+PENDING = ("⏳ Команда ЖДЁТ решения человека в пульте FUJION (запрос {id}). Она НЕ отклонена и инструмент доступен. "
+           "Вызови wait_decision с request_id=\"{id}\" — он подождёт ещё и вернёт результат или отказ. Не повторяй команду заново.")
 
 TOOLS = [
     {"name": "win_cmd", "description": "Run ONE Windows command on the host (not in Linux): cmd.exe by default, PowerShell with shell=powershell (cmdlets like Get-ChildItem / Start-Process "
-     "work ONLY there). Quotes are fine either way. A human may need to approve it in the FUJION control panel first (can take a while); "
+     "work ONLY there). Quotes are fine either way. A human may need to approve it in the FUJION control panel first (can take minutes): "
+     "if the reply says the command is WAITING for the human, it is NOT refused — call wait_decision with the given request_id until you get the result; "
      "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start. cmd syntax: chain with && , not ';'. "
      "Facts about this PC: bare `python`/`python3` on the Windows PATH is NOT reliable (Store stub or whatever the user installed) — the real interpreter is C:\\anaconda3\\python.exe "
      "(Python 3.13, many packages). Do NOT install software (scoop/winget/pip install) to work around a missing tool — ask the human instead. "
@@ -22,6 +29,9 @@ TOOLS = [
      "Example web server: command `C:\\anaconda3\\python.exe -m http.server 8000`, cwd = the site folder.",
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"]},
                                                        "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
+    {"name": "wait_decision", "description": "Wait for the human decision on a win_cmd / job_start / job_stop request that is still waiting for approval "
+     "(the earlier reply said so and gave request_id). Returns the command result, a refusal, or 'still waiting' — then call it again. No approval needed.",
+     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
     {"name": "job_status", "description": "Is the background job still running, and the last lines of its log. No approval needed.",
      "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
     {"name": "job_stop", "description": "Stop a background job. Needs human approval.",
@@ -35,13 +45,22 @@ def http(method, path, obj=None, timeout=30):
         return json.load(r)
 
 
-def ask(kind, command, cwd=None, shell="cmd"):
-    r = http("POST", "/request", {"kind": kind, "command": command, "cwd": cwd, "shell": shell, "agent": AGENT, "session": SESSION})
-    w = http("GET", f"/wait/{r['id']}?timeout={WAIT}", timeout=WAIT + 30)
+def result(iid):
+    w = http("GET", f"/wait/{urllib.parse.quote(iid)}?timeout={STEP}&final=0", timeout=STEP + 150)
+    if w["state"] == "pending":
+        return PENDING.format(id=iid), False
+    if w["state"] == "running":
+        return (f"⏳ Команда разрешена и ещё ВЫПОЛНЯЕТСЯ (запрос {iid}). Вызови wait_decision с request_id=\"{iid}\" — получишь вывод, "
+                "когда она закончится. Не повторяй команду заново."), False
     if w["state"] == "denied":
         return f"ОТКАЗ: {w['output']}", True
     head = f"код {w['code']}" + (f", задача {w['job']}" if w.get("job") else "")
     return f"{head}\n{w['output']}", (w["code"] or 0) != 0
+
+
+def ask(kind, command, cwd=None, shell="cmd"):
+    r = http("POST", "/request", {"kind": kind, "command": command, "cwd": cwd, "shell": shell, "agent": AGENT, "session": SESSION})
+    return result(r["id"])
 
 
 def call(name, a):
@@ -52,6 +71,8 @@ def call(name, a):
             return ask("job_start", a["command"], a.get("cwd") or os.getcwd(), a.get("shell") or "cmd")
         if name == "job_stop":
             return ask("job_stop", a["job"])
+        if name == "wait_decision":
+            return result(str(a.get("request_id") or "").strip())
         if name == "job_status":
             s = http("GET", f"/job/{urllib.parse.quote(a['job'])}")
             return json.dumps(s, ensure_ascii=False, indent=1), False

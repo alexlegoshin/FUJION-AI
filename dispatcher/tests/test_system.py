@@ -268,6 +268,30 @@ class Live(unittest.TestCase):
         self.assertEqual(ask(turn(8)), "omni-q4")                                                    # после — снова постоянная
         httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "clear": True})
 
+    def test_manual_step_editing(self):
+        """07.10: ручная правка шагов — правка оценки, перенос оценки, слияние (телеметрия суммируется), удаление в корзину и возврат"""
+        U = f"{T1.U}/a/opencode/sx1/v1/chat/completions"
+        m = [{"role": "user", "content": "шаг один"}]
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m}, timeout=30)
+        m2 = m + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "шаг два"}]
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m2}, timeout=30)
+        S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()
+        b, a = S[0], S[1]                                                     # новые сверху
+        P = lambda p, j: httpx.post(f"{T1.U}/admin/steps/{p}", json=j).json()
+        self.assertEqual(P("edit", {"id": a["id"], "fields": {"user_score": 6, "user_complexity": 3, "user_note": "норм"}})["step"]["user_label"], "Отлично")
+        self.assertEqual(httpx.post(f"{T1.U}/admin/steps/edit", json={"id": a["id"], "fields": {"user_score": 9}}).status_code, 400)
+        P("move_rating", {"from": a["id"], "to": b["id"]})
+        g = {x["id"]: x for x in httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()}
+        self.assertEqual((g[b["id"]]["user_score"], g[a["id"]]["user_score"]), (6, None))
+        r = P("merge", {"into": a["id"], "ids": [b["id"]]})["step"]
+        self.assertEqual(r["requests"], (a["requests"] or 0) + (b["requests"] or 0)); self.assertEqual(r["user_score"], 6)   # оценка пришла со слитого
+        self.assertEqual(len(httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()), 1)
+        self.assertTrue(any(t["step_id"] == b["id"] and "слит" in t["why"] for t in httpx.get(f"{T1.U}/admin/steps/trash").json()))
+        self.assertTrue(P("delete", {"id": a["id"]})["ok"])
+        self.assertEqual(httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json(), [])
+        self.assertTrue(P("restore", {"id": a["id"]})["ok"])
+        self.assertEqual([x["id"] for x in httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()], [a["id"]])
+
     def test_opencode_attached_media_message_is_not_a_turn(self):
         """02.10: «Attached media from tool result…» (opencode кладёт от имени пользователя после чтения картинки) — не ход человека"""
         U = f"{T1.U}/a/opencode/am1/v1/chat/completions"

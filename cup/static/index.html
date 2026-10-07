@@ -172,6 +172,10 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
 .modes .card{display:flex;flex-direction:column;gap:8px} .modes p{margin:0;font-size:.84rem;color:var(--muted)}
 
 /* медиа */
+table.sx{border-collapse:collapse;font-size:.82rem;width:100%}
+table.sx th,table.sx td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+table.sx td.q{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.sx input,table.sx select{font:inherit;padding:2px 4px}
 .msg.sum{align-self:stretch;max-width:none;border:1px dashed var(--line);border-radius:7px;padding:6px 10px;font-size:.86rem;opacity:.9}
 .msg.sum summary{cursor:pointer}
 .msg.sum pre{white-space:pre-wrap;margin:.4em 0 0}
@@ -325,12 +329,22 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
             <p id="g-mode-txt"></p>
           </div>
           <div class="card">
-            <div class="row"><b style="font-weight:400">Разрешения</b><span class="seg" id="g-perms"><button data-perms="normal">Обычные</button><button data-perms="bypass">Bypass</button></span></div>
+            <div class="row"><b style="font-weight:400">Разрешения</b><span class="seg" id="g-perms"><button data-perms="normal">Обычные</button><button data-perms="light">Лайт-контроль</button><button data-perms="bypass">Bypass</button></span></div>
             <p id="g-perms-txt"></p>
           </div>
         </div>
         <div class="row muted" style="font-size:.84rem">Таблица шагов агентов (оценки задач, телеметрия, твои оценки; пусто = NaN):
           <a href="/api/steps.csv" download>скачать CSV</a> · файл базы <span class="mono">~/fujion/dispatcher/journal.db</span>, таблицы <span class="mono">agent_steps</span>, <span class="mono">agent_step_types</span></div>
+      </section>
+      <section>
+        <div class="row"><h2 style="margin:0">Шаги — ручная правка</h2><button class="ghost" id="sx-reload">Обновить</button></div>
+        <p class="muted" style="font-size:.84rem;margin:.3em 0 .6em">Поправить учёт, если он сбился: оценка, твоя сложность, заметка — «Сохранить» в строке (лестницу это не двигает — только запись). Отметь галочками несколько шагов → «Слить в самый ранний». Удалённое и слитое — в корзину ниже, можно вернуть.</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button id="sx-merge">Слить отмеченные в самый ранний</button>
+          <span class="muted" style="font-size:.84rem">перенести оценку с шага</span><input id="sx-from" style="width:5em" placeholder="id"><span class="muted" style="font-size:.84rem">на шаг</span><input id="sx-to" style="width:5em" placeholder="id"><button class="ghost" id="sx-move">Перенести</button>
+        </div>
+        <div style="overflow-x:auto;margin-top:8px"><table class="sx" id="sx-table"></table></div>
+        <details style="margin-top:8px"><summary>Корзина шагов</summary><div id="sx-trash" class="muted" style="font-size:.84rem"></div></details>
       </section>
       <section>
         <div class="row"><h2 style="margin:0">Языковые модели</h2><button id="g-unload">Выгрузить всё</button></div>
@@ -412,7 +426,7 @@ function tab(name){
   document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
   document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + name);
   store.set("tab", name); location.hash = name;
-  ({chat: chatsList, agents: () => { launches(); consults(); }, media: () => { media(); gallery(); }, manage: manage}[name] || (() => {}))();
+  ({chat: chatsList, agents: () => { launches(); consults(); }, media: () => { media(); gallery(); }, manage: () => { manage(); stepsAdmin(); }}[name] || (() => {}))();
 }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dataset.tab));
 
@@ -757,7 +771,7 @@ async function launches(){
       `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">ступень ${v.rung}/${lad.length - 1}: ${esc(rungLabel(cur))}</span>`;
     const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
     const n = (x.chain || []).length;
-    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${x.perms === "bypass" ? '<span class="pill p-bad" title="запущен в режиме bypass">bypass</span>' : ""}
+    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
       ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}
       ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
@@ -802,7 +816,7 @@ async function stepsDrawer(rid){
   const per = (v, k) => v == null ? null : v / k;
   $("d-body").innerHTML = S.map(s => `<div class="card" style="display:flex;flex-direction:column;gap:6px">
     <div class="row"><b style="font-weight:400">${s.kind === "consult" ? "Консультант" : "Шаг " + (s.n || "")}</b><span class="faint mono">${new Date(s.ts_start * 1000).toLocaleString("ru")}</span>
-      ${s.mode ? `<span class="pill">${s.mode === "manual" ? "вручную" : "авто"}</span>` : ""}${s.perms === "bypass" ? '<span class="pill p-bad">bypass</span>' : ""}${s.pinned ? '<span class="pill p-warn">фиксация</span>' : ""}</div>
+      ${s.mode ? `<span class="pill">${s.mode === "manual" ? "вручную" : "авто"}</span>` : ""}${permPill(s.perms, "шаг шёл в режиме ")}${s.pinned ? '<span class="pill p-warn">фиксация</span>' : ""}</div>
     <div class="q" style="overflow-wrap:anywhere">${esc((s.user_preview || "").slice(0, 400))}</div>
     <div class="stepinfo">${typePills(s.types)}<span class="pill">сложность ${fmt(s.complexity)}/10</span>
       ${ax.map(a => `<span class="pill" title="${esc(SCALES.axes[a])}">${a} ${fmt(s["ax_" + a])}</span>`).join("")}</div>
@@ -1059,22 +1073,65 @@ setInterval(() => { if(!document.hidden && !$("m-gallery").closest("[hidden]")) 
 const MODE_TXT = {
   auto: "Ступень поднимает Диспетчер: застревание, просьба модели (escalate), твоя оценка шага «Плохо» и ниже. Всё пишется в таблицу шагов.",
   manual: "Ступень меняешь только ты — списком на карточке сессии (или фиксацией). Диспетчер ничего не решает сам, но записывает всё: оценку задачи моделью, телеметрию, твои оценки — материал, чтобы потом научиться эскалации."};
+// 07.10: «bypass» до 07.10 = нынешний лайт-контроль (в старых записях запусков/шагов perms=bypass — это он)
+const PERM_NAME = {light: "лайт-контроль", bypass: "bypass"};
+const permPill = (p, t) => PERM_NAME[p] ? `<span class="pill ${p === "bypass" ? "p-bad" : "p-warn"}" title="${t}${PERM_NAME[p]}">${PERM_NAME[p]}</span>` : "";
 const PERMS_TXT = {
   normal: "Каждая команда Windows ждёт «Разрешить». Агенты сами спрашивают разрешений в своём окне (claude, kimi, hermes).",
-  bypass: "Не проверять за агентами. Windows: обычные команды — сразу; удаление, перенос, перезапись, установка, git push — спросит; реестр, системные папки, службы, безопасность, питание, WSL — запрещено. В песочнице агенты не спрашивают, rm/unlink переносят в корзину проекта .fujion-trash. Мост — сразу; агенты — с нового запуска или «Продолжить»."};
+  bypass: "ПОЛНЫЙ ДОСТУП К ПК под твою ответственность: мост выполняет любые команды агентов в Windows сразу, без проверок — включая реестр, системные папки, службы, удаление. Всё пишется в журнал моста. Агенты в песочнице не спрашивают разрешений, rm/unlink → корзина проекта .fujion-trash. Мост — сразу; агенты — с нового запуска или «Продолжить».",
+  light: "Лайт-контроль: не проверять за агентами обычное. Windows: обычные команды — сразу; удаление, перенос, перезапись, установка, git push — спросит; реестр, системные папки, службы, безопасность, питание, WSL — запрещено. В песочнице агенты не спрашивают, rm/unlink переносят в корзину проекта .fujion-trash. Мост — сразу; агенты — с нового запуска или «Продолжить»."};
 async function modes(){
   const S = await j("/api/d/settings"); if(!S || S.error) return;
   document.querySelectorAll("#g-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
-  document.querySelectorAll("#g-perms button").forEach(b => { b.classList.toggle("on", b.dataset.perms === S.perms); b.classList.toggle("danger", b.dataset.perms === "bypass"); delete b.dataset.sure; b.textContent = b.dataset.perms === "bypass" ? "Bypass" : "Обычные"; });
+  document.querySelectorAll("#g-perms button").forEach(b => { b.classList.toggle("on", b.dataset.perms === S.perms); b.classList.toggle("danger", b.dataset.perms === "bypass"); delete b.dataset.sure; b.textContent = PERM_BTN[b.dataset.perms]; });
   $("g-mode-txt").textContent = MODE_TXT[S.mode]; $("g-perms-txt").textContent = PERMS_TXT[S.perms];
 }
 $("g-mode").onclick = async e => { const b = e.target.closest("[data-mode]"); if(!b) return;
   const r = await post("/api/d/settings", {mode: b.dataset.mode}); toast(r && r.ok ? (r.mode === "manual" ? "Эскалация: вручную" : "Эскалация: авто") : (r && r.error) || "не вышло"); modes(); };
+const PERM_BTN = {normal: "Обычные", light: "Лайт-контроль", bypass: "Bypass"};
 $("g-perms").onclick = async e => { const b = e.target.closest("[data-perms]"); if(!b) return;
-  if(b.dataset.perms === "bypass" && !b.classList.contains("on") && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Точно? Нажми ещё раз"; $("g-perms-txt").textContent = PERMS_TXT.bypass; return; }
-  b.textContent = b.dataset.perms === "bypass" ? "Bypass" : "Обычные";
-  const r = await post("/api/d/settings", {perms: b.dataset.perms}); toast(r && r.ok ? (r.perms === "bypass" ? "Bypass включён" : "Обычные разрешения") : (r && r.error) || "не вышло"); modes(); };
+  if(b.dataset.perms === "bypass" && !b.classList.contains("on") && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Полный доступ к ПК — точно? Нажми ещё раз"; $("g-perms-txt").textContent = PERMS_TXT.bypass; return; }
+  b.textContent = PERM_BTN[b.dataset.perms];
+  const r = await post("/api/d/settings", {perms: b.dataset.perms});
+  toast(r && r.ok ? ({normal: "Обычные разрешения", light: "Лайт-контроль включён", bypass: "Bypass: полный доступ включён"}[r.perms]) : (r && r.error) || "не вышло"); modes(); };
 $("g-pm").innerHTML = '<option value="">модель: лестница</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
+/* ---- шаги: ручная правка (07.10) — рисуется при входе во вкладку и после действий, не по таймеру (чтобы не сбивать ввод) */
+async function stepsAdmin(){
+  const L = await j("/api/d/steps?n=80") || [];
+  const sel = (id, v) => `<select data-sxs="${id}"><option value="">—</option>${Object.entries(SCORES).reverse().map(([k, t]) => `<option value="${k}" ${+k === v ? "selected" : ""}>${k} ${t}</option>`).join("")}</select>`;
+  $("sx-table").innerHTML = L.length ? `<tr><th></th><th>id</th><th>когда</th><th>агент · сессия</th><th>что</th><th>оценка</th><th>твоя сложн.</th><th>заметка</th><th></th></tr>` + L.map(s =>
+    `<tr data-sx="${s.id}"><td><input type="checkbox" data-sxc="${s.id}"></td><td class="mono">${s.id}</td>
+      <td class="mono">${s.ts_start ? new Date(s.ts_start * 1000).toLocaleString("ru-RU", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : ""}</td>
+      <td>${esc(s.kind === "consult" ? "консультант" : s.agent || "")} <span class="faint mono">${esc((s.session || "").split(":").pop().slice(0, 12))} · ход ${s.turn ?? "?"}</span></td>
+      <td class="q" title="${esc(s.user_preview || "")}">${esc((s.user_preview || "").slice(0, 120))}</td>
+      <td>${sel(s.id, s.user_score)}</td><td><input type="number" min="0" max="10" style="width:4em" data-sxx="${s.id}" value="${s.user_complexity ?? ""}"></td>
+      <td><input data-sxn="${s.id}" style="width:14em" value="${esc(s.user_note || "")}"></td>
+      <td style="white-space:nowrap"><button class="ghost" data-sxsave="${s.id}">Сохранить</button> <button class="ghost del" data-sxdel="${s.id}">Удалить</button></td></tr>`).join("")
+    : '<tr><td class="empty">Шагов пока нет.</td></tr>';
+  const T = await j("/api/d/steps/trash?n=30") || [];
+  $("sx-trash").innerHTML = T.length ? T.map(t => `<div class="row" style="gap:8px">шаг ${t.step_id} · ${esc(t.why)} · ${ago(t.ts)} · <span class="faint">${esc((t.row.user_preview || "").slice(0, 80))}</span>
+    <button class="ghost" data-sxres="${t.step_id}">Вернуть</button></div>`).join("") : "пусто";
+}
+$("sx-reload").onclick = stepsAdmin;
+$("sx-table").addEventListener("click", async e => {
+  const sv = e.target.closest("[data-sxsave]"), dl = e.target.closest("[data-sxdel]");
+  if(sv){ const id = +sv.dataset.sxsave, row = sv.closest("tr");
+    const sc = row.querySelector("[data-sxs]").value, cx = row.querySelector("[data-sxx]").value;
+    const r = await post("/api/d/steps/edit", {id, fields: {user_score: sc === "" ? null : +sc, user_complexity: cx === "" ? null : +cx, user_note: row.querySelector("[data-sxn]").value || null}});
+    toast(r && r.ok ? `Шаг ${id} сохранён` : (r && r.error) || "не вышло"); return; }
+  if(dl){ if(!dl.dataset.sure){ dl.dataset.sure = 1; dl.textContent = "точно?"; setTimeout(() => { if(dl.isConnected){ delete dl.dataset.sure; dl.textContent = "Удалить"; } }, 4000); return; }
+    const r = await post("/api/d/steps/delete", {id: +dl.dataset.sxdel}); toast(r && r.ok ? "Шаг в корзине" : (r && r.error) || "не вышло"); stepsAdmin(); }
+});
+$("sx-trash").addEventListener("click", async e => { const b = e.target.closest("[data-sxres]"); if(!b) return;
+  const r = await post("/api/d/steps/restore", {id: +b.dataset.sxres}); toast(r && r.ok ? "Шаг возвращён" : (r && r.error) || "не вышло"); stepsAdmin(); });
+$("sx-merge").onclick = async () => {
+  const ids = [...document.querySelectorAll("[data-sxc]:checked")].map(c => +c.dataset.sxc).sort((a, b) => a - b);
+  if(ids.length < 2){ toast("Отметь хотя бы два шага"); return; }
+  const r = await post("/api/d/steps/merge", {into: ids[0], ids: ids.slice(1)});
+  toast(r && r.ok ? `Слито в шаг ${ids[0]}: ${ids.slice(1).join(", ")} → корзина` : (r && r.error) || "не вышло"); stepsAdmin(); };
+$("sx-move").onclick = async () => {
+  const a = +$("sx-from").value, b = +$("sx-to").value; if(!a || !b){ toast("Укажи оба id"); return; }
+  const r = await post("/api/d/steps/move_rating", {from: a, to: b}); toast(r && r.ok ? `Оценка перенесена: ${a} → ${b}` : (r && r.error) || "не вышло"); stepsAdmin(); };
 async function manage(){
   const ae = document.activeElement;                       // открыт список — не перерисовывать под рукой
   if(ae && $("v-manage").contains(ae) && ae.tagName === "SELECT") return;

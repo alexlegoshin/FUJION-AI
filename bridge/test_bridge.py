@@ -70,8 +70,19 @@ class Bridge(unittest.TestCase):
         httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
         self.assertFalse(httpx.get(U + f"/job/{job}").json()["running"])
 
-    def test_bypass(self):
-        json.dump({"perms": "bypass"}, open(self.settings, "w"))
+    def test_full_bypass(self):
+        """07.10: bypass = полный доступ — всё сразу, даже то, что правила запретили бы (решение в журнале)"""
+        json.dump({"perms": "bypass", "v": 2}, open(self.settings, "w"))
+        try:
+            for c in ("reg add HKCU\\Software\\X /v a /d 1", "del /q old.txt", "dir"):
+                r = self.req("win_cmd", c, session="fb")
+                self.assertEqual(r["state"], "done", c)
+            self.assertIn("полный доступ", httpx.get(U + "/history?n=1").json()[0]["decided_by"])
+        finally:
+            json.dump({"perms": "normal"}, open(self.settings, "w"))
+
+    def test_light_control(self):
+        json.dump({"perms": "light", "v": 2}, open(self.settings, "w"))
         try:
             r = self.req("win_cmd", "where python", session="bp")
             self.assertEqual(r["state"], "done")                                     # обычное — без человека
@@ -113,11 +124,36 @@ class Bridge(unittest.TestCase):
         self.assertEqual(json.loads(p.stdout.readline())["result"]["serverInfo"]["name"], "fujion-bridge")
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual([t["name"] for t in json.loads(p.stdout.readline())["result"]["tools"]], ["win_cmd", "job_start", "job_status", "job_stop"])
+        self.assertEqual([t["name"] for t in json.loads(p.stdout.readline())["result"]["tools"]], ["win_cmd", "job_start", "wait_decision", "job_status", "job_stop"])
         self.decide_soon("allow", 0.5)
         send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "win_cmd", "arguments": {"command": "ver"}}})
         res = json.loads(p.stdout.readline())["result"]
         self.assertFalse(res["isError"]); self.assertIn("ver", res["content"][0]["text"])
+        p.stdin.close(); p.wait()
+
+    def test_old_bypass_setting_means_light(self):
+        """settings.json без v=2 с perms=bypass — это старый «bypass» = нынешний лайт-контроль (реестр — отказ)"""
+        json.dump({"perms": "bypass"}, open(self.settings, "w"))
+        try:
+            r = self.req("win_cmd", "reg add HKCU\\Software\\X /v a /d 1", session="ob")
+            w = httpx.get(U + f"/wait/{r['id']}?timeout=5", timeout=10).json()
+            self.assertEqual(w["state"], "denied")
+        finally:
+            json.dump({"perms": "normal"}, open(self.settings, "w"))
+
+    def test_mcp_waiting_does_not_look_like_failure(self):
+        """07.10: человек думает дольше одного вызова — агенту «ждёт решения» (не ошибка), потом wait_decision отдаёт результат"""
+        env = dict(os.environ, FUJION_BRIDGE=U, FUJION_AGENT="opencode", FUJION_SESSION="mcp2", FUJION_BRIDGE_STEP="1")
+        p = subprocess.Popen([sys.executable, os.path.join(H, "mcp_bridge.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+        send = lambda o: (p.stdin.write(json.dumps(o, ensure_ascii=False) + "\n"), p.stdin.flush())
+        send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "win_cmd", "arguments": {"command": "echo later"}}})
+        res = json.loads(p.stdout.readline())["result"]
+        self.assertFalse(res["isError"]); self.assertIn("ЖДЁТ", res["content"][0]["text"])
+        rid = res["content"][0]["text"].split('request_id="')[1].split('"')[0]
+        self.decide_soon("allow", 0.2)
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "wait_decision", "arguments": {"request_id": rid}}})
+        res = json.loads(p.stdout.readline())["result"]
+        self.assertFalse(res["isError"]); self.assertIn("echo later", res["content"][0]["text"])
         p.stdin.close(); p.wait()
 
 

@@ -12,13 +12,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import sys; sys.path.insert(0, HERE)
 import policy  # noqa: E402  (bypass: разбор команды allow / ask / deny)
 DB = os.environ.get("BRIDGE_DB", os.path.join(HERE, "bridge.db"))
-# режимы Диспетчера (ЦУП → Управление): perms normal | bypass — читается на каждый запрос, перезапуск моста не нужен
+# режимы Диспетчера (ЦУП → Управление), читаются на каждый запрос, перезапуск моста не нужен (07.10, решение Алексея):
+#   normal — каждая команда ждёт человека; light (лайт-контроль, бывший «bypass») — обычные сразу, рискованные ждут человека,
+#   система/реестр/безопасность — отказ; bypass — ПОЛНЫЙ доступ: всё выполняется сразу, без проверок (под ответственность Алексея), журнал пишется
 SETTINGS = os.environ.get("BRIDGE_SETTINGS", os.path.join(os.path.dirname(HERE), "dispatcher", "settings.json"))
+WAIT_MAX = float(os.environ.get("BRIDGE_WAIT_MAX", 600))       # запрос, который никто не решил за 10 мин, — отказ
 
 
 def perms():
     try:
-        return json.load(open(SETTINGS)).get("perms", "normal")
+        d = json.load(open(SETTINGS))
+        p = d.get("perms", "normal")
+        return "light" if p == "bypass" and d.get("v", 1) < 2 else p      # старый «bypass» = нынешний лайт-контроль
     except Exception:
         return "normal"
 FAKE = os.environ.get("BRIDGE_FAKE_EXEC") == "1"
@@ -227,12 +232,14 @@ async def request_(request: Request):
     it["risk"], it["risk_why"] = policy.classify(it["command"], kind, await asyncio.to_thread(winpath, it["cwd"]) if it["cwd"] else None)
     it["perms"] = perms()
     ITEMS[it["id"]] = it
-    if it["perms"] == "bypass" and it["risk"] == "deny":
-        await decide_(it, "deny", f"bypass: {it['risk_why']}",
+    if it["perms"] == "bypass":                    # полный доступ: без проверок; что сказали бы правила — в журнал
+        await decide_(it, "allow", f"bypass: полный доступ ({it['risk']}: {it['risk_why']})")
+    elif it["perms"] == "light" and it["risk"] == "deny":
+        await decide_(it, "deny", f"лайт-контроль: {it['risk_why']}",
                       f"Запрещено правилами FUJION ({it['risk_why']}): реестр, система, безопасность и т. п. агентам недоступны "
-                      "даже в режиме bypass. Если это действительно нужно — опиши человеку, что и зачем, он сделает сам.")
-    elif it["perms"] == "bypass" and it["risk"] == "allow":
-        await decide_(it, "allow", "bypass: обычная команда")
+                      "в режиме лайт-контроля. Если это действительно нужно — опиши человеку, что и зачем, он сделает сам.")
+    elif it["perms"] == "light" and it["risk"] == "allow":
+        await decide_(it, "allow", "лайт-контроль: обычная команда")
     elif kind == "win_cmd" and (it["agent"], it["session"]) in SESSION_OK and it["risk"] != "deny":
         await decide_(it, "allow", "разрешено на сессию")
     return {"id": it["id"], "state": it["state"]}
@@ -270,20 +277,30 @@ async def decide(iid: str, request: Request):
 
 
 @app.get("/wait/{iid}")
-async def wait(iid: str, timeout: float = 600):
+async def wait(iid: str, timeout: float = 600, final: int = 1):
+    """final=1 (старое поведение) — не дождались за timeout → отказ. final=0 (07.10) — вернуть state=pending, запрос остаётся ждать
+    человека: агент получает ответ быстро (его клиент MCP не успевает оборвать вызов по своему таймауту) и ждёт дальше wait_decision.
+    Насовсем отказ — когда запросу больше WAIT_MAX."""
     it = ITEMS.get(iid)
     if not it:
         return JSONResponse({"error": "нет запроса"}, status_code=404)
     try:
         await asyncio.wait_for(it["event"].wait(), timeout)
     except asyncio.TimeoutError:
-        if it["state"] == "pending":
+        if it["state"] == "pending" and (final or time.time() - it["ts"] >= WAIT_MAX):
             await decide_(it, "timeout", "таймаут")
     return {k: it.get(k) for k in ("id", "kind", "state", "decision", "code", "output", "job")}
 
 
+async def expire():
+    for it in list(ITEMS.values()):
+        if it["state"] == "pending" and time.time() - it["ts"] >= WAIT_MAX:
+            await decide_(it, "timeout", "таймаут")
+
+
 @app.get("/pending")
 async def pending():
+    await expire()
     return [{k: v for k, v in it.items() if k != "event"} for it in ITEMS.values() if it["state"] == "pending"]
 
 

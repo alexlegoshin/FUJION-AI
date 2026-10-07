@@ -262,6 +262,87 @@ class Steps:
             cur = self.db.execute(f"SELECT id, {', '.join(COLS)} FROM agent_steps{q} ORDER BY id DESC LIMIT ?", (*args, n))
             return [dict(zip(["id"] + COLS, r)) for r in cur.fetchall()]
 
+    # ---------------- ручная правка (07.10, ЦУП → Управление → «Шаги»): при багах учёта — поправить руками, а не скриптом по базе
+    EDITABLE = ("user_score", "user_complexity", "user_note", "types", "complexity", "triage_note")
+
+    def _trash(self, row, why):
+        """удалённые/слитые строки не пропадают: таблица agent_steps_trash (id, когда, почему, строка JSON) — «навсегда ничего не удалять»"""
+        self.db.execute("CREATE TABLE IF NOT EXISTS agent_steps_trash (step_id INTEGER, ts REAL, why TEXT, row TEXT)")
+        self.db.execute("INSERT INTO agent_steps_trash VALUES (?,?,?,?)", (row["id"], time.time(), why, json.dumps(row, ensure_ascii=False)))
+
+    def edit(self, sid, fields):
+        """правка полей человека/оценки: user_score (1–7, NULL — снять), user_complexity (0–10), user_note, types (через запятую), complexity, triage_note"""
+        kw = {k: v for k, v in fields.items() if k in self.EDITABLE}
+        if "user_score" in kw:
+            s = kw["user_score"]
+            kw["user_label"] = SCORES.get(s) if s is not None else None
+            kw["rated_ts"] = time.time()
+        if "types" in kw:
+            kw["types"] = ",".join(t.strip() for t in str(kw["types"] or "").split(",") if t.strip() in TYPES) or None
+        self.update(sid, **kw)
+        if "types" in kw:
+            with self.lock:
+                self.db.execute("DELETE FROM agent_step_types WHERE step_id=?", (sid,))
+                self.db.executemany("INSERT INTO agent_step_types VALUES (?, ?)", [(sid, t) for t in (kw["types"] or "").split(",") if t])
+                self.db.commit()
+        return self.get(sid)
+
+    def remove(self, sid, why="удалён вручную"):
+        row = self.get(sid)
+        if not row:
+            return False
+        with self.lock:
+            self._trash(row, why)
+            self.db.execute("DELETE FROM agent_steps WHERE id=?", (sid,))
+            self.db.execute("DELETE FROM agent_step_types WHERE step_id=?", (sid,))
+            self.db.commit()
+        return True
+
+    def merge(self, into, others):
+        """слить шаги others в into: телеметрия суммируется, конец — самый поздний, пик контекста — максимум; оценки человека —
+        с into (если там пусто — первая найденная из others); строки others — в корзину"""
+        a = self.get(into)
+        rows = [r for r in (self.get(o) for o in others if o != into) if r]
+        if not a or not rows:
+            return None
+        kw = {k: sum((r.get(k) or 0) for r in [a] + rows) for k in SUMS}
+        kw["ts_end"] = max(r.get("ts_end") or 0 for r in [a] + rows) or None
+        kw["ts_start"] = min(r.get("ts_start") or 9e18 for r in [a] + rows)
+        kw["dur_s"] = round(kw["ts_end"] - kw["ts_start"], 1) if kw["ts_end"] else a.get("dur_s")
+        kw["ctx_peak"] = max((r.get("ctx_peak") or 0) for r in [a] + rows) or None
+        kw["tps_in"] = round(kw["tokens_in"] / kw["prompt_s"], 1) if kw["prompt_s"] else None
+        kw["tps_out"] = round(kw["tokens_out"] / kw["gen_s"], 1) if kw["gen_s"] else None
+        for k in ("user_score", "user_label", "user_complexity", "user_note", "rated_ts"):
+            if a.get(k) is None:
+                v = next((r.get(k) for r in rows if r.get(k) is not None), None)
+                if v is not None:
+                    kw[k] = v
+        self.update(into, **kw)
+        for r in rows:
+            self.remove(r["id"], f"слит в шаг {into}")
+        return self.get(into)
+
+    def trash(self, n=50):
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS agent_steps_trash (step_id INTEGER, ts REAL, why TEXT, row TEXT)")
+            return [{"step_id": r[0], "ts": r[1], "why": r[2], "row": json.loads(r[3])}
+                    for r in self.db.execute("SELECT step_id, ts, why, row FROM agent_steps_trash ORDER BY ts DESC LIMIT ?", (n,))]
+
+    def restore(self, sid):
+        """вернуть шаг из корзины (последнюю запись с этим id)"""
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS agent_steps_trash (step_id INTEGER, ts REAL, why TEXT, row TEXT)")
+            r = self.db.execute("SELECT row, rowid FROM agent_steps_trash WHERE step_id=? ORDER BY ts DESC LIMIT 1", (sid,)).fetchone()
+            if not r or self.db.execute("SELECT 1 FROM agent_steps WHERE id=?", (sid,)).fetchone():
+                return False
+            row = json.loads(r[0])
+            keys = ["id"] + [k for k in COLS if row.get(k) is not None]
+            self.db.execute(f"INSERT INTO agent_steps ({', '.join(keys)}) VALUES ({', '.join('?' * len(keys))})", [row[k] for k in keys])
+            self.db.executemany("INSERT INTO agent_step_types VALUES (?, ?)", [(sid, t) for t in (row.get("types") or "").split(",") if t])
+            self.db.execute("DELETE FROM agent_steps_trash WHERE rowid=?", (r[1],))
+            self.db.commit()
+        return True
+
     def csv(self):
         """вся таблица: пусто -> NaN (как в pandas)"""
         import csv, io

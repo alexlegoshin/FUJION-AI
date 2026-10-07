@@ -197,19 +197,24 @@ def active_pin(session, addr=None, parent=None):
 
 # ---------------------------------------------------------------- режимы (01.10, ЦУП → Управление): общий файл с мостом к Windows
 #   mode:  auto — лестницу двигает Диспетчер (застревание, escalate, оценка «плохо»); manual — только человек (ступень, фиксация)
-#   perms: normal — каждая команда Windows ждёт «Разрешить»; bypass — мост решает сам по правилам (bridge/policy.py),
-#          агенты запускаются без своих вопросов, удаление в песочнице — в корзину проекта
+#   perms: normal — каждая команда Windows ждёт «Разрешить»; light (лайт-контроль; до 07.10 назывался bypass) — мост решает сам
+#          по правилам (bridge/policy.py), агенты без своих вопросов, удаление в песочнице — в корзину проекта;
+#          bypass (07.10, решение Алексея, под его ответственность) — полный доступ: мост выполняет всё без проверок, агенты без вопросов
 SETTINGS_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "settings.json")
 SETTINGS = {"mode": "auto", "perms": "normal"}
+PERMS = ("normal", "light", "bypass")
 try:
-    SETTINGS.update({k: v for k, v in json.load(open(SETTINGS_PATH)).items() if k in SETTINGS})
+    _s = json.load(open(SETTINGS_PATH))
+    SETTINGS.update({k: v for k, v in _s.items() if k in SETTINGS})
+    if SETTINGS["perms"] == "bypass" and _s.get("v", 1) < 2:
+        SETTINGS["perms"] = "light"               # старый «bypass» — это нынешний лайт-контроль, полный доступ сам не включаем
 except Exception:
     pass
 
 
 def save_settings():
     try:
-        json.dump(SETTINGS, open(SETTINGS_PATH, "w"))
+        json.dump(dict(SETTINGS, v=2), open(SETTINGS_PATH, "w"))
     except Exception:
         pass
 
@@ -987,10 +992,10 @@ async def admin_settings_get():
 
 @app.post("/admin/settings")
 async def admin_settings(request: Request):
-    """{mode?: auto|manual, perms?: normal|bypass} — режимы для агентов (ЦУП → Управление); bypass читает и мост к Windows"""
+    """{mode?: auto|manual, perms?: normal|light|bypass} — режимы для агентов (ЦУП → Управление); perms читает и мост к Windows"""
     j = await request.json()
-    if j.get("mode") not in (None, "auto", "manual") or j.get("perms") not in (None, "normal", "bypass"):
-        return JSONResponse({"error": "mode: auto|manual, perms: normal|bypass"}, status_code=400)
+    if j.get("mode") not in (None, "auto", "manual") or j.get("perms") not in (None, *PERMS):
+        return JSONResponse({"error": "mode: auto|manual, perms: normal|light|bypass"}, status_code=400)
     SETTINGS.update({k: j[k] for k in ("mode", "perms") if j.get(k)})
     save_settings(); publish("settings", dict(SETTINGS))
     return {"ok": True, **SETTINGS}
@@ -1082,6 +1087,76 @@ async def admin_steps(session: str = "", addr: str = "", n: int = 100):
         r["open"] = r["kind"] == "consult" or STEP_OF.get(r["session"]) == r["id"]
         r["n"] = STEPS.ordinal(r["session"], r["id"]) if r["kind"] == "agent" else None
     return rows
+
+
+# ---- 07.10 (Алексей): ручная правка шагов — ЦУП → Управление → «Шаги». Оценки здесь — только запись (лестницу не двигают:
+# это исправление учёта задним числом, а не оценка живого шага). Удалённое и слитое — в корзину agent_steps_trash, можно вернуть.
+@app.post("/admin/steps/edit")
+async def admin_steps_edit(request: Request):
+    j = await request.json()
+    sid, f = j.get("id"), dict(j.get("fields") or {})
+    if not STEPS.get(sid):
+        return JSONResponse({"error": "нет такого шага"}, status_code=404)
+    if f.get("user_score") is not None and f["user_score"] not in ST.SCORES or \
+       f.get("user_complexity") is not None and not (isinstance(f["user_complexity"], int) and 0 <= f["user_complexity"] <= 10) or \
+       f.get("complexity") is not None and not (isinstance(f["complexity"], int) and 1 <= f["complexity"] <= 10):
+        return JSONResponse({"error": "user_score 1–7 или null, user_complexity 0–10, complexity 1–10"}, status_code=400)
+    row = STEPS.edit(sid, f)
+    publish("step", {"id": sid, "edited": True})
+    return {"ok": True, "step": row}
+
+
+@app.post("/admin/steps/move_rating")
+async def admin_steps_move_rating(request: Request):
+    """перенести оценку человека (оценка, сложность, заметка) с одного шага на другой; на исходном — пусто"""
+    j = await request.json()
+    a, b = STEPS.get(j.get("from")), STEPS.get(j.get("to"))
+    if not a or not b:
+        return JSONResponse({"error": "нет такого шага"}, status_code=404)
+    STEPS.update(b["id"], **{k: a[k] for k in ("user_score", "user_label", "user_complexity", "user_note", "rated_ts")})
+    STEPS.update(a["id"], user_score=None, user_label=None, user_complexity=None, user_note=None, rated_ts=None)
+    publish("step", {"id": b["id"], "edited": True})
+    return {"ok": True, "from": a["id"], "to": b["id"]}
+
+
+@app.post("/admin/steps/delete")
+async def admin_steps_delete(request: Request):
+    sid = (await request.json()).get("id")
+    if not STEPS.remove(sid, "удалён вручную (ЦУП)"):
+        return JSONResponse({"error": "нет такого шага"}, status_code=404)
+    for s in [s for s, i in STEP_OF.items() if i == sid]:
+        STEP_OF.pop(s, None)
+    publish("step", {"id": sid, "deleted": True})
+    return {"ok": True}
+
+
+@app.post("/admin/steps/merge")
+async def admin_steps_merge(request: Request):
+    """{into, ids: [...]} — слить шаги ids в into (телеметрия суммируется, строки ids — в корзину)"""
+    j = await request.json()
+    into, ids = j.get("into"), [i for i in (j.get("ids") or []) if i != j.get("into")]
+    row = STEPS.merge(into, ids)
+    if not row:
+        return JSONResponse({"error": "нечего сливать (нет шагов)"}, status_code=400)
+    for s, i in list(STEP_OF.items()):
+        if i in ids:
+            STEP_OF[s] = into
+    publish("step", {"id": into, "edited": True})
+    return {"ok": True, "step": row}
+
+
+@app.get("/admin/steps/trash")
+async def admin_steps_trash(n: int = 50):
+    return STEPS.trash(min(n, 500))
+
+
+@app.post("/admin/steps/restore")
+async def admin_steps_restore(request: Request):
+    sid = (await request.json()).get("id")
+    if not STEPS.restore(sid):
+        return JSONResponse({"error": "в корзине нет такого шага (или он уже есть в таблице)"}, status_code=400)
+    publish("step", {"id": sid, "restored": True})
+    return {"ok": True}
 
 
 @app.get("/admin/steps.csv")

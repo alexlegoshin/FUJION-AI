@@ -114,6 +114,17 @@ def bridge_up():
         return False
 
 
+def win_mode_text():
+    """режим моста (ЦУП → Управление; общий, меняется на ходу — без перезапуска агента)"""
+    try:
+        p = json.load(urllib.request.urlopen(f"{DISP}/admin/settings", timeout=2)).get("perms", "normal")
+    except Exception:
+        p = "?"
+    return {"normal": "каждая команда ждёт «Разрешить» в ЦУП",
+            "light": "ЛАЙТ-КОНТРОЛЬ — обычные команды сразу, удаление/установка спросят, реестр и система запрещены",
+            "bypass": "BYPASS — ПОЛНЫЙ ДОСТУП, всё выполняется без проверок"}.get(p, "режим не узнал (Диспетчер не ответил)")
+
+
 def add_bridge(agent, cfgdir, rid):
     """мост к Windows (решение Алексея 01.10): MCP-сервер bridge/mcp_bridge.py в конфиг агента. Каждая команда ждёт
     «Разрешить» в ЦУП (до 10 мин). -> (доп. аргументы, доп. накрытия, доп. окружение). prime — пока нет (свой MCP-слой)."""
@@ -274,9 +285,8 @@ def main():
     print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level} · запуск {rid}"
           + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
-          + (" · мост к Windows: " + ("BYPASS — обычные команды без вопроса, удаление спросит, реестр и система запрещены" if bypass
-                                       else "команды ждут «Разрешить» в ЦУП") if win and agent != "prime" else "")
-          + (" · BYPASS: агент не спрашивает разрешений, rm/unlink → корзина проекта .fujion-trash" if bypass else ""))
+          + (" · мост к Windows: " + win_mode_text() if win and agent != "prime" else "")
+          + (" · агент не спрашивает разрешений, rm/unlink → корзина проекта .fujion-trash" if bypass else ""))
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 

@@ -143,7 +143,8 @@ DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
 ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
             "consult/settings", "consult/drain", "consult/cancel", "consult/edit", "consult/skip",
-            "settings", "rung", "step/rate", "steps", "steps/scales"}
+            "settings", "rung", "step/rate", "steps", "steps/scales",
+            "steps/edit", "steps/move_rating", "steps/delete", "steps/merge", "steps/trash", "steps/restore"}   # 07.10: ручная правка шагов
 
 
 @app.api_route("/api/d/{path:path}", methods=["GET", "POST"])
@@ -442,8 +443,9 @@ PROFILES_OK = ("auto", "core", "slim", "stock")   # auto — форму зада
 
 def open_terminal(agent, project, rid, profile="auto", resume=False, perms="normal"):
     """окно терминала Windows с агентом в песочнице: cup agent <агент> <проект> --rid … [--core|--slim|--stock] [--resume] [--bypass]"""
-    flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "") + (" --bypass" if perms == "bypass" else "")
-    title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "") + (" · BYPASS" if perms == "bypass" else "")
+    # 07.10: и лайт-контроль, и bypass — агент сам не спрашивает (--bypass у песочницы); разница — только в мосте к Windows
+    flags = f" --rid {rid}" + ("" if profile == "auto" else f" --{profile}") + (" --resume" if resume else "") + (" --bypass" if perms in ("light", "bypass") else "")
+    title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "") + ({"light": " · ЛАЙТ-КОНТРОЛЬ", "bypass": " · BYPASS (полный доступ)"}.get(perms, ""))
     cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", title, "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
            # python3 …/cup.py, а не `cup`: правка через \\wsl.localhost сбрасывает флаг исполнения (01.10 «Permission denied»)
            "-u", "phoenix", "--", "bash", "-lc", f"python3 ~/fujion/cup/cup.py agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
