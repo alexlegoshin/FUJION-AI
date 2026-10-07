@@ -88,6 +88,16 @@ def lin(p):
     return p
 
 
+def win_paths(command):
+    """07.10 (живой прогон): агенты живут в WSL и пишут в Windows-команды пути /mnt/e/… (`python.exe -m pytest /mnt/e/…`,
+    `Copy-Item "/mnt/e/…"`) — Windows их не знает, команда падала, агент гадал почему. В команде для Windows путь /mnt/<диск>/… законно
+    встретиться не может — переводим в X:\\… (и в кавычках с пробелами, и без кавычек)"""
+    def conv(d, rest):
+        return f"{d.upper()}:" + ("\\" + rest.replace("/", "\\") if rest else "\\")
+    c = re.sub(r'(["\'])/mnt/([a-z])(?:/([^"\']*))?\1', lambda m: m.group(1) + conv(m.group(2), m.group(3) or "") + m.group(1), command)
+    return re.sub(r'(?<![\w/.:-])/mnt/([a-z])(?:/([^\s"\'|&<>;]*))?', lambda m: conv(m.group(1), m.group(2) or ""), c)
+
+
 def cwd_error(cwd):
     if not cwd:
         return None
@@ -342,8 +352,11 @@ async def request_(request: Request):
     kind = b.get("kind")
     if kind not in ("win_cmd", "job_start", "job_stop"):
         return JSONResponse({"error": "kind: win_cmd | job_start | job_stop"}, status_code=400)
+    cmd = str(b.get("command", ""))[:4000]
+    if kind in ("win_cmd", "job_start"):
+        cmd = win_paths(cmd)
     it = {"id": uuid.uuid4().hex[:10], "ts": time.time(), "kind": kind, "agent": b.get("agent", "?"), "session": b.get("session", "?"),
-          "command": str(b.get("command", ""))[:4000], "cwd": lin(b.get("cwd")), "state": "pending", "event": asyncio.Event(),
+          "command": cmd, "cwd": lin(b.get("cwd")), "state": "pending", "event": asyncio.Event(),
           "shell": "powershell" if str(b.get("shell", "cmd")).lower() in ("powershell", "pwsh", "ps") else "cmd"}
     if kind == "job_start":
         it["job"] = "job_" + it["id"]

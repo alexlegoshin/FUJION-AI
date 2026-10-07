@@ -22,6 +22,17 @@ class Paths(unittest.TestCase):
         self.assertIn("папки нет", S.cwd_error("/mnt/e/нет_такой_папки_xyz"))
 
 
+class WinPaths(unittest.TestCase):
+    """07.10: пути WSL в Windows-командах переводятся"""
+    def test_win_paths(self):
+        self.assertEqual(S.win_paths(r"C:\anaconda3\envs\x\python.exe -m pytest /mnt/e/Documents/Agents/notesapi/tests/test_api.py -q"),
+                         r"C:\anaconda3\envs\x\python.exe -m pytest E:\Documents\Agents\notesapi\tests\test_api.py -q")
+        self.assertEqual(S.win_paths('Copy-Item "/mnt/e/Documents/Claude Code/a.txt" "E:\\b.txt"'), 'Copy-Item "E:\\Documents\\Claude Code\\a.txt" "E:\\b.txt"')
+        self.assertEqual(S.win_paths("dir /mnt/c"), "dir C:\\")
+        self.assertEqual(S.win_paths("curl.exe http://127.0.0.1:8100/mnt/e/x"), "curl.exe http://127.0.0.1:8100/mnt/e/x")   # часть URL — не трогаем
+        self.assertEqual(S.win_paths("dir /s /b"), "dir /s /b")
+
+
 class Ports(unittest.TestCase):
     """07.10: порт из команды job_start (uvicorn на 8090 упал на bind — порт держал проброс Диспетчера)"""
     def test_ports_in(self):

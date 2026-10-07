@@ -207,6 +207,18 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
             import shutil
             shutil.copy2(f"{HOME}/.claude.json", cfg_json)
         env["CLAUDE_CONFIG_DIR"] = f"{HOME}/.claude"
+        # 07.10: папка проекта — доверенная заранее: запуск агента в ней из ЦУП и есть доверие (агент в песочнице). Иначе вопрос
+        # «trust this folder?» на каждом новом проекте, и по умолчанию там выбрано «No, exit» — случайный Enter закрывал агента
+        try:
+            d = json.load(open(cfg_json)) if os.path.exists(cfg_json) else {}
+            pr = d.setdefault("projects", {}).setdefault(project, {})
+            if not pr.get("hasTrustDialogAccepted"):
+                pr["hasTrustDialogAccepted"] = True
+                with open(cfg_json + ".tmp", "w") as fh:
+                    json.dump(d, fh, indent=2)
+                os.replace(cfg_json + ".tmp", cfg_json)
+        except Exception:
+            pass
         env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=m, ANTHROPIC_SMALL_FAST_MODEL=m,
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=m, ANTHROPIC_DEFAULT_SONNET_MODEL=m, ANTHROPIC_DEFAULT_OPUS_MODEL=m,
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072",
