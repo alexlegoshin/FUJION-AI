@@ -94,7 +94,11 @@ def configs(cfgdir, url, default="omni-q4"):
     # на локальных моделях это минуты впустую и мусорные «шаги» в таблице (01.10 вечер) — выключен
     open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n'
                                              f'  context_length: {MODELS.get(default, 131072)}\n'
-                                             'auxiliary:\n  background_review:\n    enabled: false\n')
+                                             'auxiliary:\n  background_review:\n    enabled: false\n'
+                                             # 07.10: «tool search» hermes прятал MCP-инструменты (мост к Windows) за tool_search/tool_call:
+                                             # формы core/slim Диспетчера их вырезали, а в full локальная модель не справлялась с двухшаговым
+                                             # вызовом — мост у hermes был недостижим. Выключено: инструменты моста видны модели напрямую
+                                             'tools:\n  tool_search:\n    enabled: "off"\n')
     open(f"{cfgdir}/kimi.toml", "w").write(f'default_model = "{default}"\n[providers.fujion]\ntype = "openai"\nbase_url = "{url}/v1"\napi_key = "local"\n'
                                            + "".join(f'[models."{m}"]\nprovider = "fujion"\nmodel = "{m}"\nmax_context_size = {c}\n' for m, c in MODELS.items()))
     json.dump({"providers": {"fujion": {"baseUrl": f"{url}/v1", "api": "openai-completions", "apiKey": "local",
@@ -182,12 +186,25 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     elif agent == "claude":
         # через Диспетчер — "auto" (модель и ступень выбирает он; старт — Q4), напрямую в llama-swap — omni-q4
         m = "auto" if url.startswith(DISP) else "omni-q4"
+        # 07.10: ~/.claude.json в песочнице — отдельно подмонтированный файл, а claude-code сохраняет его через «временный файл + rename»
+        # в $HOME (только чтение) — сохранение молча не проходило: онбординг, доверие к папке, подтверждение режима — при КАЖДОМ запуске.
+        # CLAUDE_CONFIG_DIR=~/.claude: глобальный конфиг — ~/.claude/.claude.json, папка на запись. Прежний файл переносится копией один раз
+        cfg_json = f"{HOME}/.claude/.claude.json"
+        if not os.path.exists(cfg_json) and os.path.exists(f"{HOME}/.claude.json"):
+            import shutil
+            shutil.copy2(f"{HOME}/.claude.json", cfg_json)
+        env["CLAUDE_CONFIG_DIR"] = f"{HOME}/.claude"
         env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=m, ANTHROPIC_SMALL_FAST_MODEL=m,
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=m, ANTHROPIC_DEFAULT_SONNET_MODEL=m, ANTHROPIC_DEFAULT_OPUS_MODEL=m,
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072",
                    # 01.10 вечер: автосжатие claude-code считает от окна модели; имя не Anthropic -> он думал 200K и не сжимал вовремя.
                    # 131072 = окно Q6 (самая узкая модель лестницы, кроме генералиста — его ступени Диспетчер пропускает сам)
-                   CLAUDE_CODE_AUTO_COMPACT_WINDOW="131072")
+                   CLAUDE_CODE_AUTO_COMPACT_WINDOW="131072",
+                   # 07.10 (живой прогон): запрос ждал слот модели (другой агент читал 70K) — ~90 с без событий потока, и claude-code
+                   # решал, что сеть умерла: «Waiting for API response · will retry in 3m 46s». Локально первый байт может идти минуты
+                   # (загрузка gen ~2.5 мин + очередь + чтение контекста) — таймауты потока 15 мин, запроса 30 мин
+                   CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS="900000", CLAUDE_STREAM_IDLE_TIMEOUT_MS="900000",
+                   CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS="900000", API_TIMEOUT_MS="1800000")
     bw = ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
           # 01.10: без этого агент запускал cmd.exe / reg.exe напрямую (WSL interop) — в обход моста и подтверждений ЦУП.
           # Сокеты interop живут в /run/WSL: пустая tmpfs поверх — Windows-программы из песочницы не запускаются, Windows — только мостом.

@@ -551,8 +551,9 @@ def sys_text(body):
     return s or ""
 
 
-async def step_prelude(step_id, model, user, prev, project):
-    """перед шагом: скан папки проекта (оценка контекста Диспетчером) + оценка задачи текущей моделью -> agent_steps"""
+async def step_prelude(step_id, model, user, prev, project, background=False):
+    """перед шагом: скан папки проекта (оценка контекста Диспетчером) + оценка задачи текущей моделью -> agent_steps.
+    background (07.10): модель занята чужим запросом — оценка идёт в фоне, запрос агента её не ждёт (и время шага не сдвигаем)"""
     scan = None
     if project:
         c = SCANS.get(project)
@@ -575,9 +576,12 @@ async def step_prelude(step_id, model, user, prev, project):
         # 07.10: модель оценки ещё не загружена (разовая фиксация gen выгрузила Q6, gen грузится ~2.5 мин) — 120 с не хватало:
         # оценка падала по таймауту, хотя ничего не сломалось. Загрузка в таймаут не входит
         to += (CFG.get("steps") or {}).get("triage_load_s", 300)
+    if background:
+        to += 600                                     # стоит в очереди слота за чужими запросами
     j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, to)
     STEPS.set_triage(step_id, j, model, ms, err)
-    STEPS.update(step_id, ts_start=time.time())       # время шага — без оценки (она отдельно: triage_ms)
+    if not background:
+        STEPS.update(step_id, ts_start=time.time())   # время шага — без оценки (она отдельно: triage_ms)
     publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
 
 
@@ -653,6 +657,8 @@ HINTS = {}                       # "агент:id адреса" -> {"model", "ts
 ADDR = {}                        # сессия -> "агент:id адреса запуска" (ЦУП связывает свой запуск с сессией агента)
 SEEN = {}                        # сессия -> время последнего запроса агента (для «работают параллельно»)
 ALIAS = {}                       # 07.10: адрес «агент:новый rid» -> сессия, которую он продолжает (ЦУП «Продолжить»; state.json)
+import collections  # noqa: E402
+RECENT = collections.deque(maxlen=40)   # 07.10: сводки последних запросов (/admin/recent)
 # 07.10: сессия -> идущий СЕЙЧАС запрос агента {rq, since, model, phase: очередь | оценка задачи | запрос, est}. ЦУП показывал
 # «активен 5 мин назад», пока gen читал 30K контекста; теперь — «сейчас: gen читает контекст 27.7K из 29.8K · 2:40»
 LIVE = {}
@@ -747,7 +753,8 @@ def no_evict_choice(model, running, est, session):
     # работает на загруженной: запрос идёт прямо сейчас (LIVE — даже если начался давно: длинный запрос > 120 с раньше не считался,
     # и hermes выгнал omni-q4 из-под opencode) или последний запрос был на ней ≤ 120 с назад
     other = [s for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine)
-             and (LIVE.get(s, {}).get("model") == running or (time.time() - t <= 120 and LAST_MODEL.get(s) == running))]
+             and (LIVE.get(s, {}).get("model") == running or (time.time() - t <= 120 and LAST_MODEL.get(s, running) == running))]
+    # (LAST_MODEL только в памяти: после перезапуска Диспетчера неизвестная модель недавней сессии = загруженная — осторожный вариант)
     if not other:
         return model, None
     return running, f"параллельно с {other[0].split(':')[0]}: без перезагрузки — {running} с рассуждением вместо {model}"
@@ -1639,6 +1646,12 @@ async def admin_consult_run(request: Request):
     return {"ok": True, "id": cid}
 
 
+@app.get("/admin/recent")
+async def admin_recent(session: str = "", n: int = 40):
+    """сводки последних запросов (кольцо 40): сессия, ход, инструменты, max_tokens, начало system, последнее сообщение"""
+    return [r for r in list(RECENT)[-n:] if not session or session in (r.get("session") or "")]
+
+
 @app.post("/admin/alias")
 async def admin_alias(request: Request):
     """{addr: "агент:новый rid", session: "агент:…"} — новый запуск («Продолжить») продолжает эту сессию Диспетчера"""
@@ -1739,6 +1752,14 @@ async def proxy(full: str, request: Request):
     # /admin/alias, что это та же сессия — иначе для Диспетчера новая: шаги снова с первого, лестница и память провала сброшены
     sid_key = ALIAS.get(f"{agent}:{sid}", "").split(":", 1)[-1] if sid and f"{agent}:{sid}" in ALIAS else sid
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid_key))
+    try:      # 07.10: сводка последних запросов для разборов (/admin/recent) — что за запросы шлёт агент, не только последний транскрипт
+        lm = (body.get("messages") or [{}])[-1]
+        RECENT.append({"ts": rec["ts"], "session": rec.get("session"), "turn": rec.get("turn"), "turn_new": rec.get("turn_new"), "service": rec.get("service"),
+                       "n_tools": rec["n_tools"], "max_tokens": body.get("max_tokens"), "n_msgs": rec["n_msgs"], "stream": rec["stream"],
+                       "system": sys_text(body)[:200], "last_role": lm.get("role"), "last": json.dumps(lm.get("content"), ensure_ascii=False)[:400],
+                       "human": u[:200], "headers": {k: v for k, v in request.headers.items() if k.lower().startswith(("x-", "anthropic-"))}})
+    except Exception:
+        pass
     try:
         model, rule = await route(body.get("model"), est, client, rec.get("service"), rec.get("session"))
     except Blocked as e:
@@ -1927,7 +1948,12 @@ async def proxy(full: str, request: Request):
             # не загружено ничего подходящего (пусто, монстр, без цензуры) — модель шага: её всё равно грузить
             rp = PROFILES.get(running or "", {})
             tri_m = running if running and rp.get("agents", True) and not rp.get("uncensored") and not rp.get("night") else model
-            pre = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])), info.get("project")))
+            # 07.10 (живой прогон): модель занята чужим запросом (однослотовая omni-q6, opencode читает 70K) — оценка ждала очереди
+            # 120 с, падала по таймауту, а запрос claude всё это время стоял. Теперь — в фоне, запрос агента не ждёт
+            busy = sum(GUARD.active.values()) > 0 and PROFILES.get(tri_m, {}).get("slots", 1) == 1
+            task = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])),
+                                                    info.get("project"), background=busy))
+            pre = None if busy else task
         rec["step_id"] = STEP_OF.get(s_)
         if s_ in DELIVER and rec["step_id"]:
             CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])
@@ -1945,7 +1971,8 @@ async def proxy(full: str, request: Request):
         m2, why2 = sibling_choice(model, running or await running_model("starting"), est, rec.get("session"))
         if why2:
             model, rule = m2, rule + " · " + why2
-        m3, why3 = no_evict_choice(model, running, est, rec.get("session")) if agent != "cup" else (model, None)   # чат ЦУП — кнопки человека
+        # чат ЦУП — кнопки человека; грузящаяся модель — тоже «загружена» (иначе в момент загрузки проверка пропускалась и модели чередовались)
+        m3, why3 = no_evict_choice(model, running or await running_model("starting"), est, rec.get("session")) if agent != "cup" else (model, None)
         if why3:
             model, rule = m3, rule + " · " + why3
             body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=True)
@@ -1970,7 +1997,9 @@ async def proxy(full: str, request: Request):
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
     if agent_turn and not rec.get("service"):
         save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
-                                                   "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn")})
+                                                   "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn"),
+                                                   # 07.10: какие инструменты модель реально видела (после формы агента) — hermes звал мост как shell-команду
+                                                   "tools": [t.get("name") or (t.get("function") or {}).get("name") for t in body.get("tools") or []]})
         rec["_tr"] = time.time()          # 07.10: ответ модели допишется в этот транскрипт (save_reply в JOURNAL.write)
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
