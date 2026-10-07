@@ -539,6 +539,21 @@ def _msg_text_len(msgs):
     return n
 
 
+def shaped_est(body, agent, session, est):
+    """07.10: оценка с учётом формы агента на текущей ступени сессии: в core/slim модель видит только базовые инструменты + мост,
+    а оценивалось тело ДО урезания (kimi: 30 инструментов → ~20K лишних — «не влезал» в слот omni-q4x2). Формы ещё нет — как было"""
+    st = ESC.st.get(session) if session else None
+    if not st or not st.get("aware") or not st.get("base") or not SH.supported(agent) or not body.get("tools"):
+        return est
+    lad = ESC.ladder(st["base"], True)
+    form = lad[min(st.get("rung", 0), len(lad) - 1)].get("agent") if lad else None
+    if form not in ("core", "slim"):
+        return est
+    keep = set(SH.slim.BASE_TOOLS[agent]) | {E.ESC_NAME}
+    tools = [t for t in body["tools"] if SH._tool_name(t) in keep or SH.BRIDGE_TOOL.search(SH._tool_name(t) or "")]
+    return est_tokens(dict(body, tools=tools))
+
+
 def est_tokens(body):
     """07.10: оценка по ТЕКСТУ сообщений / 3.0 (+ описания инструментов JSON / 3.3). Было: длина JSON всего тела / 3.3 — для кода
     завышало на 18–24 % (экранирование): kimi с реальными ~57K «не влезал» в слот omni-q4x2 (74K) — лишняя перезагрузка на одинарную.
@@ -1802,6 +1817,9 @@ async def proxy(full: str, request: Request):
     # /admin/alias, что это та же сессия — иначе для Диспетчера новая: шаги снова с первого, лестница и память провала сброшены
     sid_key = ALIAS.get(f"{agent}:{sid}", "").split(":", 1)[-1] if sid and f"{agent}:{sid}" in ALIAS else sid
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid_key))
+    if client == "agent" and agent != "cup":
+        est = shaped_est(body, agent, rec.get("session"), est)      # 07.10: что модель реально увидит в форме этой ступени
+        rec["est_tokens"] = est
     try:      # 07.10: сводка последних запросов для разборов (/admin/recent) — что за запросы шлёт агент, не только последний транскрипт
         lm = (body.get("messages") or [{}])[-1]
         RECENT.append({"ts": rec["ts"], "session": rec.get("session"), "turn": rec.get("turn"), "turn_new": rec.get("turn_new"), "service": rec.get("service"),

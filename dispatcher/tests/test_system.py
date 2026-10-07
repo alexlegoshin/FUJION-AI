@@ -997,6 +997,30 @@ class NoEvictParallel(unittest.TestCase):
         self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B), ("omni-q6x2", None))  # другой давно молчит
 
 
+class ShapedEstimate(unittest.TestCase):
+    """07.10: оценка контекста — по тому, что модель увидит в форме ступени (core/slim — только базовые инструменты)"""
+    def test_shaped(self):
+        d = tempfile.mkdtemp()
+        os.environ.update(DISPATCHER_JOURNAL=os.path.join(d, "journal.db"), DISPATCHER_TEST="1")
+        import importlib, sys
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        app = importlib.import_module("app")
+        big = [{"type": "function", "function": {"name": f"tool{i}", "description": "x" * 3000, "parameters": {"type": "object"}}} for i in range(20)]
+        base = [{"type": "function", "function": {"name": n, "parameters": {"type": "object"}}} for n in ("bash", "read", "edit", "bridge_win_cmd")]
+        body = {"tools": big + base, "messages": [{"role": "user", "content": "задача"}]}
+        full = app.est_tokens(body)
+        app.ESC.state("opencode:sh1").update(base="omni-q4", aware=True, rung=0)
+        old_ladder = app.ESC.ladder                      # в общем прогоне конфиг может быть тестовым (лестница без форм) — задаём явно
+        app.ESC.ladder = lambda base, aware=False: [{"model": "omni-q4", "think": False, "agent": "core"}]
+        try:
+            shaped = app.shaped_est(body, "opencode", "opencode:sh1", full)
+        finally:
+            app.ESC.ladder = old_ladder
+        self.assertLess(shaped, full / 5)
+        self.assertEqual(app.shaped_est(body, "opencode", "opencode:нет", full), full)       # форма неизвестна — как было
+        self.assertEqual(app._msg_text_len([{"role": "user", "content": 'a\n"b"'}]), 5 + 18)  # текст, не JSON
+
+
 class JailTest(unittest.TestCase):
     def test_escape_blocked(self):
         d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "src")); open(os.path.join(d, "src", "a.txt"), "w").write("hello\nworld\n")
