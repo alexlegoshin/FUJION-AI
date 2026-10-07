@@ -1988,10 +1988,19 @@ async def proxy(full: str, request: Request):
         # 07.10: в карточке ЦУП видно, ЧЕГО ждёт запрос: «omni-q4 — очередь: занята omni-q4x2»
         LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
     try:
-        await GUARD.acquire(model, _gcfg.get("queue_timeout_s", 600))
+        alt = SIBLING.get(model)
+        if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")) and alt
+                and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
+            got = await GUARD.acquire_any([model, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
+            if got != model:
+                model, rule = got, rule + f" · пока ждал очередь, загрузили брата {got} — на нём"
+        else:
+            await GUARD.acquire(model, _gcfg.get("queue_timeout_s", 600))
     except asyncio.TimeoutError:
         return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
     body["model"] = model
+    if rec.get("session"):
+        LAST_MODEL[rec["session"]] = model
     if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"]:
         LIVE[rec["session"]].update(model=model, phase="оценка задачи" if pre else "запрос")
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)

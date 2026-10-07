@@ -452,11 +452,13 @@ async function bridge(){
     ${x.risk ? `<span class="pill ${RISK[x.risk]}" title="${x.risk === "deny" ? "в режиме bypass было бы запрещено без вопроса" : ""}">${x.risk === "deny" ? "опасно: " : ""}${esc(x.risk_why || "")}</span>` : ""}
     <span class="muted" style="font-size:.84rem">${esc(x.agent)} · ${esc(x.session)}</span></div><pre>${esc(x.command)}</pre>
     <div class="faint mono">${esc(x.cwd || "")}</div><div class="row"><button data-d="allow" data-i="${x.id}">Разрешить</button>
-    ${x.kind === "win_cmd" ? `<button data-d="allow_session" data-i="${x.id}">На эту сессию</button>` : ""}<button class="r-bad" data-d="deny" data-i="${x.id}">Запретить</button></div></div>`).join("");
+    ${x.kind === "win_cmd" ? `<button data-d="allow_session" data-i="${x.id}">На эту сессию</button>` : ""}<button class="r-bad" data-d="deny" data-i="${x.id}">Запретить</button>
+    <input data-note="${x.id}" placeholder="почему (агент увидит) — необязательно" style="flex:1;min-width:12em"></div></div>`).join("");
 }
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-d]"); if(!b) return;
-  b.disabled = true; await post(`/api/bridge/decide/${b.dataset.i}`, {decision: b.dataset.d});
+  const nt = document.querySelector(`[data-note="${b.dataset.i}"]`);     // 07.10: причина отказа — агенту
+  b.disabled = true; await post(`/api/bridge/decide/${b.dataset.i}`, {decision: b.dataset.d, note: b.dataset.d === "deny" && nt ? nt.value : ""});
   toast(b.dataset.d === "deny" ? "Запрещено" : "Разрешено"); bridge();
 });
 

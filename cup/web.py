@@ -117,11 +117,14 @@ async def bridge_clear():
 
 @app.post("/api/bridge/decide/{iid}")
 async def bridge_decide(iid: str, request: Request):
-    d = (await request.json()).get("decision")
+    jb = await request.json()
+    d = jb.get("decision")
     if d not in ("allow", "allow_session", "deny"):
         return JSONResponse({"error": "decision"}, status_code=400)
     import urllib.request
-    req = urllib.request.Request(f"{BRIDGE}/decide/{iid}", json.dumps({"decision": d}).encode(), {"Content-Type": "application/json"}, method="POST")
+    # 07.10: note — причина отказа, уходит агенту
+    req = urllib.request.Request(f"{BRIDGE}/decide/{iid}", json.dumps({"decision": d, "note": jb.get("note") or ""}).encode(),
+                                 {"Content-Type": "application/json"}, method="POST")
     try:
         await asyncio.to_thread(lambda: urllib.request.urlopen(req, timeout=5).read())
         return {"ok": True}

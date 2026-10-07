@@ -97,6 +97,19 @@ class Guard:
             self.active[model] = self.active.get(model, 0) + 1
             return ok
 
+    async def acquire_any(self, models, timeout):
+        """07.10: очередь с «братом»: models — [желанная, равноценная…] (omni-q4x2 и omni-q4 — те же веса). Решение о модели принимается
+        при приходе запроса, а пока он ждал, другой запрос мог переключить модель на брата (живой прогон: kimi ждал q4x2, пока opencode
+        грузил q4, — и потом гонял её обратно). Берём ту из списка, что сейчас текущая; иначе — первую, когда освободится. -> модель"""
+        async with self.cond:
+            ok = lambda: self.current in (None, *models) or sum(self.active.values()) == 0
+            await asyncio.wait_for(self.cond.wait_for(ok), timeout)
+            # брат занят чужими запросами — встаём на него (без перезагрузки); свободен — берём запрошенную (переход одинарная → двойная)
+            m = self.current if self.current in models and sum(self.active.values()) > 0 else models[0]
+            self.current = m
+            self.active[m] = self.active.get(m, 0) + 1
+            return m
+
     async def release(self, model):
         async with self.cond:
             self.active[model] = max(0, self.active.get(model, 0) - 1)

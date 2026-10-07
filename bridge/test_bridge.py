@@ -58,6 +58,14 @@ class Bridge(unittest.TestCase):
         w = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()
         self.assertEqual(w["state"], "denied")
 
+    def test_deny_with_reason(self):
+        """07.10: причина отказа доходит до агента"""
+        r = self.req("win_cmd", "copy a a /y")
+        threading.Thread(target=lambda: (time.sleep(0.3), [httpx.post(U + f"/decide/{it['id']}", json={"decision": "deny", "note": "это тот же файл"})
+                                                            for it in httpx.get(U + "/pending").json()])).start()
+        w = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()
+        self.assertEqual(w["state"], "denied"); self.assertIn("это тот же файл", w["output"])
+
     def test_timeout_is_refusal(self):
         r = self.req("win_cmd", "echo nobody")
         w = httpx.get(U + f"/wait/{r['id']}?timeout=0.5", timeout=10).json()

@@ -390,12 +390,16 @@ async def decide(iid: str, request: Request):
     it = ITEMS.get(iid)
     if not it or it["state"] != "pending":
         return JSONResponse({"error": "нет такого ожидающего запроса"}, status_code=404)
-    d = (await request.json()).get("decision")
+    j = await request.json()
+    d = j.get("decision")
     if d not in ("allow", "allow_session", "deny"):
         return JSONResponse({"error": "decision: allow | allow_session | deny"}, status_code=400)
     if d == "allow_session" and it["kind"] != "win_cmd":
         d = "allow"                                  # «на сессию» — только для win_cmd, задачи всегда по одной
-    asyncio.create_task(decide_(it, d, "человек (ЦУП)"))
+    # 07.10: причина отказа — агенту (раньше он получал голое «запретил» и пробовал то же самое иначе)
+    note = str(j.get("note") or "").strip()[:500]
+    msg = f"Человек запретил эту команду: {note}" if d == "deny" and note else None
+    asyncio.create_task(decide_(it, d, "человек (ЦУП)", msg))
     return {"ok": True}
 
 

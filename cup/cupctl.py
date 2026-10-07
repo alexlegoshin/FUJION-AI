@@ -105,7 +105,7 @@ def c_bridge(a):
 
 
 def c_bridge_decide(a):
-    r = post(f"/api/bridge/decide/{a.id}", {"decision": a.decision})
+    r = post(f"/api/bridge/decide/{a.id}", {"decision": a.decision, "note": a.note or ""})     # 07.10: --note — причина отказа агенту
     toast("Запрещено" if a.decision == "deny" else "Разрешено") if r and r.get("ok") else toast(err(r))
 
 
@@ -785,7 +785,7 @@ def c_cleanup_run(a):
 BUTTONS = [
     ("Состояние (левая панель)", "status"),
     ("Подтверждения Windows — список", "bridge"),
-    ("Подтверждения Windows — «Разрешить» / «На эту сессию» / «Запретить»", "bridge-decide <id> allow|allow_session|deny"),
+    ("Подтверждения Windows — «Разрешить» / «На эту сессию» / «Запретить»", "bridge-decide <id> allow|allow_session|deny [--note почему]"),
     ("Чат — «Разговоры» (список)", "chat list"), ("Чат — клик по разговору", "chat open <id>"), ("Чат — «Новый»", "chat new"),
     ("Чат — ✎ переименовать", "chat rename <id> \"название\""), ("Чат — × удалить (второе нажатие)", "chat delete <id> --yes"),
     ("Чат — поле ввода: строка оценки (c-est)", "chat estimate \"текст\" [--chat id] [--preload]"),
@@ -896,7 +896,7 @@ def main():
     p = add(sp, "events", c_events, help="живые события (как страница обновляется)"); p.add_argument("--for", dest="for_s", type=int, default=0, help="секунд (0 — пока не прервёшь)")
     add(sp, "status", c_status, help="левая панель «Состояние»")
     add(sp, "bridge", c_bridge, help="подтверждения Windows (ожидают)")
-    p = add(sp, "bridge-decide", c_bridge_decide, help="«Разрешить» / «На эту сессию» / «Запретить»"); p.add_argument("id"); p.add_argument("decision", choices=["allow", "allow_session", "deny"])
+    p = add(sp, "bridge-decide", c_bridge_decide, help="«Разрешить» / «На эту сессию» / «Запретить»"); p.add_argument("id"); p.add_argument("decision", choices=["allow", "allow_session", "deny"]); p.add_argument("--note", help="почему (агенту)")
 
     g = sp.add_parser("chat", help="вкладка «Чат»").add_subparsers(dest="act", required=True)
     add(g, "list", c_chat_list); add(g, "new", c_chat_new); add(g, "models", c_chat_models); add(g, "offline", c_chat_offline)

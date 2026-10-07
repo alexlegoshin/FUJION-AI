@@ -427,6 +427,20 @@ class Live(unittest.TestCase):
         w.join(); slow.join()
         httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "clear": True})
 
+    def test_queue_takes_busy_sibling(self):
+        """07.10 (живой прогон kimi + opencode): запрос, выбравший omni-q4x2, пока ждал очередь, а модель уже переключили на omni-q4
+        для другого агента, — встаёт на omni-q4 (контекст влезает), а не гоняет перезагрузку туда-обратно"""
+        import threading, time
+        httpx.post(f"{T1.U}/v1/chat/completions", json={"model": "omni-q4", "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        slow = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/qs1/v1/chat/completions", headers={"x-fake-delay": "3"}, timeout=30,
+                                json={"model": "omni-q4", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "долго"}]}))
+        slow.start(); time.sleep(0.8)
+        httpx.post(f"{T1.U}/admin/estimate", json={"agent": "kimi", "rid": "qs2", "message": "x", "parallel": True})
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/kimi/qs2/v1/chat/completions", timeout=30, json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "мой ход"}]})
+        slow.join()
+        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4")
+
     def test_preload_does_not_evict_working_model(self):
         """07.10 (живой прогон opencode + hermes): запуск второго агента не предзагружает свою модель поверх той, на которой другой
         агент только что работал (раньше omni-q4x2 выгнала omni-q4 между запросами opencode — кэш потерян, лишние перезагрузки)"""
