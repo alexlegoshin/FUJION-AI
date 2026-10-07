@@ -310,9 +310,13 @@ class Live(unittest.TestCase):
         self.assertEqual(ask("xa1", m, {"x-session-affinity": "sxa1"}), "omni-q4x2")
         # загружена одинарная, параллельной работы другого запуска нет (только подагент того же адреса) — одинарная, не x2
         load("omni-q4")
+        httpx.post(f"{T1.U}/admin/_forget_seen")
+        ask("xa1", m, {"x-session-affinity": "sxa1"})
         self.assertEqual(ask("xa1", [{"role": "user", "content": "подзадача"}], {"x-session-affinity": "sxa1c", "x-parent-session-id": "sxa1"}), "omni-q4")
         log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
         self.assertNotIn("x2", log["model"])
+        # 07.10: а другой ЗАПУСК работает параллельно на той же одинарной — переходим на двойную (у каждого свой слот и кэш)
+        self.assertEqual(ask("xb1", [{"role": "user", "content": "другой агент"}], {"x-session-affinity": "sxb1"}), "omni-q4x2")
 
     def test_manual_step_editing(self):
         """07.10: ручная правка шагов — правка оценки, перенос оценки, слияние (телеметрия суммируется), удаление в корзину и возврат"""
@@ -927,8 +931,15 @@ class NoEvictParallel(unittest.TestCase):
         m, why = app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B)
         self.assertEqual(m, "omni-q4x2"); self.assertIn("рассуждением", why)
         self.assertEqual(app.no_evict_choice("gen", "omni-q4x2", 20000, B), ("gen", None))            # gen — как просили
+        app.LAST_MODEL[A] = "omni-q4"
+        self.assertEqual(app.no_evict_choice("omni-q4x2", "omni-q4", 20000, B), ("omni-q4x2", None))  # брат — решает sibling_choice
+        self.assertEqual(app.no_evict_choice("omni-q6", "omni-q4", 20000, B)[0], "omni-q4")           # другая модель — не выгоняем
+        app.LAST_MODEL[A] = "omni-q4x2"
         self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 79000, B)[0], "omni-q6x2")     # не влезает — без подмены
         app.SEEN[A] = time.time() - 600
+        app.LIVE[A] = {"model": "omni-q4x2", "since": time.time() - 300}
+        self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B)[0], "omni-q4x2")     # долгий запрос идёт — не выгоняем
+        app.LIVE.pop(A)
         self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B), ("omni-q6x2", None))  # другой давно молчит
 
 

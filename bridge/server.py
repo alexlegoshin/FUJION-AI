@@ -206,6 +206,29 @@ def win_listeners():
         return {}
 
 
+def job_of_pid(pid):
+    """задача моста, в дереве которой процесс pid (сам cmd.exe задачи или его потомок) -> id | None"""
+    jp = {j.get("pid"): k for k, j in JOBS.items()}
+    if pid in jp:
+        return jp[pid]
+    try:
+        r = subprocess.run([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command",
+                            "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"], capture_output=True, timeout=20)
+        par = {}
+        for line in r.stdout.decode("cp866", "replace").splitlines():
+            f = line.split()
+            if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+                par[int(f[0])] = int(f[1])
+        p, seen = pid, set()
+        while p in par and p not in seen:
+            seen.add(p); p = par[p]
+            if p in jp:
+                return jp[p]
+    except Exception:
+        pass
+    return None
+
+
 def port_busy(command):
     """-> текст отказа, если порт из команды уже слушается в Windows, иначе None"""
     ps = ports_in(command)
@@ -216,6 +239,11 @@ def port_busy(command):
         if p in ls:
             pid, name = ls[p]
             who = f"{name} (PID {pid})"
+            own = job_of_pid(pid)
+            if own:
+                # 07.10: порт держала прежняя задача того же агента — он не останавливал её, а заводил ещё один сервер на другом порту
+                return (f"порт {p} занят твоей же задачей {own} ({name}, PID {pid}, запущена ранее). Задача НЕ запущена: либо пользуйся уже "
+                        f"работающим сервером, либо останови старую задачу (job_stop job={own}) и запусти заново")
             if name.lower().startswith("wslrelay"):
                 who += f" — это проброс службы FUJION из WSL{': ' + FUJION_PORTS[p] if p in FUJION_PORTS else ''}; её трогать нельзя"
             return (f"порт {p} в Windows уже занят: {who}. Задача НЕ запущена — выбери свободный порт (например 8100–8199) "

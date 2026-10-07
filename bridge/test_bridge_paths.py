@@ -33,12 +33,14 @@ class Ports(unittest.TestCase):
         self.assertEqual(S.ports_in("dir /p"), [])
 
     def test_busy_port_refused(self):
-        S.win_listeners, old = (lambda: {8090: (4228, "wslrelay.exe")}), S.win_listeners
+        S.win_listeners, old = (lambda: {8090: (4228, "wslrelay.exe"), 8091: (5555, "python.exe")}), S.win_listeners
+        S.job_of_pid, old_j = (lambda pid: "job_abc" if pid == 5555 else None), S.job_of_pid
         try:
             self.assertIn("Диспетчер", S.port_busy("uvicorn main:app --port 8090"))
+            self.assertIn("твоей же задачей job_abc", S.port_busy("uvicorn main:app --port 8091"))     # 07.10: своя старая задача
             self.assertIsNone(S.port_busy("uvicorn main:app --port 8100"))
         finally:
-            S.win_listeners = old
+            S.win_listeners, S.job_of_pid = old, old_j
 
 
 class Scripts(unittest.TestCase):

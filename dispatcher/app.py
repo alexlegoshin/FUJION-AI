@@ -700,10 +700,22 @@ def sibling_choice(model, running, est, session):
     (~20 с, кэш промпта теряется). Раньше сессия с оценкой omni-q4 и сессия с omni-q4x2 гоняли модель туда-обратно на каждом запросе.
     Теперь: загружен «брат» и он вмещает контекст — работаем на нём. Одинарная → двойная — только если реально параллельно работают
     другие запуски и все они (и этот запрос) влезают в слот двойной. -> (модель, пояснение | None)"""
-    if not running or SIBLING.get(model) != running:
-        return model, None
     cap = CFG.get("max_tokens_cap", 8192)
     fits = lambda m, n: PROFILES.get(m, {}).get("ctx", 0) - cap >= n
+    sib = SIBLING.get(model)
+    if running and model == running and sib and PROFILES.get(running, {}).get("slots", 1) == 1:
+        # 07.10 (живой прогон): два агента на ОДНОСЛОТОВОЙ модели чередуются в одном слоте — каждый запрос стирает кэш промпта другого,
+        # и opencode перечитывал по 30–60K (1–3 мин) на каждом запросе. Если параллельно работает другой запуск и всем хватает слота
+        # двойной — переходим на двойную (одна перезагрузка, дальше у каждого свой слот и кэш)
+        w = CFG["route"].get("parallel_window_s", 300)
+        mine = ADDR.get(session)
+        others = [LAST_EST.get(s, 0) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine)
+                  and (s in LIVE or time.time() - t <= min(w, 120))]
+        if others and fits(sib, est) and all(fits(sib, n) for n in others):
+            return sib, f"параллельно ещё {len(others)}: двойной {sib} — у каждого свой слот и кэш (перезагрузка один раз)"
+        return model, None
+    if not running or sib != running:
+        return model, None
     if PROFILES.get(running, {}).get("slots", 1) > 1:              # загружена двойная, просили одинарную
         return (running, f"брат {running} уже загружен и вмещает ~{est // 1000}K — без перезагрузки") if fits(running, est) else (model, None)
     # загружена одинарная, просили двойную: переходим, только если параллельная работа и всем хватает слота двойной
@@ -727,11 +739,15 @@ def no_evict_choice(model, running, est, session):
     gen/монстр/фиксации не трогаем. -> (модель, пояснение | None)"""
     if not running or model == running or model not in OMNI or running not in OMNI:
         return model, None
+    if SIBLING.get(model) == running:
+        return model, None            # брат (q4 ↔ q4x2): та же модель — одна перезагрузка ради параллельной работы решает sibling_choice
     if PROFILES.get(running, {}).get("ctx", 0) - CFG.get("max_tokens_cap_think", 12288) < est:
         return model, None                                   # контекст не влезает в загруженную — без вариантов
     mine = ADDR.get(session)
-    other = [s for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= 120
-             and (LAST_MODEL.get(s) == running or LIVE.get(s, {}).get("model") == running)]
+    # работает на загруженной: запрос идёт прямо сейчас (LIVE — даже если начался давно: длинный запрос > 120 с раньше не считался,
+    # и hermes выгнал omni-q4 из-под opencode) или последний запрос был на ней ≤ 120 с назад
+    other = [s for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine)
+             and (LIVE.get(s, {}).get("model") == running or (time.time() - t <= 120 and LAST_MODEL.get(s) == running))]
     if not other:
         return model, None
     return running, f"параллельно с {other[0].split(':')[0]}: без перезагрузки — {running} с рассуждением вместо {model}"
@@ -843,6 +859,15 @@ async def admin_state():
             "consult_running": CONS.running,
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
             "current": GUARD.current, "last": JOURNAL.tail(5)}
+
+
+@app.post("/admin/_forget_seen")
+async def forget_seen():
+    """только тесты: «никто сейчас не работал» (SEEN/LIVE) — изоляция проверок параллельной работы"""
+    if not TEST:
+        return JSONResponse({"error": "только в тестах"}, status_code=403)
+    SEEN.clear(); LIVE.clear()
+    return {"ok": True}
 
 
 @app.post("/admin/_fake_mem")
