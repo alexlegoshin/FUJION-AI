@@ -101,6 +101,18 @@ class B2(unittest.TestCase):
         r = self.S.classify({"messages": [U("Write a 5-10 word title")], "max_tokens": 512}, {}, "agent", "claude", "c2")
         self.assertEqual(r["service"], "короткий без инструментов")
 
+    def test_claude_compaction_after_big_reminder_is_service(self):
+        """07.10 (живой прогон): claude-code кладёт перед просьбой о сжатии <system-reminder> на десятки тысяч символов"""
+        msgs = [U("изучи 36 скриптов"), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}]
+        self.S.classify({"messages": msgs + [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}]}],
+                         "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c3")
+        last = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "y"},
+                                            {"type": "text", "text": "<system-reminder>\n" + "файл " * 9000 + "</system-reminder>"},
+                                            {"type": "text", "text": "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n- Do NOT use Read\n\n"
+                                                                     "Your task is to create a detailed summary of the conversation so far"}]}
+        r = self.S.classify({"messages": msgs + [last], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c3")
+        self.assertEqual((r["service"], r["turn_new"], r["turn"]), ("compaction", 0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
