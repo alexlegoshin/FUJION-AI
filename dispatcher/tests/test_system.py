@@ -897,6 +897,17 @@ class TurnsSyntheticAllAgents(unittest.TestCase):
         r2 = S.classify({"messages": m2, "tools": [1]}, {}, "agent", "opencode", "sh1")
         self.assertEqual((r2["turn"], r2["turn_new"]), (2, 1))
 
+    def test_claude_session_title_is_service(self):
+        """07.10: запрос claude-code «назови сессию» (max_tokens 32000, без инструментов) — служебный, не ход человека"""
+        S = self.cfg()
+        title = {"system": "x-anthropic-billing-header: cc_version=2.1.285.dbb; cc_entrypoint=cli;  You are Claude Code, Anthropic's official CLI for Claude.  "
+                           "You are naming a coding session so the user can pick it out of a long list of sessions.",
+                 "max_tokens": 32000, "messages": [{"role": "user", "content": "<session> 17*23? </session> Write the title"}]}
+        r = S.classify(title, {}, "agent", "claude", "ct1")
+        self.assertEqual((r["service"], r["turn"]), ("title", 0))
+        r2 = S.classify({"system": "You are Claude Code", "tools": [1], "messages": [{"role": "user", "content": "17*23?"}]}, {}, "agent", "claude", "ct1")
+        self.assertEqual(r2["turn"], 1)
+
     def test_claude_text_block_level(self):
         """служебный блок в одном сообщении с текстом человека: блок отсекается, человек остаётся"""
         S = self.cfg()

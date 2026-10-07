@@ -166,6 +166,10 @@ adapters:
       compaction: ["You are a summarization agent creating a context checkpoint"]
   claude:                            # claude-code шлёт короткие боковые запросы без инструментов (заголовки, классификация)
     service_max_tokens: 1024
+    # 07.10 (живой прогон): название сессии — max_tokens 32000, правило «короткий без инструментов» его не ловило: шло ходом человека
+    # (сообщение в <session>…</session>), сдвигало счёт ходов и стояло в очереди модели наравне с работой
+    service_system_prefixes:
+      title: ["You are naming a coding session"]
     # 02.10: служебные «сообщения пользователя», которые claude-code кладёт сам (строки из его бинарника 2.1.285; «^» — по началу блока)
     continue_markers:
       - "^[Request interrupted by user"                              # Esc: прерывание (и «for tool use»)
