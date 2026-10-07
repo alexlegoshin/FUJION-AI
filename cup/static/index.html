@@ -759,7 +759,7 @@ async function launches(){
   if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
   const manual = S && S.mode === "manual";
   $("a-list").innerHTML = L.map(x => {
-    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
+    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin_addr || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
     const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
         ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err != null ? `<span class="pill" title="${esc(st.triage_err || "ошибка оценки")}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>

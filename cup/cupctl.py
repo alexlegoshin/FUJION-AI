@@ -321,7 +321,7 @@ def c_agents_list(a):
         for x in L:
             v = x.get("live") or {}
             lad = v.get("ladder") or []
-            pin = v.get("pin") or (x["pin"] if x.get("pin") and not x["pin"].get("once") else None)
+            pin = v.get("pin") or x.get("pin_addr") or (x["pin"] if x.get("pin") and not x["pin"].get("once") else None)
             state = (f"фиксация: {pin_txt(pin)}" if pin else "ещё не обращался к моделям" if not x.get("live")
                      else f"ступень {v.get('rung')}/{len(lad) - 1}: {rung_label(lad[v['rung']] if lad and v.get('rung') is not None and v['rung'] < len(lad) else None)}")
             n = len(x.get("chain") or [])

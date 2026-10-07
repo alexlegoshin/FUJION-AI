@@ -631,7 +631,10 @@ def overflow_reply(anthropic, need, limit):
 async def route(model_req, est, client, service=None, session=None):
     R = CFG["route"]
     if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
-        cur = await running_model()
+        # 07.10 (живой прогон, «gen на первый шаг»): заголовок opencode пришёл, пока gen ГРУЗИЛСЯ, — «загруженной» не нашлось, он ушёл
+        # в omni-q4, и llama-swap оборвал загрузку gen (основной запрос — 502 через 3 мин, потом gen грузился заново).
+        # Грузящаяся модель — тоже «уже загружена»; если Диспетчер сам знает, что грузит/держит, — она
+        cur = await running_model() or await running_model("starting") or GUARD.current
         fits = cur and PROFILES.get(cur, {}).get("ctx", 0) - CFG["max_tokens_cap"] >= est
         if cur and PROFILES.get(cur, {}).get("agents", True) and (fits or service != "compaction"):
             return cur, f"служебный ({service}): уже загружена {cur}"

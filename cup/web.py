@@ -567,6 +567,13 @@ async def agent_launches():
         pass
     for x in L:
         x["live"] = next((lad[a] for a in addrs_of(x["agent"], x["chain"]) if a in lad), None)
+    try:        # 07.10: фиксация на адресе запуска до первого запроса (разовая «gen на первый шаг» в реестр не пишется — карточка её не показывала)
+        pins = (await HC.get(f"{DISP}/admin/state", timeout=5)).json().get("pins") or {}
+        for x in L:
+            if not x["live"]:
+                x["pin_addr"] = pins.get(f"{x['agent']}:{x['rid']}")
+    except Exception:
+        pass
     try:        # 07.10: получил ли ПОСЛЕДНИЙ запуск цепочки инструменты моста (MCP подключился) — у hermes без пакета mcp не было, и никто не видел
         hello = (await HC.get(f"{BRIDGE}/hello", timeout=3)).json()
         for x in L:

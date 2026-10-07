@@ -441,6 +441,22 @@ class Live(unittest.TestCase):
         slow.join()
         self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4")
 
+    def test_service_goes_to_model_being_loaded(self):
+        """07.10: служебный запрос (заголовок), пришедший, пока модель грузится / занята Диспетчером, идёт в неё, а не рвёт загрузку"""
+        import threading, time
+        httpx.post(f"{T1.U}/v1/chat/completions", json={"model": "omni-q4", "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sv1", "model": "gen"})
+        w = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/sv1/v1/chat/completions", headers={"x-fake-delay": "2"}, timeout=30,
+                             json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "делай"}]}))
+        w.start(); time.sleep(0.8)                                     # gen «грузится/работает» — Диспетчер держит его (GUARD.current)
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/opencode/sv1/v1/chat/completions", timeout=30,
+                   json={"model": "auto", "messages": [{"role": "system", "content": "You are a title generator. You output ONLY a thread title."},
+                                                        {"role": "user", "content": "делай"}]})
+        w.join()
+        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "gen")
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sv1", "clear": True})
+
     def test_preload_does_not_evict_working_model(self):
         """07.10 (живой прогон opencode + hermes): запуск второго агента не предзагружает свою модель поверх той, на которой другой
         агент только что работал (раньше omni-q4x2 выгнала omni-q4 между запросами opencode — кэш потерян, лишние перезагрузки)"""
