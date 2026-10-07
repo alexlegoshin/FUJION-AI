@@ -365,6 +365,57 @@ WHISPER_M = "/mnt/models/audio/whisper/ggml-large-v3-turbo-q8_0.bin"
 # 07.10: видеокарта занята моделью агента — на CPU (FX-8320) large-v3-turbo распознавал 7-секундную фразу 43 с; small q8 — 10 с,
 # тот же текст (замер на одной записи). На GPU — по-прежнему large-v3-turbo
 WHISPER_CPU = "/mnt/models/audio/whisper/ggml-small-q8_0.bin"
+# 07.10: основной путь — whisper-server на GTX 960 (сборка build960: sm_52+sm_61; TITAN под моделями не нужна, CPU не трогаем —
+# gen держит на нём экспертов). large-v3-turbo держит 1.17 ГБ из 2, 7-секундная фраза — 1.8 с (CLI с загрузкой модели — 6.2 с,
+# CPU small — 10 с). Запуск по требованию, гасится после STT960_IDLE с простоя (960 нужна и Chromium-программам Алексея)
+STT960 = "http://127.0.0.1:5101"
+STT960_BIN = "/home/phoenix/engines/whisper.cpp/build960/bin/whisper-server"
+STT960_IDLE = 20 * 60
+STT960_ST = {"proc": None, "last": 0.0, "reaper": None}
+
+
+async def _stt960_reaper():
+    while True:
+        await asyncio.sleep(60)
+        p = STT960_ST["proc"]
+        if not p or p.poll() is not None:
+            STT960_ST["proc"] = None; STT960_ST["reaper"] = None
+            return
+        if time.time() - STT960_ST["last"] > STT960_IDLE:
+            p.terminate()
+            STT960_ST["proc"] = None; STT960_ST["reaper"] = None
+            return
+
+
+async def stt960_up():
+    """-> True, если сервер распознавания на GTX 960 отвечает (поднимает по требованию; нет карты/памяти — False)"""
+    STT960_ST["last"] = time.time()
+    try:
+        await HC.get(STT960 + "/", timeout=1); return True
+    except Exception:
+        pass
+    if not os.path.exists(STT960_BIN):
+        return False
+    free = await asyncio.to_thread(cup.sh, "/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i 1")
+    if not (free.strip().isdigit() and int(free) >= 1400):
+        return False
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="1", PATH="/usr/local/cuda/bin:" + os.environ.get("PATH", ""),
+               LD_LIBRARY_PATH="/usr/lib/wsl/lib:/usr/local/cuda/lib64")
+    STT960_ST["proc"] = subprocess.Popen([STT960_BIN, "-m", WHISPER_M, "-l", "ru", "-nt", "-t", "2", "--host", "127.0.0.1", "--port", "5101"],
+                                         env=env, stdout=open("/tmp/cup_stt960.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(60):
+        await asyncio.sleep(0.25)
+        if STT960_ST["proc"].poll() is not None:
+            STT960_ST["proc"] = None
+            return False
+        try:
+            await HC.get(STT960 + "/", timeout=1)
+            if not STT960_ST["reaper"]:
+                STT960_ST["reaper"] = asyncio.create_task(_stt960_reaper())
+            return True
+        except Exception:
+            continue
+    return False
 
 
 async def tts_up():
@@ -407,6 +458,16 @@ async def voice_stt(request: Request):
     data = await request.body()
     if len(data) < 2000:
         return JSONResponse({"error": "пустая запись"}, status_code=400)
+    t0 = time.time()
+    if await stt960_up():
+        try:
+            r = await HC.post(STT960 + "/inference", files={"file": ("a.wav", data, "audio/wav")},
+                              data={"response_format": "json", "language": "ru"}, timeout=120)
+            STT960_ST["last"] = time.time()
+            if r.status_code == 200:
+                return {"text": (r.json().get("text") or "").strip(), "sec": round(time.time() - t0, 1), "gpu": "GTX 960"}
+        except Exception:
+            pass                                       # дальше — прежний путь (TITAN / CPU)
     f = tempfile.NamedTemporaryFile(suffix=".wav", delete=False); f.write(data); f.close()
     try:
         free = await asyncio.to_thread(cup.sh, "/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i 0")

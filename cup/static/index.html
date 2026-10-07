@@ -723,7 +723,7 @@ $("c-mic").onclick = async () => {
   $("c-est").textContent = "распознаю речь…"; $("c-mic").disabled = true;
   const r = await j("/api/voice/stt", {method: "POST", body: toWav(MIC.bufs, rate)});
   $("c-mic").disabled = false;
-  if(r && r.text){ const t = $("c-text"); t.value += (t.value ? " " : "") + r.text; t.focus(); $("c-est").textContent = `распознано за ${r.sec} с (${r.gpu ? "видеокарта" : "процессор — видеокарта занята моделью"})`; }
+  if(r && r.text){ const t = $("c-text"); t.value += (t.value ? " " : "") + r.text; t.focus(); $("c-est").textContent = `распознано за ${r.sec} с (${r.gpu === "GTX 960" ? "GTX 960" : r.gpu ? "TITAN X" : "процессор — видеокарты заняты"})`; }
   else $("c-est").textContent = (r && r.error) || "речь не распознана";
 };
 
