@@ -631,6 +631,22 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
     publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
 
 
+async def upstream_ready(wait_s=60):
+    """07.10: llama-swap отвечает? Нет — ждём до wait_s (старт ЦУП: Диспетчер уже принимает запросы, а llama-swap ещё поднимается —
+    первое сообщение в чат получало «модели недоступны (All connection attempts failed)»)"""
+    t_end = time.time() + wait_s
+    while True:
+        try:
+            r = await CLIENT.get(UP + "/health", timeout=3)
+            if r.status_code < 500:
+                return True
+        except Exception:
+            pass
+        if time.time() >= t_end:
+            return False
+        await asyncio.sleep(2)
+
+
 async def running_model(state="ready"):
     try:
         r = await CLIENT.get(UP + "/running", timeout=3)
@@ -2061,6 +2077,8 @@ async def proxy(full: str, request: Request):
     if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"] and GUARD.current not in (None, model) and sum(GUARD.active.values()):
         # 07.10: в карточке ЦУП видно, ЧЕГО ждёт запрос: «omni-q4 — очередь: занята omni-q4x2»
         LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
+    if not await upstream_ready(_gcfg.get("upstream_wait_s", 60)):
+        return stop("СТОП: модели недоступны — llama-swap не отвечает минуту. Проверь стек (ЦУП → Состояние).", "llama-swap не отвечает")
     try:
         alt = SIBLING.get(model)
         # переход на двойную ради параллельности — НЕ подменяем на занятую одинарную (иначе переход не случался никогда: два агента

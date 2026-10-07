@@ -259,7 +259,12 @@ async def ask_model(cid, model, messages, max_tokens=600):
         raise RuntimeError((j.get("error") or {}).get("message") if isinstance(j.get("error"), dict) else str(j)[:300])
     import re
     t = (j["choices"][0].get("message") or {}).get("content") or ""
-    return re.sub(r"<think>.*?</think>", "", t, flags=re.S).strip()
+    t = re.sub(r"<think>.*?</think>", "", t, flags=re.S).strip()
+    # 07.10: Диспетчер отвечает агентам «СТОП: …» с кодом 200 (чтобы не повторяли в цикле) — для служебного запроса это ОШИБКА:
+    # автоназвание разговора стало «СТОП: модели недоступны (All connection attempts failed)» (старт ЦУП, llama-swap ещё не поднялся)
+    if t.startswith("СТОП:"):
+        raise RuntimeError(t[:300])
+    return t
 
 
 async def service_model(chat_model):
@@ -357,6 +362,9 @@ async def chat(sid: str, request: Request):
 TTS = "http://127.0.0.1:5100"
 WHISPER = "/home/phoenix/engines/whisper.cpp/build/bin/whisper-cli"
 WHISPER_M = "/mnt/models/audio/whisper/ggml-large-v3-turbo-q8_0.bin"
+# 07.10: видеокарта занята моделью агента — на CPU (FX-8320) large-v3-turbo распознавал 7-секундную фразу 43 с; small q8 — 10 с,
+# тот же текст (замер на одной записи). На GPU — по-прежнему large-v3-turbo
+WHISPER_CPU = "/mnt/models/audio/whisper/ggml-small-q8_0.bin"
 
 
 async def tts_up():
@@ -403,7 +411,8 @@ async def voice_stt(request: Request):
     try:
         free = await asyncio.to_thread(cup.sh, "/usr/lib/wsl/lib/nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i 0")
         gpu = free.strip().isdigit() and int(free) >= 2000
-        cmd = f". /etc/profile.d/cuda.sh; export CUDA_VISIBLE_DEVICES=0; {WHISPER} -m {WHISPER_M} -l ru -nt -np -t 6 {'' if gpu else '-ng'} -f {f.name}"
+        wm = WHISPER_M if gpu or not os.path.exists(WHISPER_CPU) else WHISPER_CPU
+        cmd = f". /etc/profile.d/cuda.sh; export CUDA_VISIBLE_DEVICES=0; {WHISPER} -m {wm} -l ru -nt -np -t 6 {'' if gpu else '-ng'} -f {f.name}"
         t0 = time.time()
         p = await asyncio.to_thread(subprocess.run, ["bash", "-c", cmd], capture_output=True, text=True, timeout=300)
         text = " ".join(x.strip() for x in p.stdout.splitlines() if x.strip())
