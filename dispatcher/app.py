@@ -366,6 +366,9 @@ def load_state():
         if fresh(s):
             SESS.s[s] = dict(dict(turn=0, last_user=None, n_msgs=0, last_body=None, last_body_ts=0, requests=0), **st)
     ALIAS.update({a: s for a, s in (d.get("alias") or {}).items() if fresh(s)})
+    # 07.10: размер контекста и модель последнего запроса сессий — для решений x2/«не выгонять» сразу после перезапуска
+    LAST_EST.update({s: v for s, v in (d.get("last_est") or {}).items() if fresh(s)})
+    LAST_MODEL.update({s: v for s, v in (d.get("last_model") or {}).items() if fresh(s)})
 
 
 SESS_KEEP = ("turn", "last_user", "n_msgs", "n_msgs_turn0", "requests", "agent", "how", "parent")
@@ -375,7 +378,8 @@ def save_state():
     try:
         with SESS.lock:
             sess = {s: {k: v[k] for k in SESS_KEEP if k in v} for s, v in SESS.s.items() if s in SEEN}
-        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess, "alias": ALIAS}, ensure_ascii=False, default=str)
+        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess, "alias": ALIAS,
+                          "last_est": LAST_EST, "last_model": LAST_MODEL}, ensure_ascii=False, default=str)
         if txt != _STATE_LAST[0]:
             open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
             _STATE_LAST[0] = txt
@@ -393,6 +397,7 @@ async def state_loop():
 async def lifespan(_app):
     if not TEST:
         load_state()
+        GUARD.current = await running_model() or await running_model("starting")   # 07.10: очередь знает загруженную модель сразу
     tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop()),
                              asyncio.create_task(state_loop())]   # в тестах память — /admin/_fake_mem
     yield
@@ -715,7 +720,7 @@ def sibling_choice(model, running, est, session):
         # двойной — переходим на двойную (одна перезагрузка, дальше у каждого свой слот и кэш)
         w = CFG["route"].get("parallel_window_s", 300)
         mine = ADDR.get(session)
-        others = [LAST_EST.get(s, 0) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine)
+        others = [LAST_EST.get(s, 10**9) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine)
                   and (s in LIVE or time.time() - t <= min(w, 120))]
         if others and fits(sib, est) and all(fits(sib, n) for n in others):
             return sib, f"параллельно ещё {len(others)}: двойной {sib} — у каждого свой слот и кэш (перезагрузка один раз)"
@@ -727,7 +732,7 @@ def sibling_choice(model, running, est, session):
     # загружена одинарная, просили двойную: переходим, только если параллельная работа и всем хватает слота двойной
     w = CFG["route"].get("parallel_window_s", 300)
     mine = ADDR.get(session)
-    others = [LAST_EST.get(s, 0) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= w]
+    others = [LAST_EST.get(s, 10**9) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= w]
     if others and fits(model, est) and all(fits(model, n) for n in others):
         return model, None
     return (running, f"брат {running} уже загружен — без перезагрузки" + ("" if others else " (параллельной работы нет)")) if fits(running, est) else (model, None)

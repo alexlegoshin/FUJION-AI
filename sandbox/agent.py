@@ -172,7 +172,20 @@ def apply_slim(agent, cfgdir, level="slim"):
 
 def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     env = {"HOME": HOME, "PATH": f"{HOME}/.local/bin:{HOME}/.bun/bin:/usr/local/bin:/usr/bin:/bin", "TERM": os.environ.get("TERM", "xterm-256color"),
-           "LANG": "C.UTF-8", "COLORTERM": os.environ.get("COLORTERM", "truecolor")}
+           "LANG": "C.UTF-8", "COLORTERM": os.environ.get("COLORTERM", "truecolor"),
+           # 07.10: prime по умолчанию шлёт «агрегированную аналитику» наружу (PRIME_AGENT_TELEMETRY), DO_NOT_TRACK — общий стандарт отказа
+           "DO_NOT_TRACK": "1", "PRIME_AGENT_TELEMETRY": "0"}
+    if agent == "prime":
+        # 07.10: первый запуск prime спрашивает «Share agent traces with Prime Intellect?» — по умолчанию выбрано «Share»
+        # (один Enter — и переписка с агентом уходит наружу). Отказ записываем заранее; включить — только руками (/traces)
+        sp = f"{HOME}/.prime/agent/settings.json"
+        try:
+            s = json.load(open(sp)) if os.path.exists(sp) else {}
+            if "agentTraces" not in s:
+                s["agentTraces"] = {"enabled": False}
+                json.dump(s, open(sp, "w"), indent=2)
+        except Exception:
+            pass
     over = []
     env.update(extra_env or {})
     if agent == "opencode":

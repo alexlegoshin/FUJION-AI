@@ -741,7 +741,8 @@ async def agent_say(rid: str, request: Request):
             subprocess.run(TMUX + ["load-buffer", "-b", f"say-{t}", "-"], input=text.encode(), timeout=5)
             subprocess.run(TMUX + ["paste-buffer", "-p", "-d", "-b", f"say-{t}", "-t", f"={t}:"], timeout=5)
         if enter:
-            time.sleep(0.4)          # TUI агента (opencode) разбирает вставку асинхронно — Enter сразу мог бы прийти раньше текста
+            # TUI агента разбирает вставку асинхронно — Enter сразу мог бы прийти раньше текста (07.10: prime терял Enter при 0.4 с)
+            time.sleep(1.0)
             subprocess.run(TMUX + ["send-keys", "-t", f"={t}:", "Enter"], timeout=5)
     await asyncio.to_thread(go)
     return {"ok": True, "rid": t}
