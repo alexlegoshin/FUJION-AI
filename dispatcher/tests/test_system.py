@@ -457,6 +457,19 @@ class Live(unittest.TestCase):
         self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "gen")
         httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:sv1", "clear": True})
 
+    def test_chat_does_not_evict_agent_model(self):
+        """07.10: чат ЦУП на «авто», пока агент работает на gen, отвечает gen — не выгоняет модель из-под агента"""
+        import threading, time
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:ck1", "model": "gen"})
+        w = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/ck1/v1/chat/completions", headers={"x-fake-delay": "3"}, timeout=30,
+                             json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "работаю на gen"}]}))
+        w.start(); time.sleep(1.0)
+        n0 = n_events()
+        httpx.post(f"{T1.U}/a/cup/ck2/v1/chat/completions", timeout=30, json={"model": "auto", "messages": [{"role": "user", "content": "вопрос в чат"}]})
+        w.join()
+        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "gen")
+        httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:ck1", "clear": True})
+
     def test_preload_does_not_evict_working_model(self):
         """07.10 (живой прогон opencode + hermes): запуск второго агента не предзагружает свою модель поверх той, на которой другой
         агент только что работал (раньше omni-q4x2 выгнала omni-q4 между запросами opencode — кэш потерян, лишние перезагрузки)"""

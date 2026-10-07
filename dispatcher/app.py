@@ -768,6 +768,22 @@ def no_evict_choice(model, running, est, session):
     return running, f"параллельно с {other[0].split(':')[0]}: без перезагрузки — {running} с рассуждением вместо {model}"
 
 
+def chat_keep_choice(model, running, est, session):
+    """07.10 (живой прогон): чат ЦУП на «авто», пока агент работает на gen, выбирал omni-q4 — выгонял gen из-под агента (агенту потом
+    ~2.5 мин загрузки + перечитывание контекста на каждое твоё сообщение в чат). Теперь: чат без ручной эскалации (ступень 0) и на
+    загруженной модели прямо сейчас работает АГЕНТ — чат отвечает ею, без перезагрузки. -> (модель, пояснение | None)"""
+    if not running or model == running or not PROFILES.get(running, {}).get("agents", True) or PROFILES.get(running, {}).get("night"):
+        return model, None
+    if ESC.st.get(session, {}).get("rung", 0) > 0:
+        return model, None                                    # человек поднял ступень кнопкой — как просил
+    if PROFILES.get(running, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) < est:
+        return model, None
+    busy = [s for s, v in LIVE.items() if s != session and v.get("model") == running and not s.startswith("cup:")]
+    if not busy:
+        return model, None
+    return running, f"чат: агент работает на {running} — отвечает она, без перезагрузки"
+
+
 def choose_base(need, parallel):
     """база по контексту: двойные профили — если работают параллельно и слот вмещает; порядок — route.start_order
     (01.10 вечер: старт с Q4, Q6 — ступень эскалации; было Q6 → Q4)"""
@@ -1984,6 +2000,10 @@ async def proxy(full: str, request: Request):
         if why3:
             model, rule = m3, rule + " · " + why3
             body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=True)
+    if client == "agent" and agent == "cup" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")):
+        m4, why4 = chat_keep_choice(model, running or await running_model("starting"), est, rec.get("session"))
+        if why4:
+            model, rule = m4, rule + " · " + why4
     if rec.get("session"):
         LAST_MODEL[rec["session"]] = model
     if model != running and POL["guard"]:

@@ -244,6 +244,7 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
             <button class="ghost" id="c-mic" title="Голосовой ввод: нажми — говори — нажми ещё раз">Голос</button>
             <select id="c-tts" title="Озвучка ответов"><option value="off">озвучка: выкл</option><option value="after">озвучка: после ответа</option><option value="live">озвучка: по ходу</option></select>
             <select id="c-voice" title="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
+            <button class="ghost" id="c-saystop" hidden title="Остановить озвучку (до конца этого ответа)">■ стоп</button>
             <button class="ghost" id="c-compact" title="Сжать раннюю историю в краткое содержание — разговор можно продолжать долго. Полный текст сохраняется, модель находит в нём детали поиском. Сжимается и само, когда история подходит к окну модели">Сжать</button>
             <button id="c-send">Отправить</button>
           </div>
@@ -581,7 +582,8 @@ $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTime
 ["c-mdl", "c-files"].forEach(id => $(id).addEventListener("change", () => estimate(false)));
 $("c-text").addEventListener("keydown", e => { if(e.key === "Enter" && e.ctrlKey) send(); });
 $("c-send").onclick = send;
-const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta, tools, model, covers, ts}) => ({role, content, reasoning, meta, tools, model, covers, ts}))});
+// 07.10: сохраняем ТОТ разговор, куда пришёл ответ (раньше — текущий: переключился посреди ответа — ответ терялся)
+const saveConv = (cv = C) => post(`/api/chats/${cv.id}`, {messages: cv.msgs.map(({role, content, reasoning, meta, tools, model, covers, ts}) => ({role, content, reasoning, meta, tools, model, covers, ts}))});
 // что уходит модели (07.10): после сжатия — сводка (system) + сообщения после неё; полный текст модель ищет инструментами
 function payload(exclude){
   const k = C.msgs.map(m => m.role).lastIndexOf("summary"), out = [];
@@ -602,7 +604,7 @@ async function compactNow(auto){
 $("c-compact").onclick = async () => { if(C.busy) return; C.busy = true; try{ await compactNow(false); } finally{ C.busy = false; } };
 async function send(){
   const text = $("c-text").value.trim(); if(!text || C.busy) return;
-  const model = $("c-mdl").value;
+  const model = $("c-mdl").value, myC = C;          // 07.10: разговор этого сообщения — ответ, озвучка, сохранение идут в него
   C.busy = true; $("c-send").disabled = true; $("c-text").value = ""; SAY.reset();
   // автосжатие (07.10): история + новое сообщение > ~60 % окна модели — сначала сжать (≈3.3 символа на токен)
   const chars = payload().messages.reduce((s, m) => s + (m.content || "").length, 0) + text.length;
@@ -630,15 +632,17 @@ async function send(){
         }catch(_){}
       }
       a.meta = `${mname || "…"} · ${((Date.now() - t0)/1000).toFixed(0)} с`;
-      if($("c-tts").value === "live") SAY.feed(a.content, false);
-      renderConv();
+      if($("c-tts").value === "live" && C === myC) SAY.feed(a.content, false, a);
+      if(C === myC) renderConv();
     }
   }catch(e){ a.content += `\n[ошибка связи: ${e}]`; }
-  a.done = true; C.busy = false; $("c-send").disabled = false;
-  if($("c-tts").value === "live") SAY.feed(a.content, true); else if($("c-tts").value === "after") SAY.say(a.content);
-  renderConv(); await saveConv(); chatsList();
+  a.done = true; myC.busy = false; $("c-send").disabled = false;
+  // озвучка — только если ты всё ещё в этом разговоре и не останавливал её (раньше звучал ответ покинутого разговора)
+  if(C === myC && !a.mute){ if($("c-tts").value === "live") SAY.feed(a.content, true, a); else if($("c-tts").value === "after") SAY.say(a.content, a); }
+  if(C === myC) renderConv();
+  await saveConv(myC); chatsList();
   // автоназвание (07.10): после первого ответа загруженная модель придумывает имя по первому сообщению; переименовать/удалить — в списке
-  if(!C.titled && C.msgs.filter(m => m.role === "user").length === 1){ C.titled = true; const cid = C.id;
+  if(!myC.titled && myC.msgs.filter(m => m.role === "user").length === 1){ myC.titled = true; const cid = myC.id;
     post(`/api/chats/${cid}/autotitle`, {model}).then(r => { if(r && r.ok && !r.skipped) chatsList(); }); }
 }
 // ---- файлы: перетащил в чат -> папка Offline (E:\Documents\Agents\Offline), модель читает их оттуда
@@ -657,13 +661,21 @@ chatBox.addEventListener("drop", async e => {
   $("c-files").checked = true; store.set("c-files", "1"); offCount();
 });
 // ---- озвучка (Piper): после ответа — целиком, по ходу — законченными предложениями; ▶ у ответа — озвучить/остановить
-const SAY = {q: [], playing: false, pos: 0, audio: null, gen: 0,
+// 07.10 (Алексей: «нет кнопки остановки; переключишь — озвучка прерывается и потом начинается заново»): reset() обнулял позицию,
+// а поток ответа продолжал кормить озвучку — она начинала ответ С НАЧАЛА; в «после ответа» звучал ответ уже покинутого разговора.
+// Теперь озвучка привязана к ответу (SAY.msg): стоп / смена разговора глушат ЭТОТ ответ до конца (msg.mute), кнопка «■ стоп» — пока звучит
+const SAY = {q: [], playing: false, pos: 0, audio: null, gen: 0, msg: null,
   clean: t => t.replace(/```[\s\S]*?```/g, " (фрагмент кода) ").replace(/`([^`]*)`/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
                .replace(/https?:\/\/\S+/g, " (ссылка) ").replace(/[*_#>|~]/g, "").replace(/\s+/g, " ").trim(),
-  reset(){ this.gen++; this.q = []; this.pos = 0; if(this.audio){ this.audio.pause(); this.audio = null; } this.playing = false; },
+  show(){ $("c-saystop").hidden = !this.playing; },
+  reset(){ this.gen++; this.q = []; this.pos = 0; if(this.msg) this.msg.mute = true; this.msg = null;
+           if(this.audio){ const a = this.audio; this.audio = null; a.pause(); if(a._res) a._res(); } this.playing = false; this.show(); },
+  allowed(m){ return m && !m.mute && (!this.msg || this.msg === m); },
   chunks(t){ const out = []; let cur = ""; for(const s of t.split(/(?<=[.!?…])\s+/)){ if((cur + " " + s).length > 400 && cur){ out.push(cur); cur = s; } else cur = cur ? cur + " " + s : s; } if(cur) out.push(cur); return out; },
-  say(text){ this.reset(); this.chunks(this.clean(text)).forEach(c => this.enqueue(c)); },
-  feed(text, final){                           // по ходу: только законченные предложения, незакрытый ``` — ждём
+  say(text, m){ this.reset(); if(m) m.mute = false; this.msg = m || null; this.chunks(this.clean(text)).forEach(c => this.enqueue(c)); },
+  feed(text, final, m){                        // по ходу: только законченные предложения, незакрытый ``` — ждём
+    if(!this.allowed(m)) return;
+    this.msg = m;
     let rest = text.slice(this.pos);
     if((rest.match(/```/g) || []).length % 2 && !final) return;
     let cut = final ? rest.length : 0;
@@ -675,13 +687,14 @@ const SAY = {q: [], playing: false, pos: 0, audio: null, gen: 0,
   enqueue(t){ if(!t) return; const g = this.gen;
     this.q.push(fetch(`/api/voice/tts?voice=${encodeURIComponent($("c-voice").value)}`, {method: "POST", body: t}).then(r => r.ok ? r.blob() : null).catch(() => null));
     this.pump(g); },
-  async pump(g){ if(this.playing) return; this.playing = true;
+  async pump(g){ if(this.playing) return; this.playing = true; this.show();
     while(this.q.length && g === this.gen){ const b = await this.q.shift(); if(!b || g !== this.gen) continue;
-      await new Promise(res => { this.audio = new Audio(URL.createObjectURL(b)); this.audio.onended = res; this.audio.onerror = res; this.audio.play().catch(res); }); }
-    if(g === this.gen) this.playing = false; }
+      await new Promise(res => { const a = new Audio(URL.createObjectURL(b)); a._res = res; this.audio = a; a.onended = res; a.onerror = res; a.play().catch(res); }); }
+    if(g === this.gen){ this.playing = false; this.show(); } }
 };
+$("c-saystop").onclick = () => SAY.reset();
 document.addEventListener("click", e => { const b = e.target.closest("[data-say]"); if(!b) return;
-  if(SAY.playing){ SAY.reset(); return; } SAY.say(C.msgs[+b.dataset.say].content); });
+  if(SAY.playing){ SAY.reset(); return; } const m = C.msgs[+b.dataset.say]; SAY.say(m.content, m); });
 // ---- голосовой ввод: запись WAV 16 кГц прямо на странице -> whisper.cpp (large-v3-turbo) -> текст в поле
 const MIC = {rec: false};
 function toWav(chunks, rate){
