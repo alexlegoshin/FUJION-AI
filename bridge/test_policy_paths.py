@@ -24,6 +24,18 @@ class PolicyPaths(unittest.TestCase):
                   'robocopy src dst /mir', "pip install --user requests"]:
             self.assertEqual(self.r(c), "ask", c)
 
+    def test_shared_env_install_asks_project_env_does_not(self):
+        """07.10: pip/conda в base — спросить; в окружение проекта — без вопроса"""
+        for c in ["cd E:\\Documents\\Agents\\proj && C:\\anaconda3\\python.exe -m pip install fastapi uvicorn --quiet",
+                  "pip install requests", "C:\\anaconda3\\Scripts\\conda.exe install -y numpy", "conda install -n base flask",
+                  "npm install -g typescript", "conda run -n base pip install x"]:
+            self.assertEqual(self.r(c), "ask", c)
+        for c in ["C:\\anaconda3\\envs\\tutorscope\\python.exe -m pip install -r requirements.txt",
+                  "C:\\anaconda3\\Scripts\\conda.exe create -y -n tutorscope --override-channels -c https://repo.anaconda.com/pkgs/main python=3.12",
+                  "conda install -n tutorscope -y fastapi", "conda run -n tutorscope pip install fastapi",
+                  "E:\\Documents\\Agents\\proj\\.venv\\Scripts\\pip.exe install x", "npm install", "npm install express"]:
+            self.assertEqual(self.r(c), "allow", c)
+
     def test_deny_unchanged(self):
         for c in ["reg add HKCU\\Software\\X /v a /d 1", 'del "C:\\Windows\\System32\\x.dll"', "shutdown /s /t 0", "netsh advfirewall set allprofiles state off"]:
             self.assertEqual(self.r(c), "deny", c)

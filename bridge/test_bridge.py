@@ -15,13 +15,24 @@ class Bridge(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp()
         cls.settings = os.path.join(cls.tmp, "settings.json")
         json.dump({"perms": "normal"}, open(cls.settings, "w"))
-        env = dict(os.environ, BRIDGE_FAKE_EXEC="1", BRIDGE_PORT=str(P), BRIDGE_DB=os.path.join(cls.tmp, "b.db"), BRIDGE_SETTINGS=cls.settings)
-        cls.p = subprocess.Popen([PY, os.path.join(H, "server.py")], env=env)
+        cls.env = dict(os.environ, BRIDGE_FAKE_EXEC="1", BRIDGE_PORT=str(P), BRIDGE_DB=os.path.join(cls.tmp, "b.db"), BRIDGE_SETTINGS=cls.settings)
+        cls.start()
+
+    @classmethod
+    def start(cls):
+        cls.p = subprocess.Popen([PY, os.path.join(H, "server.py")], env=cls.env)
         for _ in range(100):
             try:
                 httpx.get(U + "/pending", timeout=1); break
             except Exception:
                 time.sleep(0.1)
+
+    def test_jobs_survive_bridge_restart(self):
+        """07.10: реестр задач переживает перезапуск моста (иначе агент терял свой сервер: «нет задачи», процесс — сирота)"""
+        r = self.req("job_start", "serve.bat"); self.decide_soon("allow")
+        job = httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()["job"]
+        self.p.terminate(); self.p.wait(); self.start()
+        self.assertTrue(httpx.get(U + f"/job/{job}").json()["running"])
 
     @classmethod
     def tearDownClass(cls):

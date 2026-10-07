@@ -759,7 +759,7 @@ async function launches(){
   $("a-list").innerHTML = L.map(x => {
     const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
     const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
-        ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err ? `<span class="pill" title="${esc(st.triage_err)}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
+        ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err != null ? `<span class="pill" title="${esc(st.triage_err || "ошибка оценки")}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
       <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(st.id, st.user_score)}${cxBox(st.id, st.user_complexity)}<button class="ghost" data-steps="${x.rid}">Все шаги</button></div>` : "";
     const rungSel = manual && v && lad.length && !pin ? `<label class="row" style="font-size:.84rem">ступень (вручную)
@@ -771,9 +771,14 @@ async function launches(){
       `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">ступень ${v.rung}/${lad.length - 1}: ${esc(rungLabel(cur))}</span>`;
     const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
     const n = (x.chain || []).length;
+    // 07.10: идущий сейчас запрос (Диспетчер /admin/ladder → now): фаза, модель, прогресс слота, сколько длится
+    const w = v && v.now, kk = t => t >= 1000 ? (t / 1000).toFixed(1) + "K" : String(t), mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    const nowHtml = w ? `<div class="prev" title="запрос агента к модели, идёт прямо сейчас">● сейчас${w.sub ? " (подагент)" : ""}: ${esc(w.model || "модель выбирается")} — ${esc(w.phase)}${
+        w.phase === "читает контекст" && w.prompt_total ? ` ${kk(w.prompt_done)} из ${kk(w.prompt_total)} (${Math.round(100 * w.prompt_done / w.prompt_total)} %)` : ""}${
+        w.phase === "пишет ответ" ? ` · ${w.decoded || 0} ток.` : ""} · ${mmss(w.age_s || 0)}</div>` : "";
     return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}
-        <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
-      ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}
+        <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${w ? " · работает сейчас" : v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
+      ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}${nowHtml}
       ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
       ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
@@ -1103,7 +1108,7 @@ async function stepsAdmin(){
     `<tr data-sx="${s.id}"><td><input type="checkbox" data-sxc="${s.id}"></td><td class="mono">${s.id}</td>
       <td class="mono">${s.ts_start ? new Date(s.ts_start * 1000).toLocaleString("ru-RU", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : ""}</td>
       <td>${esc(s.kind === "consult" ? "консультант" : s.agent || "")} <span class="faint mono">${esc((s.session || "").split(":").pop().slice(0, 12))} · ход ${s.turn ?? "?"}</span></td>
-      <td class="q" title="${esc(s.user_preview || "")}">${esc((s.user_preview || "").slice(0, 120))}</td>
+      <td class="q"><input data-sxq="${s.id}" style="width:22em" title="${esc(s.user_preview || "")}" value="${esc(s.user_preview || "")}"></td>
       <td>${sel(s.id, s.user_score)}</td><td><input type="number" min="0" max="10" style="width:4em" data-sxx="${s.id}" value="${s.user_complexity ?? ""}"></td>
       <td><input data-sxn="${s.id}" style="width:14em" value="${esc(s.user_note || "")}"></td>
       <td style="white-space:nowrap"><button class="ghost" data-sxsave="${s.id}">Сохранить</button> <button class="ghost del" data-sxdel="${s.id}">Удалить</button></td></tr>`).join("")
@@ -1117,7 +1122,9 @@ $("sx-table").addEventListener("click", async e => {
   const sv = e.target.closest("[data-sxsave]"), dl = e.target.closest("[data-sxdel]");
   if(sv){ const id = +sv.dataset.sxsave, row = sv.closest("tr");
     const sc = row.querySelector("[data-sxs]").value, cx = row.querySelector("[data-sxx]").value;
-    const r = await post("/api/d/steps/edit", {id, fields: {user_score: sc === "" ? null : +sc, user_complexity: cx === "" ? null : +cx, user_note: row.querySelector("[data-sxn]").value || null}});
+    const q = row.querySelector("[data-sxq]"), f = {user_score: sc === "" ? null : +sc, user_complexity: cx === "" ? null : +cx, user_note: row.querySelector("[data-sxn]").value || null};
+    if(q.value.trim() && q.value !== q.title) f.user_preview = q.value.trim();     // 07.10: текст задачи — только если поменяли
+    const r = await post("/api/d/steps/edit", {id, fields: f});
     toast(r && r.ok ? `Шаг ${id} сохранён` : (r && r.error) || "не вышло"); return; }
   if(dl){ if(!dl.dataset.sure){ dl.dataset.sure = 1; dl.textContent = "точно?"; setTimeout(() => { if(dl.isConnected){ delete dl.dataset.sure; dl.textContent = "Удалить"; } }, 4000); return; }
     const r = await post("/api/d/steps/delete", {id: +dl.dataset.sxdel}); toast(r && r.ok ? "Шаг в корзине" : (r && r.error) || "не вышло"); stepsAdmin(); }

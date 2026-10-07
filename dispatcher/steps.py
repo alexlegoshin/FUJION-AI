@@ -100,7 +100,9 @@ async def triage(client, up, model, user, prev_user=None, project=None, timeout=
                 j[a] = None
         return j, round((time.monotonic() - t0) * 1000), None
     except Exception as e:
-        return None, round((time.monotonic() - t0) * 1000), str(e)[:200]
+        # 07.10: у таймаута httpx str(e) пустой — в шаг писалось triage_err="", и ЦУП вечно показывал «оценивает…»
+        msg = f"таймаут {timeout} с" if "Timeout" in type(e).__name__ else (str(e) or type(e).__name__)
+        return None, round((time.monotonic() - t0) * 1000), msg[:200]
 
 
 # ---------------------------------------------------------------- таблица
@@ -263,7 +265,8 @@ class Steps:
             return [dict(zip(["id"] + COLS, r)) for r in cur.fetchall()]
 
     # ---------------- ручная правка (07.10, ЦУП → Управление → «Шаги»): при багах учёта — поправить руками, а не скриптом по базе
-    EDITABLE = ("user_score", "user_complexity", "user_note", "types", "complexity", "triage_note")
+    # user_preview (07.10): текст задачи шага — бывает служебной строкой агента, если Диспетчер ошибся с ходом (opencode «!команда»)
+    EDITABLE = ("user_score", "user_complexity", "user_note", "types", "complexity", "triage_note", "user_preview")
 
     def _trash(self, row, why):
         """удалённые/слитые строки не пропадают: таблица agent_steps_trash (id, когда, почему, строка JSON) — «навсегда ничего не удалять»"""

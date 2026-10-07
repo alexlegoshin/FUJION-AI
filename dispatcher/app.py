@@ -50,6 +50,8 @@ class Journal:
             self.db.execute(f"INSERT INTO requests ({', '.join(self.COLS)}) VALUES ({', '.join('?' * len(self.COLS))})",
                             [rec.get(c) for c in self.COLS])
             self.db.commit()
+        if rec.get("_live") and LIVE.get(rec.get("session"), {}).get("rq") == rec["_live"]:
+            LIVE.pop(rec["session"], None)                 # запрос закончен — «сейчас: …» в ЦУП гаснет
         try:
             if rec.get("step_id"):
                 STEPS.absorb(rec["step_id"], rec)          # телеметрия шага агента
@@ -179,7 +181,11 @@ def end_once(key, pin):
                 PINS.pop(k, None)
     if snap and sess:
         snap = dict(snap)
-        snap["floor"] = (snap.get("rung", 0), time.time())
+        # 07.10: память провала, СБРОШЕННУЮ оценкой «Нормально» и выше на этом шаге (floor = (0, 0)), не возвращаем
+        if (snap.get("floor") or (0, 0))[1]:
+            snap["floor"] = (snap.get("rung", 0), time.time())
+        else:
+            snap["floor"] = (0, 0)
         ESC.st[sess] = snap
     save_pins(); publish("pin", {"session": key, "pin": PINS.get(key)})
 
@@ -351,11 +357,22 @@ def load_state():
     ADDR.update({s: a for s, a in (d.get("addr") or {}).items() if fresh(s)})
     SEEN.update({s: t for s, t in seen.items() if t >= old})
     STEP_OF.update({s: i for s, i in (d.get("step_of") or {}).items() if fresh(s)})
+    # 07.10 (живой прогон TutorScope): номер хода и отпечаток последнего сообщения человека тоже переживают перезапуск. Без них первый
+    # запрос после перезапуска всегда был «ход 1»: новое сообщение человека не открывало шаг (у старого шага тоже ход 1) — работа
+    # по новой задаче копилась в старом, уже оценённом шаге; а запрос без нового сообщения мог открыть лишний шаг
+    for s, st in (d.get("sess") or {}).items():
+        if fresh(s):
+            SESS.s[s] = dict(dict(turn=0, last_user=None, n_msgs=0, last_body=None, last_body_ts=0, requests=0), **st)
+
+
+SESS_KEEP = ("turn", "last_user", "n_msgs", "n_msgs_turn0", "requests", "agent", "how", "parent")
 
 
 def save_state():
     try:
-        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF}, ensure_ascii=False, default=str)
+        with SESS.lock:
+            sess = {s: {k: v[k] for k in SESS_KEEP if k in v} for s, v in SESS.s.items() if s in SEEN}
+        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess}, ensure_ascii=False, default=str)
         if txt != _STATE_LAST[0]:
             open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
             _STATE_LAST[0] = txt
@@ -550,7 +567,12 @@ async def step_prelude(step_id, model, user, prev, project):
                      ctx_score=ST.ctx_score((s.get("ctx_request") or 0) + scan["tokens"]))
     if not (CFG.get("steps") or {}).get("triage", True):
         return
-    j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, (CFG.get("steps") or {}).get("triage_timeout_s", 120))
+    to = (CFG.get("steps") or {}).get("triage_timeout_s", 120)
+    if model != await running_model():
+        # 07.10: модель оценки ещё не загружена (разовая фиксация gen выгрузила Q6, gen грузится ~2.5 мин) — 120 с не хватало:
+        # оценка падала по таймауту, хотя ничего не сломалось. Загрузка в таймаут не входит
+        to += (CFG.get("steps") or {}).get("triage_load_s", 300)
+    j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, to)
     STEPS.set_triage(step_id, j, model, ms, err)
     STEPS.update(step_id, ts_start=time.time())       # время шага — без оценки (она отдельно: triage_ms)
     publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
@@ -627,6 +649,9 @@ async def route(model_req, est, client, service=None, session=None):
 HINTS = {}                       # "агент:id адреса" -> {"model", "ts", "need"} — выбор estimate для сессии, маршрут auto берёт его
 ADDR = {}                        # сессия -> "агент:id адреса запуска" (ЦУП связывает свой запуск с сессией агента)
 SEEN = {}                        # сессия -> время последнего запроса агента (для «работают параллельно»)
+# 07.10: сессия -> идущий СЕЙЧАС запрос агента {rq, since, model, phase: очередь | оценка задачи | запрос, est}. ЦУП показывал
+# «активен 5 мин назад», пока gen читал 30K контекста; теперь — «сейчас: gen читает контекст 27.7K из 29.8K · 2:40»
+LIVE = {}
 OVERHEAD = {"opencode": 4500, "hermes": 4900, "kimi": 7500, "prime": 1900, "claude": 3200, "cup": 600}   # промпт агента в core, замер 01.10
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", ".idea", ".mypy_cache"}
 MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".raw", ".cr2", ".nef", ".psd", ".ai", ".mp4", ".mov",
@@ -860,7 +885,42 @@ async def admin_ladder():
                   "pin": active_pin(s, ADDR.get(s)), "addr": ADDR.get(s), "seen": SEEN.get(s),
                   "step": dict({k: step[k] for k in STEP_BRIEF}, n=STEPS.ordinal(s, step["id"])) if step else None,
                   "parent": snap.get(s, {}).get("parent")}
+    await add_live(out, snap)
     return {"policy": POL["name"], "sessions": out, "global_pin": PINS.get("global"), "mode": SETTINGS["mode"], "perms": SETTINGS["perms"]}
+
+
+async def add_live(out, snap):
+    """07.10: «сейчас» для карточек ЦУП — идущий запрос сессии (или её подагента) + прогресс слота модели (llama-server /slots):
+    сколько контекста прочитано, сколько написано. Слот к сессии привязывается, только если у модели один запрос в работе."""
+    now = time.time()
+    for s in [k for k, v in LIVE.items() if now - v["since"] > 3600]:
+        LIVE.pop(s, None)                                  # запрос оборвался без записи в журнал — не держать вечно
+    running = await running_model() if LIVE else None
+    slots = []
+    if running and any(v.get("model") == running for v in LIVE.values()):
+        try:
+            slots = [x for x in (await CLIENT.get(f"{UP}/upstream/{running}/slots", timeout=2)).json() if x.get("is_processing")]
+        except Exception:
+            slots = []
+    by_model = {}
+    for v in LIVE.values():
+        by_model[v.get("model")] = by_model.get(v.get("model"), 0) + 1
+    for s, x in out.items():
+        cand = [(s, False)] + [(c, True) for c, st in snap.items() if st.get("parent") and f"{c.split(':')[0]}:{st['parent']}" == s]
+        k, child = next(((c, ch) for c, ch in cand if c in LIVE), (None, False))
+        if not k:
+            continue
+        v = dict(LIVE[k], sub=child, age_s=round(now - LIVE[k]["since"]))
+        v.pop("rq", None)
+        if v.get("model") and running and v["model"] != running:
+            v["phase"] = "загрузка модели"
+        elif v.get("phase") == "запрос" and v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1:
+            sl = slots[0]
+            tot, done = sl.get("n_prompt_tokens") or 0, sl.get("n_prompt_tokens_processed") or 0
+            dec = sum((t.get("n_decoded") or 0) for t in sl.get("next_token") or [])
+            v.update(prompt_total=tot, prompt_done=done, decoded=dec, cached=sl.get("n_prompt_tokens_cache") or 0)
+            v["phase"] = "пишет ответ" if dec or (tot and done >= tot) else "читает контекст"
+        x["now"] = v
 
 
 @app.post("/admin/forget")
@@ -1068,6 +1128,14 @@ async def admin_step_rate(request: Request):
     STEPS.rate(sid, score, cx, j.get("note"))
     effect = "записано"
     live = step["kind"] == "agent" and s and STEP_OF.get(s) == sid      # эскалация — только по текущему шагу
+    # 07.10 (живой прогон TutorScope): шаг шёл под РАЗОВОЙ фиксацией — после шага вернётся снимок лестницы (pin["esc"]), и эффект
+    # оценки, применённый к живому состоянию, пропадал: «Хорошо» → «память провала сброшена», а следующий шаг начинался со ступени 6.
+    # Теперь оценка применяется к снимку — к тому, что вернётся
+    once = next((p for p in PINS.values() if p.get("once") and p.get("sess") == s and p.get("turn") == step.get("turn") and p.get("esc")), None)
+    if once and score is not None:
+        live_st = ESC.st.get(s)
+        ESC.st[s] = json.loads(json.dumps(once["esc"], default=list))
+        ESC.st[s]["floor"] = tuple(ESC.st[s].get("floor") or (0, 0))
     if score is not None and live and SETTINGS["mode"] == "auto" and not POL["passive"] and POL["escalation"] and s in ESC.st:
         # 02.10 (Алексей): оценку шага можно менять — последняя и решает. Раньше эффект применялся поверх предыдущего (3 → 2 копило
         # подъёмы, 3 → 6 ступень не возвращало, повтор той же оценки поднимал снова): «первая оценка выбирала модель, дальше
@@ -1092,6 +1160,11 @@ async def admin_step_rate(request: Request):
         RATE_FX[sid] = {"snap": snap0, "after": ESC.state(s)["rung"], "turn": ESC.state(s).get("turn"), "score": score}
         while len(RATE_FX) > 200:
             RATE_FX.pop(next(iter(RATE_FX)))
+    if once and score is not None:
+        once["esc"] = json.loads(json.dumps(ESC.st[s], default=list))      # оценённый снимок вернётся после шага
+        if live_st is not None:
+            ESC.st[s] = live_st
+        save_pins()
     if score is not None:      # и в общую таблицу оценок (совместимость: good/ok/bad)
         JOURNAL.write_rating(dict(ts=time.time(), session=s, turn=step.get("turn"), verdict="bad" if score <= 3 else "ok" if score == 4 else "good",
                                   note=f"{score} {ST.SCORES[score]}" + (f": {j['note']}" if j.get("note") else ""), effect=effect, policy=POL["name"],
@@ -1559,6 +1632,8 @@ async def proxy(full: str, request: Request):
     if client == "agent" and agent != "cup" and not rec.get("service"):
         LAST_AGENT[0] = SEEN[rec["session"]] = time.time()
         LAST_EST[rec["session"]] = est
+        rec["_live"] = id(rec)
+        LIVE[rec["session"]] = {"rq": id(rec), "since": time.time(), "model": None, "phase": "очередь", "est": est}
     if client == "agent" and sid:
         ADDR[rec["session"]] = f"{agent}:{sid}"
     # ---- выбор estimate до загрузки (ЦУП / cup agent) — для auto, пока контекст сессии не перерос его
@@ -1750,6 +1825,8 @@ async def proxy(full: str, request: Request):
     except asyncio.TimeoutError:
         return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
     body["model"] = model
+    if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"]:
+        LIVE[rec["session"]].update(model=model, phase="оценка задачи" if pre else "запрос")
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
     if agent_turn and not rec.get("service"):
         save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
@@ -1773,6 +1850,8 @@ async def proxy(full: str, request: Request):
         nonlocal t0
         if pre:
             t0 = time.monotonic()
+            if LIVE.get(rec["session"], {}).get("rq") == rec.get("_live"):
+                LIVE[rec["session"]]["phase"] = "запрос"
 
     async def wait_pre():
         """оценка задачи — до запроса агента (очередь модели уже наша); кэш агента переживает её (--cache-ram)"""

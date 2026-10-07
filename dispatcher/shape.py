@@ -57,8 +57,47 @@ def _new_system(agent, level, old):
     return (old.rstrip() + "\n\n" + rule(agent)) if old.strip() else rule(agent)   # slim: родной + правило skills
 
 
+_WIN = []
+
+
+def windows_note():
+    if not _WIN:
+        _WIN.append(slim.windows())
+    return _WIN[0]
+
+
+def _full(body, anthropic):
+    """07.10 (живой прогон TutorScope): full — родной промпт и все инструменты, но заметка про Windows/conda (config/prompts/windows.md)
+    дописывается в конец системного промпта: без неё агент на ступени full ставил Python-пакеты в WSL и в conda base"""
+    note = windows_note()
+    if not note:
+        return body
+    b = json.loads(json.dumps(body))
+    if anthropic:
+        s = b.get("system")
+        if isinstance(s, str):
+            b["system"] = (s.rstrip() + "\n\n" + note) if s.strip() else note
+        elif isinstance(s, list):
+            b["system"] = s + [{"type": "text", "text": note}]
+        else:
+            b["system"] = note
+        return b
+    msgs = b.get("messages") or []
+    lead = 0
+    while lead < len(msgs) and msgs[lead].get("role") == "system":
+        lead += 1
+    if lead and isinstance(msgs[lead - 1].get("content"), str):
+        msgs[lead - 1] = dict(msgs[lead - 1], content=msgs[lead - 1]["content"].rstrip() + "\n\n" + note)
+    else:
+        msgs.insert(lead, {"role": "system", "content": note})
+    b["messages"] = msgs
+    return b
+
+
 def shape(body, agent, anthropic, level, keep=()):
     """level: core | slim | full. keep — имена инструментов, которые оставить всегда (escalate). -> новый body"""
+    if level == "full" and supported(agent):
+        return _full(body, anthropic)
     if level not in ("core", "slim") or not supported(agent):
         return body
     b = json.loads(json.dumps(body))

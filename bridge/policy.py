@@ -61,6 +61,22 @@ def _outside_writes(command, cwd_win):
     return None
 
 
+def _shared_env_install(c):
+    """07.10 (живой прогон TutorScope): установка пакетов в ОБЩЕЕ окружение — conda base / Python без окружения проекта / npm -g.
+    Агент сделал `C:\\anaconda3\\python.exe -m pip install fastapi …` в base, лайт-контроль пропустил (правило знало только --user).
+    В окружение проекта (…\\envs\\<имя>\\…, venv, conda -n/-p <не base>) — без вопроса. -> причина или None"""
+    if re.search(r"\bconda(?:\.exe|\.bat)?\s+(?:install|remove|uninstall|update|upgrade)\b", c, I):
+        m = re.search(r"(?:\s-n|--name)[\s=]+\"?([\w.\-]+)|(?:\s-p|--prefix)[\s=]+\S+", c, I)
+        if not m or (m.group(1) or "").lower() == "base":
+            return "conda: установка в base"
+    if re.search(r"\bpip3?(?:\.exe)?\s+install\b|-m\s+pip\s+install\b", c, I):
+        if not re.search(r"[\\/]envs[\\/]|[\\/]\.?venv[\\/]|\bconda(?:\.exe|\.bat)?\s+run\s+(?:-n|--name|-p|--prefix)\s+(?!base\b)", c, I):
+            return "pip: установка в общий Python (не в окружение проекта)"
+    if re.search(r"\bnpm(?:\.cmd)?\s+(?:install|i|uninstall|update)\b.*\s(?:-g|--global)\b", c, I):
+        return "npm: глобальная установка"
+    return None
+
+
 def _no_paths(c):
     """07.10: «ask»-правила смотрят на команды, а не на пути: имя папки (…\\scoop\\…, …\\rm\\…, …\\move\\…) — не команда.
     Пути (в кавычках и без, с \\ или /) заменяются заглушкой; ключи вида /y /s /mir остаются."""
@@ -76,6 +92,9 @@ def classify(command, kind="win_cmd", cwd_win=None):
     for rx, why in DENY:                      # запрет — по сырой строке (системные пути важны)
         if re.search(rx, c, I):
             return "deny", why
+    why = _shared_env_install(c)              # по сырой строке: тут путь (…\envs\…) и решает
+    if why:
+        return "ask", f"установка в общее окружение — {why}"
     words = _no_paths(c)
     for rx, why in ASK:
         if re.search(rx, words, I):

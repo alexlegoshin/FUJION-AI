@@ -138,7 +138,10 @@ adapters:
     # 02.10: «Attached media from tool result: …» opencode кладёт от имени пользователя после чтения картинки — это не ход человека
     # (из-за него закончилась разовая фиксация «первый шаг генералистом» и дальше всё делала Q4 без зрения)
     continue_markers: ["Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", "Attached media from tool result:",
-                       "^Summarize the task tool output above and continue with your task."]    # subagent (task) вернул результат
+                       "^Summarize the task tool output above and continue with your task.",    # subagent (task) вернул результат
+                       # 07.10: человек выполнил команду сам («!» — режим shell): opencode кладёт эту строку от имени пользователя,
+                       # потом bash-вызов и результат. Строка — не ход; следующее сообщение после результата — ход человека
+                       "^The following tool was executed by the user"]
   hermes:                            # 01.10 вечер: hermes кладёт служебное от имени пользователя — это не шаги человека
     # 02.10: nudge-вставки hermes (role=user после ответа ассистента: структурное правило их не ловит) — из исходников hermes
     continue_markers:

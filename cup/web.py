@@ -448,7 +448,8 @@ def open_terminal(agent, project, rid, profile="auto", resume=False, perms="norm
     title = f"FUJION {agent} · {project}" + (" · продолжение" if resume else "") + ({"light": " · ЛАЙТ-КОНТРОЛЬ", "bypass": " · BYPASS (полный доступ)"}.get(perms, ""))
     cmd = ["/mnt/c/Windows/System32/cmd.exe", "/c", "start", title, "C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu-24.04",
            # python3 …/cup.py, а не `cup`: правка через \\wsl.localhost сбрасывает флаг исполнения (01.10 «Permission denied»)
-           "-u", "phoenix", "--", "bash", "-lc", f"python3 ~/fujion/cup/cup.py agent {agent} '{project}'{flags}; echo; read -p 'Агент завершён — Enter, чтобы закрыть окно'"]
+           # 07.10: агент — внутри tmux (cup/agent_term.sh): пульт может печатать в окно и читать экран (/api/agent/say|screen)
+           "-u", "phoenix", "--", "bash", "-lc", f"bash ~/fujion/cup/agent_term.sh {rid} {agent} '{project}'{flags}"]
     subprocess.Popen(cmd, cwd="/mnt/c/Windows", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     place_windows(rid)
 
@@ -694,6 +695,63 @@ async def agent_hide(rid: str):
     for r in (x["chain"] if x else [rid]):     # цепочка «Продолжить» скрывается целиком
         registry.hide_launch(r)
     return {"ok": True}
+
+
+# ---------------- 07.10: «клавиатура» окна агента — агент живёт в tmux (cup/agent_term.sh, сокет fujion, сессия = rid запуска)
+TMUX = ["tmux", "-L", "fujion"]
+
+
+def tmux_target(rid):
+    """rid любой из цепочки «Продолжить» -> сессия tmux последнего запуска (None — окна нет/закрыто)"""
+    L = chains(registry.launches())
+    x = next((x for x in L if x["rid"] == rid or rid in x["chain"]), None)
+    r = x["rid"] if x else rid
+    ok = subprocess.run(TMUX + ["has-session", "-t", f"={r}"], capture_output=True, timeout=5).returncode == 0
+    return r if ok else None
+
+
+@app.post("/api/agent/say/{rid}")
+async def agent_say(rid: str, request: Request):
+    """{text, enter?: true} — ввести текст в окно агента вставкой (bracketed paste, как Ctrl+V человека), затем Enter.
+    Не посимвольно: на машинной скорости TUI opencode не успевает сдвинуть курсор, и «!» внутри текста включал режим shell
+    (первая проба 07.10: «Привет!…» ушло в eval)."""
+    j = await request.json()
+    text, enter = j.get("text") or "", j.get("enter", True)
+    t = tmux_target(rid)
+    if not t:
+        return JSONResponse({"error": "окна агента нет (закрыто или запущено без tmux)"}, status_code=404)
+
+    def go():
+        if text:
+            subprocess.run(TMUX + ["load-buffer", "-b", f"say-{t}", "-"], input=text.encode(), timeout=5)
+            subprocess.run(TMUX + ["paste-buffer", "-p", "-d", "-b", f"say-{t}", "-t", f"={t}:"], timeout=5)
+        if enter:
+            time.sleep(0.4)          # TUI агента (opencode) разбирает вставку асинхронно — Enter сразу мог бы прийти раньше текста
+            subprocess.run(TMUX + ["send-keys", "-t", f"={t}:", "Enter"], timeout=5)
+    await asyncio.to_thread(go)
+    return {"ok": True, "rid": t}
+
+
+@app.post("/api/agent/key/{rid}")
+async def agent_key(rid: str, request: Request):
+    """{keys: ["Escape"] | ["C-c"] …} — клавиши в окно агента (имена tmux send-keys)"""
+    keys = [k for k in ((await request.json()).get("keys") or []) if re.fullmatch(r"[\w\-]{1,20}", k)]
+    t = tmux_target(rid)
+    if not t:
+        return JSONResponse({"error": "окна агента нет"}, status_code=404)
+    await asyncio.to_thread(subprocess.run, TMUX + ["send-keys", "-t", f"={t}:"] + keys, timeout=5)
+    return {"ok": True, "rid": t}
+
+
+@app.get("/api/agent/screen/{rid}")
+async def agent_screen(rid: str, history: int = 0):
+    """что сейчас на экране окна агента (текстом); history — сколько строк истории выше экрана добавить"""
+    t = tmux_target(rid)
+    if not t:
+        return JSONResponse({"error": "окна агента нет (закрыто или запущено без tmux)"}, status_code=404)
+    r = await asyncio.to_thread(subprocess.run, TMUX + ["capture-pane", "-p", "-J", "-t", f"={t}:"] + (["-S", f"-{history}"] if history else []),
+                                capture_output=True, timeout=5)
+    return {"rid": t, "screen": r.stdout.decode("utf-8", "replace")}
 
 
 # ---------------- чат: разговоры хранятся — продолжить можно в любой момент

@@ -40,6 +40,12 @@ BASE_TOOLS = {
 }
 
 
+def windows():
+    """07.10: заметка «разработка — в Windows через мост, Python — conda-env в Windows» отдельно — для формы full (родной промпт как есть + она)"""
+    w = f"{PROMPTS}/windows.md"
+    return open(w, encoding="utf-8").read().strip() if os.path.exists(w) else ""
+
+
 def rule(agent):
     """правило skills + (07.10, Алексей) заметка «разработка — в Windows через мост, WSL не трогать» (config/prompts/windows.md).
     Идёт и в slim (добавкой к родному промпту), и в core (в составе ядра), и в формы Диспетчера (shape.py)"""

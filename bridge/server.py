@@ -3,7 +3,7 @@
 («разрешить» / «запретить» / «разрешить на сессию» — только для win_cmd) → выполнение через cmd.exe / PowerShell → вывод агенту.
 job_status — без подтверждения (только чтение). Журнал — sqlite bridge.db (команда, решение, код, вывод до 20 КБ).
 BRIDGE_FAKE_EXEC=1 — тестовый исполнитель (ничего в Windows не запускает)."""
-import asyncio, json, os, sqlite3, subprocess, threading, time, uuid
+import asyncio, json, os, re, sqlite3, subprocess, threading, time, uuid
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -35,6 +35,24 @@ LOCK = threading.Lock()
 ITEMS = {}                 # id -> запрос
 SESSION_OK = set()         # (агент, сессия) с разрешением «на сессию» для win_cmd
 JOBS = {}                  # id задачи -> {pid, log, command}
+# 07.10: реестр задач — в файл рядом с журналом: после перезапуска моста агент не терял свои серверы (job_status/job_stop отвечали
+# «нет задачи», а процесс в Windows оставался сиротой). Задачам старше 3 суток в реестре не место
+JOBS_PATH = os.path.splitext(DB)[0] + ".jobs.json"
+try:
+    JOBS.update({k: v for k, v in json.load(open(JOBS_PATH)).items() if time.time() - v.get("ts", 0) < 3 * 86400})
+except Exception:
+    pass
+
+
+def save_jobs():
+    try:
+        with open(JOBS_PATH + ".tmp", "w") as fh:
+            json.dump(JOBS, fh)
+        os.replace(JOBS_PATH + ".tmp", JOBS_PATH)
+    except Exception:
+        pass
+
+
 db = sqlite3.connect(DB, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS log (id TEXT, ts REAL, kind TEXT, agent TEXT, session TEXT, command TEXT, cwd TEXT, decision TEXT, decided_by TEXT, code INTEGER, output TEXT)")
 db.commit()
@@ -147,12 +165,75 @@ def run_cmd(command, cwd, shell="cmd", sid=None):
             pass
 
 
+# 07.10 (живой прогон TutorScope): агент запустил uvicorn на --port 8090, а этот порт в Windows уже держит wslrelay — проброс Диспетчера из
+# WSL. uvicorn упал на bind (WinError 10048) через ~3 с — после проверки «жива ли задача» (2 с); `curl 127.0.0.1:8090/health` ответил «OK»
+# ДИСПЕТЧЕР, и агент решил, что приложение работает. Теперь job_start сам смотрит порт из команды: занят — отказ сразу с объяснением.
+PORT_RX = [r"--port[=\s]+(\d{2,5})\b", r"(?:^|\s)-p\s+(\d{2,5})\b", r"http\.server\s+(\d{2,5})\b", r"\bPORT=(\d{2,5})\b",
+           r"(?:--bind|--host|--listen)[=\s]+[\w.\[\]:]*:(\d{2,5})\b", r"\b(?:127\.0\.0\.1|0\.0\.0\.0|localhost):(\d{2,5})\b"]
+FUJION_PORTS = {7000: "пульт ЦУП", 7010: "мост к Windows", 8080: "llama-swap", 8089: "счётчик стенда", 8090: "Диспетчер", 8188: "ComfyUI", 5100: "голос (Piper)"}
+
+
+def ports_in(command):
+    out = []
+    for rx in PORT_RX:
+        for m in re.finditer(rx, command or "", re.I):
+            p = int(m.group(1))
+            if 1 <= p <= 65535 and p not in out:
+                out.append(p)
+    return out
+
+
+def win_listeners():
+    """порт -> (pid, имя процесса) — кто слушает TCP в Windows (netstat + tasklist)"""
+    try:
+        r = subprocess.run([f"{WIN}/NETSTAT.EXE", "-ano", "-p", "TCP"], capture_output=True, timeout=15)
+        ls = {}
+        for line in r.stdout.decode("cp866", "replace").splitlines():
+            f = line.split()
+            if len(f) >= 5 and f[3].upper() in ("LISTENING", "ПРОСЛУШИВАНИЕ"):
+                try:
+                    ls.setdefault(int(f[1].rsplit(":", 1)[1]), int(f[4]))
+                except ValueError:
+                    pass
+        names = {}
+        t = subprocess.run([f"{WIN}/tasklist.exe", "/FO", "CSV", "/NH"], capture_output=True, timeout=15).stdout.decode("cp866", "replace")
+        for line in t.splitlines():
+            c = [x.strip('"') for x in line.split('","')]
+            if len(c) >= 2 and c[1].isdigit():
+                names[int(c[1])] = c[0]
+        return {p: (pid, names.get(pid, "?")) for p, pid in ls.items()}
+    except Exception:
+        return {}
+
+
+def port_busy(command):
+    """-> текст отказа, если порт из команды уже слушается в Windows, иначе None"""
+    ps = ports_in(command)
+    if not ps:
+        return None
+    ls = win_listeners()
+    for p in ps:
+        if p in ls:
+            pid, name = ls[p]
+            who = f"{name} (PID {pid})"
+            if name.lower().startswith("wslrelay"):
+                who += f" — это проброс службы FUJION из WSL{': ' + FUJION_PORTS[p] if p in FUJION_PORTS else ''}; её трогать нельзя"
+            return (f"порт {p} в Windows уже занят: {who}. Задача НЕ запущена — выбери свободный порт (например 8100–8199) "
+                    f"и проверяй ответ именно своего приложения. Занятые службами FUJION: {', '.join(f'{k} ({v})' for k, v in FUJION_PORTS.items())}")
+    return None
+
+
 def start_job(jid, command, cwd, shell="cmd"):
+    if not FAKE:
+        busy = port_busy(command)
+        if busy:
+            return 1, busy
     logdir = os.path.join(cwd or "/mnt/e/Documents/Agents/scratch", ".jobs")
     os.makedirs(logdir, exist_ok=True)
     log = os.path.join(logdir, f"{jid}.log")
     if FAKE:
-        JOBS[jid] = {"pid": 424242, "log": log, "command": command, "fake_alive": True}
+        JOBS[jid] = {"pid": 424242, "log": log, "command": command, "fake_alive": True, "ts": time.time()}
+        save_jobs()
         open(log, "w").write(f"[FAKE] {command}\n")
         return 0, f"задача {jid} запущена (FAKE), журнал {log}"
     q = lambda s: "'" + s.replace("'", "''") + "'"                     # строка PowerShell в одинарных кавычках
@@ -168,10 +249,18 @@ def start_job(jid, command, cwd, shell="cmd"):
         pid = int(out.strip().splitlines()[-1])
     except Exception:
         return 1, f"не запустилось: {err[-500:]}"
-    JOBS[jid] = {"pid": pid, "log": log, "command": command}
+    JOBS[jid] = {"pid": pid, "log": log, "command": command, "ts": time.time()}
+    save_jobs()
     # 02.10: раньше «запущена, PID …» писалось всегда, хоть процесс умер за долю секунды (python-заглушка Store, битый cwd) — агент не знал
+    # 07.10: смотрим дольше (до ~6 с): сервер (uvicorn) падает на bind/импорте через 3–4 с — после прежней проверки в 2 с
+    ports = ports_in(command)
+    t_end, alive = time.time() + 6, True
     time.sleep(2)
-    alive = job_alive(JOBS[jid])
+    while True:
+        alive = job_alive(JOBS[jid])
+        if not alive or time.time() >= t_end:
+            break
+        time.sleep(1.5)
     try:
         raw = open(log, "rb").read()
         txt = _decode(raw) if raw.strip() else ""
@@ -180,8 +269,14 @@ def start_job(jid, command, cwd, shell="cmd"):
     if txt is None:
         return 1, f"задача {jid}: PID {pid}, но журнал не создан ({log}) — команда не стартовала (проверь cwd и путь программы)"
     if not alive:
-        return 0, f"задача {jid} завершилась за 2 с (PID {pid}); вывод:\n{txt[-1500:] or '(пусто)'}"
-    return 0, f"задача {jid} запущена и работает, PID {pid}, журнал {log}"
+        return 1, f"задача {jid} УЖЕ ЗАВЕРШИЛАСЬ (PID {pid}) — не работает; вывод:\n{txt[-1500:] or '(пусто)'}"
+    note = ""
+    if ports:
+        ls = win_listeners()
+        miss = [p for p in ports if p not in ls]
+        note = (f"; порт {', '.join(map(str, ports))} слушается" if not miss else
+                f"; порт {', '.join(map(str, miss))} пока НЕ слушается — сервер ещё стартует или упал: проверь job_status")
+    return 0, f"задача {jid} запущена и работает, PID {pid}, журнал {log}{note}\nпоследние строки журнала:\n{txt[-600:] or '(пусто)'}"
 
 
 def job_alive(j):

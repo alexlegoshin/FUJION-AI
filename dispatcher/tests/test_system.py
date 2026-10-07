@@ -37,8 +37,15 @@ class Shape(unittest.TestCase):
         self.assertIn("Available skills:", b["messages"][0]["content"])
 
     def test_full_and_unknown_agent_untouched(self):
-        self.assertIs(SH.shape(self.BODY, "opencode", False, "full"), self.BODY)
+        """07.10: full — родной промпт и все инструменты + в конце заметка про Windows/conda; чужой агент — как есть"""
+        b = SH.shape(self.BODY, "opencode", False, "full")
+        self.assertEqual(b["tools"], self.BODY["tools"])
+        s = b["messages"][0]["content"]
+        self.assertTrue(s.startswith("You are opencode")); self.assertIn("CONDA ON WINDOWS", s)
+        self.assertEqual(SH.shape(self.BODY, "opencode", False, "full"), b)            # стабильно — кэш цел
         self.assertIs(SH.shape(self.BODY, "cup", False, "core"), self.BODY)
+        a = SH.shape({"system": "You are Claude Code", "tools": [{"name": "Agent"}], "messages": []}, "claude", True, "full")
+        self.assertIn("CONDA ON WINDOWS", a["system"]); self.assertEqual(a["tools"], [{"name": "Agent"}])
 
     def test_anthropic(self):
         b = {"system": "You are Claude Code… Primary working directory: /w", "tools": [{"name": "Bash"}, {"name": "Agent"}, {"name": "escalate"}], "messages": []}
@@ -268,6 +275,29 @@ class Live(unittest.TestCase):
         self.assertEqual(ask(turn(8)), "omni-q4")                                                    # после — снова постоянная
         httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "clear": True})
 
+    def test_rating_a_once_pinned_step_counts(self):
+        """07.10 (живой прогон): оценка шага, сделанного под разовой фиксацией, действует на лестницу ПОСЛЕ шага.
+        Раньше: «Очень плохо» → ступень 6 → разовая gen → «Хорошо» («память провала сброшена») → следующий шаг снова со ступени 6"""
+        U, S = f"{T1.U}/a/opencode/rp1/v1/chat/completions", "opencode:ses_rp1"
+        h = {"x-session-affinity": "ses_rp1"}
+        turn = lambda i: [{"role": "user", "content": "шаг %d" % j} if k == 0 else {"role": "assistant", "content": "ok"}
+                          for j in range(1, i + 1) for k in (0, 1)][:-1]
+        ask = lambda i: httpx.post(U, headers=h, json={"model": "auto", "tools": TOOLS_OC, "messages": turn(i)}, timeout=30)
+        rung = lambda: httpx.get(f"{T1.U}/admin/ladder").json()["sessions"][S]["rung"]
+        rate = lambda sc: httpx.post(f"{T1.U}/admin/step/rate", json={"session": S, "score": sc}).json()
+        ask(1); rate(2)
+        high = rung(); self.assertGreater(high, 0)
+        httpx.post(f"{T1.U}/admin/pin", json={"session": S, "model": "gen", "once": True})
+        ask(2)                                                       # шаг 2 — gen
+        self.assertIn("сброшена", rate(5)["effect"])
+        ask(3)
+        self.assertEqual(rung(), 0)                                  # «Хорошо» на шаге gen — лестница с базы
+        rate(2); high = rung()
+        httpx.post(f"{T1.U}/admin/pin", json={"session": S, "model": "gen", "once": True})
+        ask(4); rate(3)                                              # «Плохо» на шаге gen — ступень вверх от снимка
+        ask(5)
+        self.assertEqual(rung(), high + 1)
+
     def test_x2_siblings_and_parallel(self):
         """07.10: одинарная ↔ двойная одной модели — без перезагрузки туда-обратно; подагент того же запуска — не «параллельно»"""
         load = lambda m: httpx.post(f"{T1.U}/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
@@ -354,23 +384,29 @@ class Live(unittest.TestCase):
         self.assertIn("прошлых шагов 8", httpx.get(f"{T1.U}/admin/log?n=1").json()[0].get("note") or "")
 
     def test_service_message_after_tool_results_is_not_a_turn_for_any_agent(self):
-        """02.10: пользовательское сообщение сразу после результатов инструментов (без ответа ассистента) — не ход; для всех агентов"""
-        for agent, sid in (("hermes", "hm1"), ("kimi", "km1"), ("prime", "pr1")):
+        """02.10 → 07.10: служебная вставка агента сразу после результатов инструментов — не ход (по маркеру); а сообщение человека
+        сразу после tool (вклинился: Esc посреди инструмента / набрал, пока агент работал) — ход. Для всех агентов"""
+        service = {"hermes": "[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]",
+                   "kimi": '<notification type="task.done">фон завершён</notification>',
+                   "prime": "Continue from the saved transcript and restored tool/kernel state.",
+                   "opencode": "Attached media from tool result: shot.png"}
+        for agent, sid in (("hermes", "hm1"), ("kimi", "km1"), ("prime", "pr1"), ("opencode", "oc9")):
             U = f"{T1.U}/a/{agent}/{sid}/v1/chat/completions"
             ask = lambda msgs: httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
             m1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": "сделай сайт"}]
             ask(m1)
             m2 = m1 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
-                       {"role": "tool", "tool_call_id": "c1", "content": "ok"},
-                       {"role": "user", "content": "служебная вставка агента, которую человек не писал"}]
+                       {"role": "tool", "tool_call_id": "c1", "content": "ok"}, {"role": "user", "content": service[agent]}]
             ask(m2)
             log = httpx.get(f"{T1.U}/admin/log?n=2").json()
             self.assertEqual([r["turn_new"] for r in log], [0, 1], agent)
-            self.assertEqual(log[0]["user_preview"][:10], "сделай сай", agent)           # в шаг/журнал попадает слова человека, не вставка
-            # а настоящий новый ход (после ответа ассистента) — считается
-            m3 = m2 + [{"role": "assistant", "content": "готово"}, {"role": "user", "content": "теперь добавь футер"}]
+            self.assertEqual(log[0]["user_preview"][:10], "сделай сай", agent)           # в шаг/журнал попадают слова человека, не вставка
+            # человек вклинился сразу после результата инструмента — новый ход, подпись — его слова
+            m3 = m2 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                       {"role": "tool", "tool_call_id": "c2", "content": "Traceback …"}, {"role": "user", "content": "стоп, ставь в conda"}]
             ask(m3)
-            self.assertEqual(httpx.get(f"{T1.U}/admin/log?n=1").json()[0]["turn_new"], 1, agent)
+            r = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
+            self.assertEqual((r["turn_new"], r["user_preview"]), (1, "стоп, ставь в conda"), agent)
 
     def test_step_row_opens_before_the_model_is_ready(self):
         """02.10: строка шага появляется сразу, а не после ожидания/загрузки модели (раньше — через 10–55 с, без события для ЦУП)"""
@@ -386,6 +422,20 @@ class Live(unittest.TestCase):
         self.assertEqual(len(S), 1, S)                                  # шаг уже есть, хотя ответа ещё нет (модель занята)
         w.join(); slow.join()
         httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "clear": True})
+
+    def test_ladder_shows_request_in_flight(self):
+        """07.10: пока запрос агента идёт, /admin/ladder отдаёт «сейчас» (модель, фаза, сколько длится); закончился — пропадает"""
+        import threading, time
+        w = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/nw1/v1/chat/completions", headers={"x-fake-delay": "3"}, timeout=30,
+                             json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "долгий ход"}]}))
+        w.start(); time.sleep(1.5)
+        lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]
+        x = next(v for v in lad.values() if v.get("addr") == "opencode:nw1")
+        self.assertIn(x["now"]["phase"], ("запрос", "оценка задачи", "загрузка модели"), x.get("now"))
+        self.assertTrue(x["now"]["model"]); self.assertGreaterEqual(x["now"]["age_s"], 1)
+        w.join(); time.sleep(0.3)
+        lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]
+        self.assertNotIn("now", next(v for v in lad.values() if v.get("addr") == "opencode:nw1"))
 
     def test_estimate_and_hint(self):
         d = tempfile.mkdtemp()
@@ -588,7 +638,7 @@ class Live(unittest.TestCase):
         self.assertEqual(row["rung_label"], "omni-q6 · быстро · core")
         self.assertIn("сделай отчёт", row["user_preview"])
         s = httpx.get(f"{T1.U}/admin/ratings/summary?by=agent,model,form").json()
-        g = [x for x in s["groups"] if x["agent"] == "opencode" and x["form"] == "core"][0]
+        g = [x for x in s["groups"] if x["agent"] == "opencode" and x["form"] == "core" and x["model"] == "omni-q6"][0]
         self.assertGreaterEqual(g["good"], 1); self.assertEqual(len(g["ci95"]), 2)
 
     def test_transcript_and_pin_by_address(self):
@@ -774,6 +824,29 @@ class TurnsSyntheticAllAgents(unittest.TestCase):
         self.run_case("opencode", ["Summarize the task tool output above and continue with your task.",
                                    "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."], human_mixed="добавь футер")
 
+    def test_opencode_user_shell_command(self):
+        """07.10 (живой прогон TutorScope): «!команда» человека в opencode — шапка «The following tool was executed by the user»
+        не ход, а сообщение человека сразу после результата ЕГО команды — ход (раньше: наоборот, шаг назывался шапкой)"""
+        S = self.cfg()
+        b = [{"role": "system", "content": "sys"}]
+        shell = [{"role": "user", "content": "The following tool was executed by the user"},
+                 {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                 {"role": "tool", "tool_call_id": "c1", "content": "ls output"}]
+        r0 = S.classify({"messages": b + shell[:1], "tools": [1]}, {}, "agent", "opencode", "sh1")
+        self.assertEqual(r0["turn"], 0)                                                   # шапка — не ход
+        r1 = S.classify({"messages": b + shell + [{"role": "user", "content": "склонируй репо"}], "tools": [1]}, {}, "agent", "opencode", "sh1")
+        self.assertEqual(r1["turn"], 1)
+        # а результат инструмента МОДЕЛИ + служебная вставка opencode — по-прежнему не ход
+        m = b + shell + [{"role": "user", "content": "склонируй репо"},
+                         {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                         {"role": "tool", "tool_call_id": "c2", "content": "img"}, {"role": "user", "content": "Attached media from tool result: x.png"}]
+        self.assertEqual(S.classify({"messages": m, "tools": [1]}, {}, "agent", "opencode", "sh1")["turn"], 1)
+        # человек вклинился (Esc посреди инструмента / набрал, пока агент работал) — ход, хотя сразу после tool
+        m2 = m + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c3", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                  {"role": "tool", "tool_call_id": "c3", "content": "Traceback …"}, {"role": "user", "content": "стоп, окружение — в conda"}]
+        r2 = S.classify({"messages": m2, "tools": [1]}, {}, "agent", "opencode", "sh1")
+        self.assertEqual((r2["turn"], r2["turn_new"]), (2, 1))
+
     def test_claude_text_block_level(self):
         """служебный блок в одном сообщении с текстом человека: блок отсекается, человек остаётся"""
         S = self.cfg()
@@ -783,6 +856,28 @@ class TurnsSyntheticAllAgents(unittest.TestCase):
         S.classify({"messages": [u], "tools": [1]}, {}, "agent", "claude", "cb1")
         r = S.classify({"messages": m, "tools": [1]}, {}, "agent", "claude", "cb1")
         self.assertEqual(r["turn"], 2)
+
+
+class RestartKeepsTurns(unittest.TestCase):
+    """07.10 (живой прогон TutorScope): после перезапуска Диспетчера номер хода и отпечаток сообщения человека восстанавливаются из
+    state.json — новое сообщение открывает НОВЫЙ ход (раньше снова «ход 1» и работа копилась в старом шаге), старое — не открывает"""
+    def test_restart(self):
+        d = tempfile.mkdtemp()
+        os.environ.update(DISPATCHER_JOURNAL=os.path.join(d, "journal.db"), DISPATCHER_TEST="1")
+        import importlib, sys, time
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        app = importlib.import_module("app")
+        app.STATE_PATH = os.path.join(d, "state.json")
+        s, msgs = "opencode:ses_x", [{"role": "system", "content": "sys"}, {"role": "user", "content": "склонируй репо"}]
+        r = app.SESS.classify({"messages": msgs, "tools": [1]}, {"x-session-affinity": "ses_x"}, "agent", "opencode", "ses_x")
+        sess = r["session"]
+        app.SEEN[sess] = time.time(); app.save_state()
+        app.SESS.s.clear(); app.load_state()                                   # «перезапуск»
+        msgs2 = msgs + [{"role": "assistant", "content": "ok"}]
+        self.assertEqual(app.SESS.classify({"messages": msgs2, "tools": [1]}, {}, "agent", "opencode", "ses_x")["turn_new"], 0)
+        msgs3 = msgs2 + [{"role": "user", "content": "окружение — в conda"}]
+        r3 = app.SESS.classify({"messages": msgs3, "tools": [1]}, {}, "agent", "opencode", "ses_x")
+        self.assertEqual((r3["turn"], r3["turn_new"]), (2, 1))
 
 
 class JailTest(unittest.TestCase):

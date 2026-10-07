@@ -328,11 +328,17 @@ def c_agents_list(a):
             print(f"\n■ {x['agent']} · {x['project']}  [{state}]{' [' + PERM_NAME[x['perms']] + ']' if x.get('perms') in PERM_NAME else ''}")
             print(f"  {x['rid']} · начат {ago(x.get('created_first') or x['created'])}{(' · продолжений %d, последнее %s' % (n - 1, ago(x['created']))) if n > 1 else ''}"
                   f"{' · активен ' + ago(v['seen']) if v.get('seen') else ''}  сессия {v.get('session') or '—'}")
+            w = v.get("now")                        # 07.10: строка «● сейчас: …» карточки
+            if w:
+                kk = lambda t: f"{t / 1000:.1f}K" if t >= 1000 else str(t)
+                prog = (f" {kk(w['prompt_done'])} из {kk(w['prompt_total'])} ({round(100 * w['prompt_done'] / w['prompt_total'])} %)"
+                        if w.get("phase") == "читает контекст" and w.get("prompt_total") else f" · {w.get('decoded') or 0} ток." if w.get("phase") == "пишет ответ" else "")
+                print(f"  ● сейчас{' (подагент)' if w.get('sub') else ''}: {w.get('model') or 'модель выбирается'} — {w.get('phase')}{prog} · {w.get('age_s', 0) // 60}:{w.get('age_s', 0) % 60:02d}")
             if not pin and v.get("tried"):
                 print(f"  пробовали: {'; '.join(v['tried'][-2:])}")
             st = v.get("step")
             if st:
-                cx = f"сложность {st['complexity']}/10" if st.get("complexity") else "оценки нет" if st.get("triage_err") else "оценивает…"
+                cx = f"сложность {st['complexity']}/10" if st.get("complexity") else "оценки нет" if st.get("triage_err") is not None else "оценивает…"
                 print(f"  шаг {st.get('n') or ''} [id {st['id']}]: {(st.get('user_preview') or '')[:160]}")
                 print(f"    {st.get('types') or ''} · {cx} · {round(st['dur_s'] / 60, 1) if st.get('dur_s') is not None else '?'} мин · {st.get('requests') or 0} запросов"
                       f" · твоя оценка: {SCORES.get(st.get('user_score'), '—')} · твоя сложность: {st.get('user_complexity') if st.get('user_complexity') is not None else '—'}")
@@ -359,6 +365,25 @@ def c_agents_start(a):
 def c_agents_resume(a):
     r = post(f"/api/agent/resume/{a.rid}")
     toast(f"{r['agent']} продолжает сессию в окне терминала" if r and r.get("ok") else err(r))
+
+
+def c_agents_say(a):
+    """напечатать в окно агента (как человек с клавиатуры) — /api/agent/say; текст из аргумента или --file"""
+    text = open(a.file, encoding="utf-8").read().rstrip("\n") if a.file else a.text
+    r = post(f"/api/agent/say/{a.rid}", {"text": text or "", "enter": not a.no_enter})
+    toast(f"напечатано в окно {r['rid']}" if r and r.get("ok") else err(r))
+
+
+def c_agents_key(a):
+    r = post(f"/api/agent/key/{a.rid}", {"keys": a.keys})
+    toast(f"клавиши {' '.join(a.keys)} → {r['rid']}" if r and r.get("ok") else err(r))
+
+
+def c_agents_screen(a):
+    r = j(f"/api/agent/screen/{a.rid}?history={a.history}")
+    if not r or r.get("error"):
+        return print(err(r))
+    out(r, lambda r: print("\n".join(l.rstrip() for l in r["screen"].rstrip("\n").split("\n"))))
 
 
 def c_agents_transcript(a):
@@ -672,6 +697,8 @@ def c_steps_save(a):
         f["user_complexity"] = None if a.cx < 0 else a.cx
     if a.note is not None:
         f["user_note"] = a.note or None
+    if a.text:                                      # 07.10: поле «текст задачи» в строке таблицы
+        f["user_preview"] = a.text
     r = post("/api/d/steps/edit", {"id": a.id, "fields": f}); toast(f"Шаг {a.id} сохранён" if r and r.get("ok") else err(r))
 
 
@@ -768,6 +795,8 @@ BUTTONS = [
     ("Агенты — карточки запусков", "agents list"),
     ("Агенты — «Запустить в окне терминала» + «Параметры запуска»", "agents start --agent opencode --project X [--profile auto|core|slim|stock] [--pin gen[:think]] [--form core|slim|full] [--once]"),
     ("Агенты — «Продолжить»", "agents resume <rid>"), ("Агенты — «Транскрипт»", "agents transcript <rid> [--last N]"),
+    ("Окно агента — печатать с клавиатуры + Enter", "agents say <rid> \"текст\" [--file f] [--no-enter]"),
+    ("Окно агента — клавиши (Esc, Ctrl+C, стрелки)", "agents key <rid> Escape|C-c|Up …"),
     ("Агенты — «Все шаги»", "agents steps <rid>"), ("Агенты — ползунок оценки шага (1–7)", "step rate <step_id> <1..7>"),
     ("Агенты — ползунок «твоя сложность» (0–10)", "step cx <step_id> <0..10>"),
     ("Агенты — «Ещё» → «Зафиксировать» / «Изменить фиксацию»", "agents pin <rid> [--model gen] [--think] [--form core] [--once]"),
@@ -790,7 +819,7 @@ BUTTONS = [
     ("Управление — «Зафиксировать для всех»", "manage pin [--model m] [--think] [--form f]"), ("Управление — «Снять» (глобальная фиксация)", "manage unpin"),
     ("Управление — «Сбросить „на эту сессию“»", "manage sok-clear"),
     ("Управление — таблица шагов «скачать CSV»", "steps csv --out f.csv"),
-    ("Шаги — ручная правка: таблица / «Обновить»", "steps list [--n 80]"), ("Шаги — «Сохранить» в строке", "steps save <id> [--score 1..7|0] [--cx 0..10|-1] [--note t]"),
+    ("Шаги — ручная правка: таблица / «Обновить»", "steps list [--n 80]"), ("Шаги — «Сохранить» в строке", "steps save <id> [--score 1..7|0] [--cx 0..10|-1] [--note t] [--text задача]"),
     ("Шаги — «Удалить» (второе нажатие)", "steps delete <id> --yes"), ("Шаги — «Слить отмеченные в самый ранний»", "steps merge <id> <id> …"),
     ("Шаги — «Перенести» оценку", "steps move <from> <to>"), ("Шаги — «Корзина шагов»", "steps trash"), ("Шаги — «Вернуть»", "steps restore <id>"),
     ("Уборка — «Посчитать заново»", "cleanup scan"), ("Уборка — «Очистить выбранное» → «Да, понимаю»", "cleanup run <id> … --yes"),
@@ -808,6 +837,7 @@ FIELDS = [
     ("поток ответа модели (печатается по мере генерации)", "chat send … [--show-reasoning]"),
     ("a-list — карточки запусков (ступень, фиксация, шаг, оценки, консультант)", "agents list"),
     ("drawer «Транскрипт»", "agents transcript <rid>"), ("drawer «Шаги сессии»", "agents steps <rid>"),
+    ("окно терминала агента (что видит человек)", "agents screen <rid> [--history N]"),
     ("drawer «Вопрос ночному консультанту» (досье)", "agents ask <rid>"), ("drawer «Консультация №» (отчёт)", "consult show <id>"),
     ("q-night + q-list — окно и очередь консультанта", "consult list"),
     ("m-state, m-kind, m-eta — состояние ComfyUI и виды", "media state"), ("m-status — ход генерации", "печатается в media gen"),
@@ -889,6 +919,10 @@ def main():
     for n, fn in (("resume", c_agents_resume), ("steps", c_agents_steps), ("unpin", c_agents_unpin), ("hide", c_agents_hide)):
         add(g, n, fn).add_argument("rid")
     p = add(g, "transcript", c_agents_transcript); p.add_argument("rid"); p.add_argument("--last", type=int, default=0)
+    p = add(g, "say", c_agents_say, help="напечатать в окно агента + Enter"); p.add_argument("rid"); p.add_argument("text", nargs="?")
+    p.add_argument("--file"); p.add_argument("--no-enter", action="store_true")
+    p = add(g, "key", c_agents_key, help="клавиши в окно агента (Escape, C-c, Up…)"); p.add_argument("rid"); p.add_argument("keys", nargs="+")
+    p = add(g, "screen", c_agents_screen, help="экран окна агента текстом"); p.add_argument("rid"); p.add_argument("--history", type=int, default=0)
     p = add(g, "pin", c_agents_pin); p.add_argument("rid"); p.add_argument("--model"); p.add_argument("--think", action="store_true")
     p.add_argument("--form", choices=["core", "slim", "full"]); p.add_argument("--once", action="store_true")
     p = add(g, "rung", c_agents_rung); p.add_argument("session"); p.add_argument("rung", type=int)
@@ -927,7 +961,7 @@ def main():
     g = sp.add_parser("steps", help="«Шаги — ручная правка» и CSV").add_subparsers(dest="act", required=True)
     p = add(g, "list", c_steps_list); p.add_argument("--n", type=int, default=80)
     p = add(g, "save", c_steps_save); p.add_argument("id", type=int); p.add_argument("--score", type=int, help="1..7, 0 — снять")
-    p.add_argument("--cx", type=int, help="0..10, -1 — снять"); p.add_argument("--note")
+    p.add_argument("--cx", type=int, help="0..10, -1 — снять"); p.add_argument("--note"); p.add_argument("--text", help="текст задачи шага")
     p = add(g, "delete", c_steps_delete); p.add_argument("id", type=int); p.add_argument("--yes", action="store_true")
     p = add(g, "merge", c_steps_merge); p.add_argument("ids", type=int, nargs="+")
     p = add(g, "move", c_steps_move); p.add_argument("src", type=int); p.add_argument("dst", type=int)

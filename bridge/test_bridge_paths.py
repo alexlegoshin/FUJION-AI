@@ -22,6 +22,25 @@ class Paths(unittest.TestCase):
         self.assertIn("папки нет", S.cwd_error("/mnt/e/нет_такой_папки_xyz"))
 
 
+class Ports(unittest.TestCase):
+    """07.10: порт из команды job_start (uvicorn на 8090 упал на bind — порт держал проброс Диспетчера)"""
+    def test_ports_in(self):
+        self.assertEqual(S.ports_in("python.exe -m uvicorn main:app --host 127.0.0.1 --port 8090"), [8090])
+        self.assertEqual(S.ports_in("python -m http.server 8000"), [8000])
+        self.assertEqual(S.ports_in("npm run dev -- --port=5173"), [5173])
+        self.assertEqual(S.ports_in("gunicorn app:app --bind 0.0.0.0:8100"), [8100])
+        self.assertEqual(S.ports_in("set PORT=3000 && node server.js"), [3000])
+        self.assertEqual(S.ports_in("dir /p"), [])
+
+    def test_busy_port_refused(self):
+        S.win_listeners, old = (lambda: {8090: (4228, "wslrelay.exe")}), S.win_listeners
+        try:
+            self.assertIn("Диспетчер", S.port_busy("uvicorn main:app --port 8090"))
+            self.assertIsNone(S.port_busy("uvicorn main:app --port 8100"))
+        finally:
+            S.win_listeners = old
+
+
 class Scripts(unittest.TestCase):
     """02.10: команда агента уходит в Windows ФАЙЛОМ — через аргумент cmd.exe двойные кавычки превращались в \\" и команда ломалась"""
     def setUp(self):
