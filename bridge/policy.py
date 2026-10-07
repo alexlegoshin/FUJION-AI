@@ -41,7 +41,10 @@ ASK = [
     (r"\b(?:del|erase|rd|rmdir)\b|Remove-Item|\bri\b|\brm\b|Clear-Content", "удаление"),
     (r"\brobocopy\b.*\s/(?:mir|purge|mov|move)\b|\bmove\b|Move-Item|\bmv\b", "перенос / зеркалирование"),
     (r"\b(?:copy|xcopy)\b.*\s/y\b|Copy-Item\b.*-Force|Set-Content|Out-File", "перезапись"),
-    (r"\b(?:winget|choco|scoop|msiexec)\b|Install-Package|\bpip\s+install\b.*--user", "установка программ"),
+    # 07.10: только команда установки, а не слово «scoop» где угодно (путь C:\Users\…\scoop\shims\python3.exe считался «установкой»
+    # и в bypass ждал человека — 13 из 16 таких вопросов 02.10). `scoop list`, `winget show` — просто чтение
+    (r"\b(?:winget|choco|scoop)(?:\.exe|\.cmd|\.ps1)?\s+(?:install|uninstall|update|upgrade|remove|import|reset|add|bucket)\b|\bmsiexec\b"
+     r"|Install-Package|\bpip3?\s+install\b.*--user", "установка программ"),
     (r"\btaskkill\b|Stop-Process|\bkill\b", "завершение процессов"),
     (r"\bgit\s+(?:push|reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s|restore\b|branch\s+-D)", "git: наружу или с потерей правок"),
 ]
@@ -58,15 +61,24 @@ def _outside_writes(command, cwd_win):
     return None
 
 
+def _no_paths(c):
+    """07.10: «ask»-правила смотрят на команды, а не на пути: имя папки (…\\scoop\\…, …\\rm\\…, …\\move\\…) — не команда.
+    Пути (в кавычках и без, с \\ или /) заменяются заглушкой; ключи вида /y /s /mir остаются."""
+    c = re.sub(r'"[^"]*[\\/][^"]*"', " PATH ", c)
+    c = re.sub(r"'[^']*[\\/][^']*'", " PATH ", c)
+    return re.sub(r"(?<!\S)(?!/[A-Za-z?]{1,4}(?:\s|$))\S*[\\/]\S*", " PATH ", c)
+
+
 def classify(command, kind="win_cmd", cwd_win=None):
     if kind == "job_stop":
         return "allow", "остановка своей задачи"
     c = command or ""
-    for rx, why in DENY:
+    for rx, why in DENY:                      # запрет — по сырой строке (системные пути важны)
         if re.search(rx, c, I):
             return "deny", why
+    words = _no_paths(c)
     for rx, why in ASK:
-        if re.search(rx, c, I):
+        if re.search(rx, words, I):
             return "ask", why
     t = _outside_writes(c, cwd_win)
     if t:

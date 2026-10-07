@@ -224,6 +224,50 @@ class Live(unittest.TestCase):
         m3 = m2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "третий"}]
         self.assertNotEqual(ask(m3)[1], "gen")
 
+    def test_pin_once_scenarios_07_10(self):
+        """07.10: разовая фиксация — (1) стоявшая под двумя ключами (адрес и сессия) действует ОДИН шаг; (2) подагент (сессия с parent)
+        живёт в шаге родителя: фиксацию видит, не снимает её и не «запускает» раньше времени; (3) постоянная на адресе + разовая на
+        сессии → после шага снова постоянная"""
+        U, addr = f"{T1.U}/a/opencode/po1/v1/chat/completions", "opencode:po1"
+        main, child = {"x-session-affinity": "ses_m1"}, {"x-session-affinity": "ses_k1", "x-parent-session-id": "ses_m1"}
+        S = "opencode:ses_m1"
+
+        def ask(msgs, h=main):
+            n0 = n_events()
+            httpx.post(U, headers=h, json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}, timeout=30)
+            return [e for e in events_since(n0) if e[0] == "start"][-1][1]
+        turn = lambda i: [{"role": "user", "content": "шаг %d" % j} if k == 0 else {"role": "assistant", "content": "ok"}
+                          for j in range(1, i + 1) for k in (0, 1)][:-1]
+        tool = lambda msgs: msgs + [{"role": "assistant", "content": "", "tool_calls": [{"id": "t", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                                    {"role": "tool", "tool_call_id": "t", "content": "r"}]
+        sub = lambda n: [{"role": "user", "content": "задание подагенту %d" % n}]
+        self.assertNotEqual(ask(turn(1)), "gen")                                                     # шаг 1 — лестница
+        # (1) старый ЦУП: одна разовая фиксация под двумя ключами — только один шаг
+        for k in (addr, S):
+            httpx.post(f"{T1.U}/admin/pin", json={"session": k, "model": "gen", "once": True})
+        self.assertNotEqual(ask(tool(turn(1))), "gen")                                               # шаг 1 доигрывается как был
+        self.assertEqual(ask(turn(2)), "gen")                                                        # шаг 2 — gen
+        # (2) подагент посреди шага 2: свой счёт ходов (1), но фиксация родителя действует, и он её не снимает
+        self.assertEqual(ask(sub(1), child), "gen")
+        self.assertEqual(ask(tool(sub(1)), child), "gen")
+        self.assertEqual(ask(tool(turn(2))), "gen")                                                  # родитель всё ещё в шаге 2 на gen
+        self.assertNotEqual(ask(turn(3)), "gen")                                                     # шаг 3 — обе копии сняты
+        self.assertNotEqual(ask(turn(4)), "gen")
+        self.assertEqual({k: v for k, v in httpx.get(f"{T1.U}/admin/ladder").json()["sessions"].items() if k == S}[S]["pin"], None)
+        # подагент шага 4 видит разовую, поставленную на сессию РОДИТЕЛЯ посреди шага 4, и не запускает её раньше времени
+        httpx.post(f"{T1.U}/admin/pin", json={"session": S, "model": "gen", "once": True})
+        self.assertNotEqual(ask(sub(2), {"x-session-affinity": "ses_k2", "x-parent-session-id": "ses_m1"}), "gen")
+        self.assertEqual(ask(turn(5)), "gen")
+        self.assertEqual(ask(sub(3), {"x-session-affinity": "ses_k3", "x-parent-session-id": "ses_m1"}), "gen")
+        self.assertNotEqual(ask(turn(6)), "gen")
+        # (3) постоянная на адресе + разовая на сессии
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "model": "omni-q4"})
+        httpx.post(f"{T1.U}/admin/pin", json={"session": S, "model": "gen", "once": True})
+        self.assertEqual(ask(tool(turn(6))), "omni-q4")                                              # шаг 6 доигрывается на постоянной
+        self.assertEqual(ask(turn(7)), "gen")
+        self.assertEqual(ask(turn(8)), "omni-q4")                                                    # после — снова постоянная
+        httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "clear": True})
+
     def test_opencode_attached_media_message_is_not_a_turn(self):
         """02.10: «Attached media from tool result…» (opencode кладёт от имени пользователя после чтения картинки) — не ход человека"""
         U = f"{T1.U}/a/opencode/am1/v1/chat/completions"
@@ -251,6 +295,23 @@ class Live(unittest.TestCase):
         log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
         self.assertLess(log["est_tokens"], 20000)
         self.assertIn("картинки", log.get("rule") or "")
+
+    def test_old_images_are_dropped_and_turn_returns_to_text_model(self):
+        """07.10 (зависание 03.10): картинки прошлых шагов не едут дальше — следующий шаг не прилипает к gen и не перекодирует их;
+        в одном шаге — не больше 6 картинок"""
+        U = f"{T1.U}/a/opencode/imo1/v1/chat/completions"
+        img = lambda: {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "B" * 2000}}
+        m1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": [{"type": "text", "text": "посмотри скриншоты"}] + [img() for _ in range(8)]}]
+        n0 = n_events()
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m1}, timeout=60)
+        self.assertEqual(events_since(n0)[0][1], "gen")
+        self.assertIn("сверх 6 в шаге 2", httpx.get(f"{T1.U}/admin/log?n=1").json()[0].get("note") or "")
+        m2 = m1 + [{"role": "assistant", "content": "на скриншотах сайт"}, {"role": "user", "content": "теперь поправь заголовок"}]
+        n0 = n_events()
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m2}, timeout=60)
+        starts = [e for e in events_since(n0) if e[0] == "start"]
+        self.assertNotEqual(starts[-1][1], "gen", starts)                         # новый шаг — без картинок, не прилипает к gen
+        self.assertIn("прошлых шагов 8", httpx.get(f"{T1.U}/admin/log?n=1").json()[0].get("note") or "")
 
     def test_service_message_after_tool_results_is_not_a_turn_for_any_agent(self):
         """02.10: пользовательское сообщение сразу после результатов инструментов (без ответа ассистента) — не ход; для всех агентов"""

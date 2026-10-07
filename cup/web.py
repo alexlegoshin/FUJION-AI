@@ -574,9 +574,16 @@ async def agent_pin(rid: str, request: Request):
     if not old:
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
     live = (await agent_launches_one(rid)) or {}
-    keys = {f"{old['agent']}:{rid}"} | ({live["session"]} if live.get("session") else set())
-    for k in keys:
-        await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True} if j.get("clear") else {"session": k, **j}, timeout=10)
+    addr = f"{old['agent']}:{rid}"
+    if j.get("clear"):                   # снять — под обоими ключами (старые фиксации могли стоять на двух)
+        for k in {addr} | ({live["session"]} if live.get("session") else set()):
+            await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True}, timeout=10)
+    else:
+        # 07.10: ставим ОДНИМ ключом — сессией, если она уже есть, иначе адресом запуска. Раньше ставилась на оба: разовая
+        # фиксация после шага снималась с одного ключа, а со второго срабатывала ещё на шаг
+        # (постоянная фиксация на адресе запуска, если была, остаётся: после разовой на сессии она снова в силе)
+        k = live.get("session") or addr
+        await HC.post(f"{DISP}/admin/pin", json={"session": k, **j}, timeout=10)
     registry.set_pin(rid, None if (j.get("clear") or j.get("once")) else j)     # разовая фиксация («только этот шаг») в реестр не пишется
     return {"ok": True}
 

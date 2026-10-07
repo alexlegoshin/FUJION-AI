@@ -167,6 +167,16 @@ def end_once(key, pin):
     else:
         PINS.pop(key, None)
     snap, sess = pin.get("esc"), pin.get("sess")
+    # 07.10: та же разовая фиксация могла стоять ещё под другим ключом той же сессии (ЦУП ставил на адрес запуска И на сессию) —
+    # снимаем и её, иначе она срабатывала на ещё один шаг
+    related = {sess, ADDR.get(sess)} | {s for s, a in ADDR.items() if a == key} | ({ADDR.get(key)} if key in ADDR else set())
+    for k in related - {key, None}:
+        o = PINS.get(k)
+        if o and o.get("once"):
+            if o.get("prev"):
+                PINS[k] = o["prev"]
+            else:
+                PINS.pop(k, None)
     if snap and sess:
         snap = dict(snap)
         snap["floor"] = (snap.get("rung", 0), time.time())
@@ -174,13 +184,15 @@ def end_once(key, pin):
     save_pins(); publish("pin", {"session": key, "pin": PINS.get(key)})
 
 
-def active_pin(session, addr=None):
+def active_pin(session, addr=None, parent=None):
     """фиксация для сессии (своя важнее глобальной); addr — «агент:id адреса запуска» (ЦУП ставит фиксацию до первого
-    запроса, когда ключ сессии агента ещё неизвестен — например, при «Продолжить»); просроченные снимаются"""
+    запроса, когда ключ сессии агента ещё неизвестен — например, при «Продолжить»); parent — сессия родителя у подагента
+    (07.10: подагент не видел фиксацию, поставленную на сессию родителя, и уходил на лестницу — модели менялись посреди шага);
+    просроченные снимаются"""
     now = time.time()
     for k in [k for k, v in PINS.items() if v.get("until") and v["until"] < now]:
         PINS.pop(k, None)
-    return PINS.get(session) or (PINS.get(addr) if addr else None) or PINS.get("global")
+    return PINS.get(session) or (PINS.get(parent) if parent else None) or (PINS.get(addr) if addr else None) or PINS.get("global")
 
 
 # ---------------------------------------------------------------- режимы (01.10, ЦУП → Управление): общий файл с мостом к Windows
@@ -429,6 +441,50 @@ def _strip_images(o):
     if isinstance(o, list):
         return [_strip_images(v) for v in o]
     return o
+
+
+IMG_OLD = "[картинка из прошлого шага убрана Диспетчером — что на ней, описано выше в переписке]"
+IMG_MANY = "[картинка убрана Диспетчером: в одном запросе не больше {n} картинок — смотри их меньшими порциями]"
+
+
+def trim_images(body, markers=(), keep=6):
+    """07.10 (зависание 03.10 12:03): картинки прошлых шагов ехали в КАЖДОМ запросе сессии (13 скриншотов, ~7.5 МБ base64). Пока шаг шёл
+    на gen с фиксацией, они лежали в кэше; после снятия фиксации сменилась форма агента (системный промпт) → кэш сброшен → gen заново
+    кодировал все картинки на CPU (mmproj на CPU, ~минута на штуку), машина ушла в подкачку и зависла; а из-за «картинки в запросе → gen»
+    возврат на OmniCoder вообще не происходил. Теперь: картинки ДО последнего сообщения человека заменяются текстом (модель их уже видела
+    и описала), в текущем шаге — не больше keep последних. -> (body, заметка | None)"""
+    import sessions as _S
+    msgs = body.get("messages") or []
+    if not needs_vision(body):
+        return body, None
+    h = next((i for i in range(len(msgs) - 1, -1, -1) if _S.human_text(msgs, i, markers)), 0)
+    refs = []                                   # (индекс сообщения, контейнер, ключ) — по порядку
+
+    def walk(o, mi):
+        if isinstance(o, list):
+            for k, v in enumerate(o):
+                if isinstance(v, dict) and v.get("type") in IMG_TYPES:
+                    refs.append((mi, o, k))
+                else:
+                    walk(v, mi)
+        elif isinstance(o, dict):
+            for k, v in o.items():
+                if isinstance(v, (list, dict)):
+                    walk(v, mi)
+    body = json.loads(json.dumps(body))          # не портим исходное тело (оно ещё нужно журналу/транскрипту как есть — копия дешевле бага)
+    msgs = body.get("messages") or []
+    for i, m in enumerate(msgs):
+        walk(m, i)
+    old = [r for r in refs if r[0] < h]
+    cur = [r for r in refs if r[0] >= h]
+    many = cur[:-keep] if keep and len(cur) > keep else []
+    for _, cont, k in old:
+        cont[k] = {"type": "text", "text": IMG_OLD}
+    for _, cont, k in many:
+        cont[k] = {"type": "text", "text": IMG_MANY.format(n=keep)}
+    if not old and not many:
+        return body, None
+    return body, f"картинок убрано: прошлых шагов {len(old)}, сверх {keep} в шаге {len(many)}"
 
 
 def est_tokens(body):
@@ -1370,11 +1426,14 @@ async def proxy(full: str, request: Request):
         return JSONResponse({"error": {"message": "тело запроса — не JSON"}}, status_code=400)
     anthropic = up_path.split("?")[0].endswith("/messages")
     body = compat(body, up_path)
+    img_note = None
+    if client == "agent" and agent != "cup" and body.get("tools") and CFG["route"].get("trim_images", True):
+        body, img_note = trim_images(body, SESS.adapter(agent).get("continue_markers", []), int(CFG["route"].get("max_images", 6)))
     est = est_tokens(body)
     u = last_user(body, SESS.adapter(agent).get("continue_markers", []))
     rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
                n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), est_tokens=est, keepalives=0,
-               user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500])
+               user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500], note=img_note)
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid))
     try:
         model, rule = await route(body.get("model"), est, client, rec.get("service"), rec.get("session"))
@@ -1420,19 +1479,27 @@ async def proxy(full: str, request: Request):
     ladder_on = agent_turn and POL["escalation"] and not POL["passive"]
     esc_on = ladder_on and not manual
     done_on = agent_turn and not console and POL["done_check"] != "off" and not POL["passive"]
-    pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None) if agent_turn else None
+    # 07.10: подагент (opencode task — отдельная сессия с parent) живёт в шаге родителя: фиксация родителя действует и на него,
+    # а «тот же ли это шаг» считается по ходу РОДИТЕЛЯ (у подагента свой счёт ходов — разовая фиксация снималась/начиналась не вовремя)
+    pkey = f"{agent}:{rec['parent']}" if rec.get("parent") else None
+    p_sess = pkey if pkey and pkey != rec.get("session") and pkey in SESS.s else None
+    eff_sess = p_sess or rec.get("session")
+    eff_turn = SESS.s[p_sess]["turn"] if p_sess else rec.get("turn")
+    pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None, p_sess) if agent_turn else None
     if pin and pin.get("once"):
         # 02.10: фиксация «на один шаг» — привязывается к ходу, чей запрос пришёл первым, и снимается, когда начался следующий ход
-        if "turn" not in pin and pin.get("after_turn") is not None and rec.get("turn") == pin["after_turn"]:
-            pin = pin.get("prev")                       # текущий ход доигрывается на прежней фиксации/лестнице
+        if "turn" not in pin and pin.get("after_turn") is not None and eff_turn == pin["after_turn"]:
+            # текущий ход доигрывается на прежней фиксации (под тем же ключом) или на той, что под ней (адрес, глобальная), или на лестнице
+            below = [PINS.get(k) for k in (rec.get("session"), p_sess, f"{agent}:{sid}" if sid else None, "global") if k and k != pin.get("scope")]
+            pin = pin.get("prev") or next((x for x in below if x and not x.get("once")), None)
         elif "turn" not in pin:
-            pin["turn"], pin["sess"] = rec.get("turn"), rec.get("session")
-            st0 = ESC.st.get(rec.get("session"))      # снимок лестницы (ступень, что пробовали, база, форма) — вернём после шага
+            pin["turn"], pin["sess"] = eff_turn, eff_sess
+            st0 = ESC.st.get(eff_sess)                # снимок лестницы (ступень, что пробовали, база, форма) — вернём после шага
             pin["esc"] = json.loads(json.dumps(st0, default=list)) if st0 else None
             save_pins()
-        elif pin["turn"] != rec.get("turn"):
+        elif pin["turn"] != eff_turn and (pin.get("sess") in (None, eff_sess)):
             end_once(pin.get("scope"), pin)
-            pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None)
+            pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None, p_sess)
     if pin:
         esc_on = ladder_on = False                           # фиксация в ЦУП выключает лестницу этой сессии
     esc_tool = False
