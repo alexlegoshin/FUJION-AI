@@ -399,6 +399,33 @@ async def pending():
     return [{k: v for k, v in it.items() if k != "event"} for it in ITEMS.values() if it["state"] == "pending"]
 
 
+# 07.10: (агент, запуск) -> время, когда MCP-сервер агента отдал ему инструменты моста; на диске — переживает перезапуск моста
+HELLO_PATH = os.path.splitext(DB)[0] + ".hello.json"
+try:
+    HELLO = {k: v for k, v in json.load(open(HELLO_PATH)).items() if time.time() - v < 7 * 86400}
+except Exception:
+    HELLO = {}
+
+
+@app.post("/hello")
+async def hello(request: Request):
+    j = await request.json()
+    HELLO[f"{j.get('agent')}:{j.get('session')}"] = time.time()
+    try:
+        with open(HELLO_PATH + ".tmp", "w") as fh:
+            json.dump(HELLO, fh)
+        os.replace(HELLO_PATH + ".tmp", HELLO_PATH)
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+@app.get("/hello")
+async def hello_list():
+    """кто из запусков агентов реально получил инструменты моста: {"агент:rid": время}"""
+    return HELLO
+
+
 @app.get("/session_ok")
 async def session_ok():
     """кому сейчас разрешено «на эту сессию» (win_cmd без вопроса)"""

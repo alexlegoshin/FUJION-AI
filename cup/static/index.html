@@ -776,7 +776,10 @@ async function launches(){
     const nowHtml = w ? `<div class="prev" title="запрос агента к модели, идёт прямо сейчас">● сейчас${w.sub ? " (подагент)" : ""}: ${esc(w.model || "модель выбирается")} — ${esc(w.phase)}${
         w.phase === "читает контекст" && w.prompt_total ? ` ${kk(w.prompt_done)} из ${kk(w.prompt_total)} (${Math.round(100 * w.prompt_done / w.prompt_total)} %)` : ""}${
         w.phase === "пишет ответ" ? ` · ${w.decoded || 0} ток.` : ""} · ${mmss(w.age_s || 0)}</div>` : "";
-    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}
+    // 07.10: получил ли агент инструменты моста к Windows (MCP подключился); у prime моста нет by design
+    const brP = x.agent === "prime" ? "" : x.bridge_hello ? '<span class="pill p-ok" title="агент получил инструменты моста к Windows">мост ✓</span>'
+      : (Date.now() / 1000 - x.created > 90 && v && v.seen && Date.now() / 1000 - v.seen < 600) ? '<span class="pill p-warn" title="MCP-сервер моста не отдал агенту инструменты: Windows-команды агенту недоступны (проверь пакет mcp / конфиг агента)">мост не подключён</span>' : "";
+    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}${brP}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${w ? " · работает сейчас" : v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
       ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}${nowHtml}
       ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
@@ -870,7 +873,10 @@ async function transcript(rid){
       : b.type === "tool_result" ? `<div class="tool">← ${esc((typeof b.content === "string" ? b.content : JSON.stringify(b.content)).slice(0, 600))}</div>` : "").join("");
   const msgs = (t.messages || []).map(m => `<div class="tm ${m.role}"><div class="who">${esc(m.role)}</div>${blocks(m.content)}
       ${(m.tool_calls || []).map(c => `<div class="tool">→ ${esc(c.function && c.function.name)} ${esc(String(c.function && c.function.arguments).slice(0, 400))}</div>`).join("")}</div>`).join("");
-  $("d-body").innerHTML = `<div class="faint mono">${esc(t.model)} · ступень ${t.rung ?? "—"} · ${esc(t.form || "")} · ${ago(t.ts)}</div>` + msgs;
+  // 07.10: последний ответ модели (в теле запроса его ещё нет — Диспетчер дописывает отдельно)
+  const rp = t.reply ? `<div class="tm assistant"><div class="who">assistant · ответ ${esc(t.reply.model || "")} · ${ago(t.reply.ts)}</div>${t.reply.content ? `<pre>${esc(t.reply.content)}</pre>` : ""}
+      ${(t.reply.tool_calls || []).map(c => `<div class="tool">→ ${esc(c.function && c.function.name)} ${esc(String(c.function && c.function.arguments).slice(0, 400))}</div>`).join("")}</div>` : "";
+  $("d-body").innerHTML = `<div class="faint mono">${esc(t.model)} · ступень ${t.rung ?? "—"} · ${esc(t.form || "")} · ${ago(t.ts)}</div>` + msgs + rp;
   $("d-body").scrollTop = $("d-body").scrollHeight;
 }
 $("d-close").onclick = () => $("drawer").hidden = true;

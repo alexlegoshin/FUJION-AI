@@ -25,7 +25,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"], "description": "default cmd"},
                                                        "cwd": {"type": "string", "description": "Absolute folder, either /mnt/e/Documents/Agents/proj or E:\\Documents\\Agents\\proj"}}, "required": ["command"]}},
     {"name": "job_start", "description": "Start a long-running Windows command in the background (simulation, build, local web server). Needs human approval. Output goes to <cwd>/.jobs/<id>.log; "
-     "the reply says whether the process is still alive after 2 s. cmd by default, shell=powershell for PowerShell; use C:\\anaconda3\\python.exe (not bare `python`). "
+     "the reply says whether the process is still alive after ~6 s and whether its port listens (a busy port is refused at once — pick another, e.g. 8100-8199). cmd by default, shell=powershell for PowerShell; use C:\\anaconda3\\python.exe (not bare `python`). "
      "Example web server: command `C:\\anaconda3\\python.exe -m http.server 8000`, cwd = the site folder.",
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"]},
                                                        "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
@@ -97,6 +97,10 @@ def main():
                    "serverInfo": {"name": "fujion-bridge", "version": "0.1"}}
         elif meth == "tools/list":
             res = {"tools": TOOLS}
+            try:      # 07.10: агент получил инструменты моста — отметка для ЦУП («мост ✓»; у hermes без пакета mcp её не было бы)
+                http("POST", "/hello", {"agent": AGENT, "session": SESSION, "pid": os.getpid()}, timeout=3)
+            except Exception:
+                pass
         elif meth == "tools/call":
             p = m.get("params") or {}
             text, err = call(p.get("name"), p.get("arguments") or {})

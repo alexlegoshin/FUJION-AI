@@ -10,7 +10,7 @@
 | 06 | служба `fujion-relief` — сторож Windows гасит модели при аварии | root |
 | 07 | llama-swap v260, служба на 127.0.0.1:8080, конфиг `~/fujion/models/llama-swap.yaml` | root |
 | 08 | opencode из `agents/opencode` (Bun, baseline, `OPENCODE_VERSION`) | phoenix |
-| 09 | hermes-agent из `agents/hermes-agent` (`uv sync --frozen`) | phoenix |
+| 09 | hermes-agent из `agents/hermes-agent` (`uv sync --frozen --extra mcp` — без mcp нет моста к Windows) | phoenix |
 | 10 | claude-code, kimi-code, prime-agent — официальные сборки | phoenix |
 | 11–14 | загрузка моделей через `tools/hf_get.sh` (докачка до размера + SHA256): OmniCoder, генералист, монстр (`~/models-nvme`, C:) и без цензуры, картинки/видео/голос | phoenix |
 

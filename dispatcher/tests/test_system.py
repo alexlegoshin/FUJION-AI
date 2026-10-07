@@ -423,6 +423,38 @@ class Live(unittest.TestCase):
         w.join(); slow.join()
         httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "clear": True})
 
+    def test_preload_does_not_evict_working_model(self):
+        """07.10 (живой прогон opencode + hermes): запуск второго агента не предзагружает свою модель поверх той, на которой другой
+        агент только что работал (раньше omni-q4x2 выгнала omni-q4 между запросами opencode — кэш потерян, лишние перезагрузки)"""
+        httpx.post(f"{T1.U}/a/opencode/pe1/v1/chat/completions", timeout=30,
+                   json={"model": "omni-q4", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "работаю"}]})
+        e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "hermes", "rid": "pe2", "message": "x", "parallel": True, "preload": True}).json()
+        self.assertEqual(e["model"], "omni-q4x2")
+        self.assertFalse(e["preloading"], e)
+        self.assertEqual(httpx.get(f"{T1.U}/admin/state").json()["running"], "omni-q4")
+
+    def test_resume_alias_keeps_session(self):
+        """07.10: hermes и др. без заголовка сессии — «Продолжить» (новый адрес) продолжает ту же сессию: ход и шаг не начинаются заново"""
+        U = lambda r: f"{T1.U}/a/hermes/{r}/v1/chat/completions"
+        m = [{"role": "user", "content": "задача"}]
+        httpx.post(U("ha1"), json={"model": "auto", "tools": TOOLS_OC, "messages": m}, timeout=30)
+        self.assertTrue(httpx.post(f"{T1.U}/admin/alias", json={"addr": "hermes:ha2", "session": "hermes:ha1"}).json()["ok"])
+        m2 = m + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "продолжаем"}]
+        httpx.post(U("ha2"), json={"model": "auto", "tools": TOOLS_OC, "messages": m2}, timeout=30)
+        log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
+        self.assertEqual((log["session"], log["turn"]), ("hermes:ha1", 2))
+        lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]["hermes:ha1"]
+        self.assertEqual(lad["addr"], "hermes:ha2")                          # карточка ЦУП найдёт сессию по новому адресу
+
+    def test_transcript_has_final_reply(self):
+        """07.10: в транскрипте есть и последний ОТВЕТ модели (раньше — только тело запроса: итог шага в ЦУП не был виден)"""
+        for stream in (False, True):
+            httpx.post(f"{T1.U}/a/opencode/tr{int(stream)}/v1/chat/completions", timeout=30,
+                       json={"model": "auto", "stream": stream, "tools": TOOLS_OC, "messages": [{"role": "user", "content": "итог?"}]}).read()
+            t = httpx.get(f"{T1.U}/admin/transcript", params={"addr": f"opencode:tr{int(stream)}"}).json()
+            self.assertEqual(t["reply"]["role"], "assistant", (stream, t.get("reply")))
+            self.assertTrue(t["reply"]["content"], stream)
+
     def test_ladder_shows_request_in_flight(self):
         """07.10: пока запрос агента идёт, /admin/ladder отдаёт «сейчас» (модель, фаза, сколько длится); закончился — пропадает"""
         import threading, time
@@ -878,6 +910,26 @@ class RestartKeepsTurns(unittest.TestCase):
         msgs3 = msgs2 + [{"role": "user", "content": "окружение — в conda"}]
         r3 = app.SESS.classify({"messages": msgs3, "tools": [1]}, {}, "agent", "opencode", "ses_x")
         self.assertEqual((r3["turn"], r3["turn_new"]), (2, 1))
+
+
+class NoEvictParallel(unittest.TestCase):
+    """07.10: два агента на разных моделях OmniCoder не гоняют модель туда-обратно, пока другой работает"""
+    def test_choice(self):
+        d = tempfile.mkdtemp()
+        os.environ.update(DISPATCHER_JOURNAL=os.path.join(d, "journal.db"), DISPATCHER_TEST="1")
+        import importlib, sys, time
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        app = importlib.import_module("app")
+        A, B = "opencode:sa", "hermes:sb"
+        app.ADDR.update({A: "opencode:ra", B: "hermes:rb"})
+        app.SEEN.update({A: time.time(), B: time.time()})
+        app.LAST_MODEL[A] = "omni-q4x2"
+        m, why = app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B)
+        self.assertEqual(m, "omni-q4x2"); self.assertIn("рассуждением", why)
+        self.assertEqual(app.no_evict_choice("gen", "omni-q4x2", 20000, B), ("gen", None))            # gen — как просили
+        self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 79000, B)[0], "omni-q6x2")     # не влезает — без подмены
+        app.SEEN[A] = time.time() - 600
+        self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B), ("omni-q6x2", None))  # другой давно молчит
 
 
 class JailTest(unittest.TestCase):

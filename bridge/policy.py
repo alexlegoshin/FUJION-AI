@@ -37,6 +37,10 @@ DENY = [
     (r"\bwsl(?:\.exe)?\s+--?(?:shutdown|unregister|terminate|import|export|set-default|mount|unmount|install|update)\b", "управление WSL (стек FUJION)"),
     (r"Clear-RecycleBin|\brd\s+/s\s+/q\s+[a-z]:\\\$Recycle", "безвозвратная очистка Корзины"),
 ]
+# 07.10 (живой прогон TutorScope): opencode в лайт-контроле сам выполнил `conda tos accept … r, msys2` — принял условия Anaconda
+# от имени Алексея. Соглашения, лицензии, EULA принимает только человек. По СЫРОЙ строке: программа часто указана путём (…\conda.exe)
+AGREE = (r"\bconda(?:\.exe|\.bat)?\s+tos\s+accept\b|--accept-(?:package|source)-agreements|--accept-?licen[cs]es?\b|--accept-eula|/ACCEPTEULA|-AcceptEula"
+         r"|\bsdkmanager\b.*--licenses|\bCONDA_PLUGINS_AUTO_ACCEPT_TOS\b")
 ASK = [
     (r"\b(?:del|erase|rd|rmdir)\b|Remove-Item|\bri\b|\brm\b|Clear-Content", "удаление"),
     (r"\brobocopy\b.*\s/(?:mir|purge|mov|move)\b|\bmove\b|Move-Item|\bmv\b", "перенос / зеркалирование"),
@@ -92,6 +96,8 @@ def classify(command, kind="win_cmd", cwd_win=None):
     for rx, why in DENY:                      # запрет — по сырой строке (системные пути важны)
         if re.search(rx, c, I):
             return "deny", why
+    if re.search(AGREE, c, I):
+        return "ask", "принятие соглашения / лицензии от имени человека"
     why = _shared_env_install(c)              # по сырой строке: тут путь (…\envs\…) и решает
     if why:
         return "ask", f"установка в общее окружение — {why}"

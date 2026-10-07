@@ -225,8 +225,10 @@ def apply_bypass(agent, cfgdir):
     return BYPASS_ARGS.get(agent, []), [(TRASH_RM, "/usr/bin/rm"), (TRASH_RM, "/usr/bin/unlink")]
 
 
-# продолжить последнюю сессию агента в этом проекте (01.10, ЦУП «Продолжить»); hermes — флаг до подкоманды chat
-CONTINUE = {"claude": ["--continue"], "opencode": ["--continue"], "kimi": ["--continue"], "prime": ["-c"]}
+# продолжить последнюю сессию агента в этом проекте (01.10, ЦУП «Продолжить»).
+# 07.10: hermes — `chat --resume latest` (последняя сессия этой папки). Было `hermes --continue chat`: у --continue необязательный
+# аргумент-имя, и hermes искал сессию с названием «chat» — «Продолжить» у hermes не работал никогда («No session found matching 'chat'»)
+CONTINUE = {"claude": ["--continue"], "opencode": ["--continue"], "kimi": ["--continue"], "prime": ["-c"], "hermes": ["--resume", "latest"]}
 
 
 def main():
@@ -245,7 +247,7 @@ def main():
             print(f"снимок проекта перед запуском: {sp.replace('/mnt/e/', 'E:/')}")
     rid = rid or secrets.token_hex(3)
     if "--resume" in argv:
-        CMD[agent] = ([CMD[agent][0], "--continue"] + CMD[agent][1:]) if agent == "hermes" else CMD[agent] + CONTINUE[agent]
+        CMD[agent] = CMD[agent] + CONTINUE[agent]
     url, how, shapes = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
     configs(cfgdir, url, default="auto" if how == "Диспетчер" else "omni-q4")     # 01.10 вечер: без Диспетчера — тоже Q4

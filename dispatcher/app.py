@@ -52,6 +52,8 @@ class Journal:
             self.db.commit()
         if rec.get("_live") and LIVE.get(rec.get("session"), {}).get("rq") == rec["_live"]:
             LIVE.pop(rec["session"], None)                 # запрос закончен — «сейчас: …» в ЦУП гаснет
+        if rec.get("_tr"):
+            save_reply(rec)
         try:
             if rec.get("step_id"):
                 STEPS.absorb(rec["step_id"], rec)          # телеметрия шага агента
@@ -363,6 +365,7 @@ def load_state():
     for s, st in (d.get("sess") or {}).items():
         if fresh(s):
             SESS.s[s] = dict(dict(turn=0, last_user=None, n_msgs=0, last_body=None, last_body_ts=0, requests=0), **st)
+    ALIAS.update({a: s for a, s in (d.get("alias") or {}).items() if fresh(s)})
 
 
 SESS_KEEP = ("turn", "last_user", "n_msgs", "n_msgs_turn0", "requests", "agent", "how", "parent")
@@ -372,7 +375,7 @@ def save_state():
     try:
         with SESS.lock:
             sess = {s: {k: v[k] for k in SESS_KEEP if k in v} for s, v in SESS.s.items() if s in SEEN}
-        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess}, ensure_ascii=False, default=str)
+        txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess, "alias": ALIAS}, ensure_ascii=False, default=str)
         if txt != _STATE_LAST[0]:
             open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
             _STATE_LAST[0] = txt
@@ -649,6 +652,7 @@ async def route(model_req, est, client, service=None, session=None):
 HINTS = {}                       # "агент:id адреса" -> {"model", "ts", "need"} — выбор estimate для сессии, маршрут auto берёт его
 ADDR = {}                        # сессия -> "агент:id адреса запуска" (ЦУП связывает свой запуск с сессией агента)
 SEEN = {}                        # сессия -> время последнего запроса агента (для «работают параллельно»)
+ALIAS = {}                       # 07.10: адрес «агент:новый rid» -> сессия, которую он продолжает (ЦУП «Продолжить»; state.json)
 # 07.10: сессия -> идущий СЕЙЧАС запрос агента {rq, since, model, phase: очередь | оценка задачи | запрос, est}. ЦУП показывал
 # «активен 5 мин назад», пока gen читал 30K контекста; теперь — «сейчас: gen читает контекст 27.7K из 29.8K · 2:40»
 LIVE = {}
@@ -711,6 +715,28 @@ def sibling_choice(model, running, est, session):
     return (running, f"брат {running} уже загружен — без перезагрузки" + ("" if others else " (параллельной работы нет)")) if fits(running, est) else (model, None)
 
 
+OMNI = ("omni-q4", "omni-q4x2", "omni-q6", "omni-q6x2")
+LAST_MODEL = {}                   # сессия -> модель её последнего запроса
+
+
+def no_evict_choice(model, running, est, session):
+    """07.10 (живой прогон opencode + hermes): два агента на РАЗНЫХ моделях OmniCoder работают по очереди, и каждое чередование —
+    перезагрузка (~20 с) и перечитывание всего контекста другого агента (56K ≈ 3 мин): hermes поднялся по лестнице на omni-q6x2,
+    opencode остался на omni-q4. Теперь: если на загруженной модели прямо сейчас (≤ 120 с) работает ДРУГОЙ запуск, а этому сессии
+    по лестнице нужна другая модель того же семейства — остаёмся на загруженной, вместо «модели сильнее» — рассуждение.
+    gen/монстр/фиксации не трогаем. -> (модель, пояснение | None)"""
+    if not running or model == running or model not in OMNI or running not in OMNI:
+        return model, None
+    if PROFILES.get(running, {}).get("ctx", 0) - CFG.get("max_tokens_cap_think", 12288) < est:
+        return model, None                                   # контекст не влезает в загруженную — без вариантов
+    mine = ADDR.get(session)
+    other = [s for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= 120
+             and (LAST_MODEL.get(s) == running or LIVE.get(s, {}).get("model") == running)]
+    if not other:
+        return model, None
+    return running, f"параллельно с {other[0].split(':')[0]}: без перезагрузки — {running} с рассуждением вместо {model}"
+
+
 def choose_base(need, parallel):
     """база по контексту: двойные профили — если работают параллельно и слот вмещает; порядок — route.start_order
     (01.10 вечер: старт с Q4, Q6 — ступень эскалации; было Q6 → Q4)"""
@@ -740,8 +766,64 @@ def stop_reply(text, anthropic, model):
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}
 
 
+def reply_absorb(obj, rec):
+    """07.10: текст ответа модели и вызванные инструменты (поток OpenAI/Anthropic или целый ответ) -> rec["_reply"] — в транскрипт.
+    Транскрипт = тело ЗАПРОСА, и итогового ответа шага в нём не было: «Транскрипт» в ЦУП обрывался на последнем результате инструмента"""
+    rp = rec.setdefault("_reply", {"text": "", "tools": []})
+    if len(rp["text"]) > 200_000:
+        return
+    for ch in obj.get("choices") or []:
+        d = ch.get("delta") or ch.get("message") or {}
+        if isinstance(d.get("content"), str):
+            rp["text"] += d["content"]
+        for tc in d.get("tool_calls") or []:
+            f = tc.get("function") or {}
+            if f.get("name"):
+                rp["tools"].append({"name": f["name"], "arguments": f.get("arguments") or ""})
+            elif rp["tools"] and f.get("arguments"):
+                rp["tools"][-1]["arguments"] += f["arguments"]
+    t = obj.get("type")
+    if t == "content_block_start" and (obj.get("content_block") or {}).get("type") == "tool_use":
+        rp["tools"].append({"name": obj["content_block"].get("name"), "arguments": ""})
+    elif t == "content_block_delta":
+        d = obj.get("delta") or {}
+        if d.get("type") == "text_delta":
+            rp["text"] += d.get("text", "")
+        elif d.get("type") == "input_json_delta" and rp["tools"]:
+            rp["tools"][-1]["arguments"] += d.get("partial_json", "")
+    elif obj.get("type") == "message" and isinstance(obj.get("content"), list):
+        for b in obj["content"]:
+            if b.get("type") == "text":
+                rp["text"] += b.get("text", "")
+            elif b.get("type") == "tool_use":
+                rp["tools"].append({"name": b.get("name"), "arguments": json.dumps(b.get("input"), ensure_ascii=False)})
+
+
+def save_reply(rec):
+    """дописать ответ модели в транскрипт сессии (поле reply), если этот запрос транскрипт и записал"""
+    rp = rec.get("_reply")
+    if not rec.get("_tr") or not rp or not (rp["text"].strip() or rp["tools"]):
+        return
+    try:
+        p = os.path.join(TRANS_DIR, re.sub(r"[^\w.\-]", "_", rec.get("session") or "unknown")[:120] + ".json")
+        d = json.load(open(p))
+        if d.get("ts", 0) > rec["_tr"] + 0.5:
+            return                                        # транскрипт уже переписан более новым запросом
+        d["reply"] = {"role": "assistant", "content": rp["text"], "tool_calls": [{"type": "function", "function": t} for t in rp["tools"]],
+                      "ts": time.time(), "model": rec.get("model")}
+        with open(p + ".tmp", "w") as fh:
+            json.dump(d, fh, ensure_ascii=False)
+        os.replace(p + ".tmp", p)
+    except Exception:
+        pass
+
+
 def absorb(obj, rec):
-    """цифры из ответа llama-server: timings (OpenAI) или usage (оба пути)"""
+    """цифры из ответа llama-server: timings (OpenAI) или usage (оба пути) + текст ответа для транскрипта"""
+    try:
+        reply_absorb(obj, rec)
+    except Exception:
+        pass
     t = obj.get("timings") or {}
     if t:
         rec.update(prompt_n=t.get("prompt_n"), cache_n=t.get("cache_n"), gen_n=t.get("predicted_n"), prompt_ms=t.get("prompt_ms"), gen_ms=t.get("predicted_ms"))
@@ -912,7 +994,9 @@ async def add_live(out, snap):
             continue
         v = dict(LIVE[k], sub=child, age_s=round(now - LIVE[k]["since"]))
         v.pop("rq", None)
-        if v.get("model") and running and v["model"] != running:
+        if str(v.get("phase", "")).startswith("очередь"):
+            pass                                            # ждёт свою модель, пока на другой идут чужие запросы
+        elif v.get("model") and running and v["model"] != running:
             v["phase"] = "загрузка модели"
         elif v.get("phase") == "запрос" and v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1:
             sl = slots[0]
@@ -1311,6 +1395,11 @@ async def start_preload(model):
     cur = await running_model()
     if model == cur or await running_model("starting") or cur in ("gen", "monster"):
         return False
+    # 07.10 (живой прогон, opencode + hermes): запуск второго агента предзагрузил omni-q4x2 и выгнал omni-q4, на которой opencode работал
+    # между запросами, — тот потерял кэш и перечитывал 54K заново (~2.5 мин), а hermes ждал. На модели, где кто-то работает
+    # (запрос идёт или был за последние 60 с), предзагрузку не делаем: переход сделает первый настоящий запрос через очередь
+    if cur and (LIVE or any(time.time() - t < 60 for t in SEEN.values())):
+        return False
     ok, free = GUARD.fits(model, cur)
     if not ok:
         return False
@@ -1525,6 +1614,18 @@ async def admin_consult_run(request: Request):
     return {"ok": True, "id": cid}
 
 
+@app.post("/admin/alias")
+async def admin_alias(request: Request):
+    """{addr: "агент:новый rid", session: "агент:…"} — новый запуск («Продолжить») продолжает эту сессию Диспетчера"""
+    j = await request.json()
+    a, s = str(j.get("addr") or ""), str(j.get("session") or "")
+    if not re.fullmatch(r"[\w\-]+:[\w\-]+", a) or ":" not in s:
+        return JSONResponse({"error": "нужны addr и session"}, status_code=400)
+    ALIAS[a] = s
+    save_state()
+    return {"ok": True, "addr": a, "session": s}
+
+
 @app.get("/admin/transcript")
 async def admin_transcript(session: str = "", addr: str = ""):
     """переписка сессии, какой её видела модель (последний запрос): по ключу сессии или по адресу запуска «агент:id»
@@ -1609,7 +1710,10 @@ async def proxy(full: str, request: Request):
     rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
                n_msgs=len(body.get("messages") or []), n_tools=len(body.get("tools") or []), est_tokens=est, keepalives=0,
                user_hash=hashlib.sha256(u.encode()).hexdigest()[:16], user_preview=u[:500], note=img_note)
-    rec.update(SESS.classify(body, dict(request.headers), client, agent, sid))
+    # 07.10: «Продолжить» у агента без своего заголовка сессии (hermes и др.) — новый адрес /a/<агент>/<новый id>; ЦУП сообщает
+    # /admin/alias, что это та же сессия — иначе для Диспетчера новая: шаги снова с первого, лестница и память провала сброшены
+    sid_key = ALIAS.get(f"{agent}:{sid}", "").split(":", 1)[-1] if sid and f"{agent}:{sid}" in ALIAS else sid
+    rec.update(SESS.classify(body, dict(request.headers), client, agent, sid_key))
     try:
         model, rule = await route(body.get("model"), est, client, rec.get("service"), rec.get("session"))
     except Blocked as e:
@@ -1811,15 +1915,26 @@ async def proxy(full: str, request: Request):
     running = await running_model()
     # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
     if client == "agent" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")):
-        m2, why2 = sibling_choice(model, running, est, rec.get("session"))
+        # 07.10: брат, который ещё ГРУЗИТСЯ, — тоже «загружен»: иначе запрос во время загрузки omni-q4x2 просил omni-q4, и llama-swap
+        # перезагружал одинарную обратно (живой прогон opencode + hermes)
+        m2, why2 = sibling_choice(model, running or await running_model("starting"), est, rec.get("session"))
         if why2:
             model, rule = m2, rule + " · " + why2
+        m3, why3 = no_evict_choice(model, running, est, rec.get("session")) if agent != "cup" else (model, None)   # чат ЦУП — кнопки человека
+        if why3:
+            model, rule = m3, rule + " · " + why3
+            body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=True)
+    if rec.get("session"):
+        LAST_MODEL[rec["session"]] = model
     if model != running and POL["guard"]:
         ok, free = GUARD.fits(model, running)
         if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
             model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
         elif not ok:
             return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её держит Windows. Попробуй позже.", f"не влезает: свободно {free} МиБ")
+    if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"] and GUARD.current not in (None, model) and sum(GUARD.active.values()):
+        # 07.10: в карточке ЦУП видно, ЧЕГО ждёт запрос: «omni-q4 — очередь: занята omni-q4x2»
+        LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
     try:
         await GUARD.acquire(model, _gcfg.get("queue_timeout_s", 600))
     except asyncio.TimeoutError:
@@ -1831,6 +1946,7 @@ async def proxy(full: str, request: Request):
     if agent_turn and not rec.get("service"):
         save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
                                                    "rung": rec.get("rung"), "form": rec.get("form"), "think": rec["think"], "turn": rec.get("turn")})
+        rec["_tr"] = time.time()          # 07.10: ответ модели допишется в этот транскрипт (save_reply в JOURNAL.write)
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)

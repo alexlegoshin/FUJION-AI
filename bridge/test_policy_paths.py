@@ -36,6 +36,14 @@ class PolicyPaths(unittest.TestCase):
                   "E:\\Documents\\Agents\\proj\\.venv\\Scripts\\pip.exe install x", "npm install", "npm install express"]:
             self.assertEqual(self.r(c), "allow", c)
 
+    def test_agreements_ask(self):
+        """07.10: соглашения/лицензии — только человек"""
+        for c in ["C:\\anaconda3\\Scripts\\conda.exe tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r",
+                  "winget install Git.Git --accept-package-agreements --accept-source-agreements", "set CONDA_PLUGINS_AUTO_ACCEPT_TOS=yes && conda create -n x",
+                  "procdump.exe /ACCEPTEULA -ma 123"]:
+            self.assertEqual(P.classify(c, "win_cmd", "E:\\Documents\\Agents\\proj"), ("ask", "принятие соглашения / лицензии от имени человека"), c)
+        self.assertEqual(self.r("C:\\anaconda3\\Scripts\\conda.exe tos view"), "allow")
+
     def test_deny_unchanged(self):
         for c in ["reg add HKCU\\Software\\X /v a /d 1", 'del "C:\\Windows\\System32\\x.dll"', "shutdown /s /t 0", "netsh advfirewall set allprofiles state off"]:
             self.assertEqual(self.r(c), "deny", c)

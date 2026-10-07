@@ -515,6 +515,12 @@ async def agent_resume(rid: str):
         return JSONResponse({"error": "нет такого запуска"}, status_code=404)
     new = registry.new_id("r")
     pm = await current_perms()           # режим разрешений — текущий из Управления (не из старого запуска)
+    try:     # 07.10: новый адрес — продолжение той же сессии Диспетчера (агенты без своего заголовка сессии: hermes и др.)
+        live = await agent_launches_one(rid)
+        if live and live.get("session"):
+            await HC.post(f"{DISP}/admin/alias", json={"addr": f"{old['agent']}:{new}", "session": live["session"]}, timeout=5)
+    except Exception:
+        pass
     registry.add_launch(new, old["agent"], old["project"], old["profile"], old["pin"], parent=rid, perms=pm)
     await put_pin(old["agent"], new, old["pin"])
     open_terminal(old["agent"], old["project"], new, old["profile"] or "auto", resume=True, perms=pm)
@@ -558,6 +564,12 @@ async def agent_launches():
         pass
     for x in L:
         x["live"] = next((lad[a] for a in addrs_of(x["agent"], x["chain"]) if a in lad), None)
+    try:        # 07.10: получил ли ПОСЛЕДНИЙ запуск цепочки инструменты моста (MCP подключился) — у hermes без пакета mcp не было, и никто не видел
+        hello = (await HC.get(f"{BRIDGE}/hello", timeout=3)).json()
+        for x in L:
+            x["bridge_hello"] = hello.get(f"{x['agent']}:{x['rid']}")
+    except Exception:
+        pass
     try:        # 02.10: последняя консультация по сессии (ответ ждёт / доставлен в шаг N / не отправлять)
         cons = (await HC.get(f"{DISP}/admin/consults?n=60", timeout=5)).json().get("items", [])
     except Exception:

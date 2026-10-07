@@ -20,3 +20,5 @@ dispatcher/state.json
 dispatcher/consults/settings.json
 dispatcher/consults/*.transcript.txt
 dispatcher/settings.json
+bridge/bridge.jobs.json
+bridge/bridge.hello.json

@@ -325,7 +325,8 @@ def c_agents_list(a):
             state = (f"фиксация: {pin_txt(pin)}" if pin else "ещё не обращался к моделям" if not x.get("live")
                      else f"ступень {v.get('rung')}/{len(lad) - 1}: {rung_label(lad[v['rung']] if lad and v.get('rung') is not None and v['rung'] < len(lad) else None)}")
             n = len(x.get("chain") or [])
-            print(f"\n■ {x['agent']} · {x['project']}  [{state}]{' [' + PERM_NAME[x['perms']] + ']' if x.get('perms') in PERM_NAME else ''}")
+            br = "" if x["agent"] == "prime" else " [мост ✓]" if x.get("bridge_hello") else " [мост не подключён]" if time.time() - (x.get("created") or 0) > 90 and time.time() - (v.get("seen") or 0) < 600 else ""
+            print(f"\n■ {x['agent']} · {x['project']}  [{state}]{' [' + PERM_NAME[x['perms']] + ']' if x.get('perms') in PERM_NAME else ''}{br}")
             print(f"  {x['rid']} · начат {ago(x.get('created_first') or x['created'])}{(' · продолжений %d, последнее %s' % (n - 1, ago(x['created']))) if n > 1 else ''}"
                   f"{' · активен ' + ago(v['seen']) if v.get('seen') else ''}  сессия {v.get('session') or '—'}")
             w = v.get("now")                        # 07.10: строка «● сейчас: …» карточки
@@ -406,7 +407,7 @@ def c_agents_transcript(a):
 
     def show(t):
         print(f"{t.get('model')} · ступень {t.get('rung') if t.get('rung') is not None else '—'} · {t.get('form') or ''} · {ago(t.get('ts'))}")
-        ms = t.get("messages") or []
+        ms = (t.get("messages") or []) + ([t["reply"]] if t.get("reply") else [])     # 07.10: + последний ответ модели
         for m in ms[-a.last:] if a.last else ms:
             print(f"\n[{m.get('role')}]\n{blocks(m.get('content'))}")
             for c in m.get("tool_calls") or []:

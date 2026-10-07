@@ -136,6 +136,7 @@ class Bridge(unittest.TestCase):
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([t["name"] for t in json.loads(p.stdout.readline())["result"]["tools"]], ["win_cmd", "job_start", "wait_decision", "job_status", "job_stop"])
+        self.assertIn("claude:mcp1", httpx.get(U + "/hello").json())        # 07.10: отметка «мост подключён» для ЦУП
         self.decide_soon("allow", 0.5)
         send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "win_cmd", "arguments": {"command": "ver"}}})
         res = json.loads(p.stdout.readline())["result"]
