@@ -517,12 +517,38 @@ def trim_images(body, markers=(), keep=6):
     return body, f"картинок убрано: прошлых шагов {len(old)}, сверх {keep} в шаге {len(many)}"
 
 
+def _msg_text_len(msgs):
+    """длина ТЕКСТА сообщений (без JSON-экранирования: в коде каждый \\n и \\" в json.dumps — 2 символа, в аргументах вызовов — ещё раз)"""
+    n = 0
+    for m in msgs:
+        c = m.get("content")
+        if isinstance(c, str):
+            n += len(c)
+        elif isinstance(c, list):
+            for b in c:
+                if isinstance(b, dict):
+                    t = b.get("text")
+                    if t is None:
+                        t = b.get("input") if b.get("input") is not None else b.get("content")
+                        t = t if isinstance(t, str) else json.dumps(t, ensure_ascii=False) if t is not None else ""
+                    n += len(t)
+        for tc in m.get("tool_calls") or []:
+            f = tc.get("function") or {}
+            n += len(f.get("name") or "") + len(str(f.get("arguments") or ""))
+        n += 18                                           # разметка сообщения в шаблоне (~6 токенов)
+    return n
+
+
 def est_tokens(body):
+    """07.10: оценка по ТЕКСТУ сообщений / 3.0 (+ описания инструментов JSON / 3.3). Было: длина JSON всего тела / 3.3 — для кода
+    завышало на 18–24 % (экранирование): kimi с реальными ~57K «не влезал» в слот omni-q4x2 (74K) — лишняя перезагрузка на одинарную.
+    Калибровка по токенизатору OmniCoder на транскриптах claude/kimi/opencode: код — 1.00, русский текст — ~1.17 (запас)"""
     msgs = body.get("messages", [])
     if needs_vision(body):
         msgs = _strip_images(msgs)
-    n = len(json.dumps(msgs, ensure_ascii=False)) + len(json.dumps(body.get("tools", []), ensure_ascii=False)) + len(str(body.get("system", "")))
-    return int(n / CFG["route"].get("chars_per_token", 3.3))
+    text = _msg_text_len(msgs) + len(sys_text(body) if body.get("system") else "")
+    tools = len(json.dumps(body.get("tools", []), ensure_ascii=False))
+    return int(text / CFG["route"].get("chars_per_token_text", 3.0) + tools / CFG["route"].get("chars_per_token", 3.3))
 
 
 def last_user(body, markers=()):
