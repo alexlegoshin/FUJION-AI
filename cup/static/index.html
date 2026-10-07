@@ -172,6 +172,11 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
 .modes .card{display:flex;flex-direction:column;gap:8px} .modes p{margin:0;font-size:.84rem;color:var(--muted)}
 
 /* медиа */
+.msg.sum{align-self:stretch;max-width:none;border:1px dashed var(--line);border-radius:7px;padding:6px 10px;font-size:.86rem;opacity:.9}
+.msg.sum summary{cursor:pointer}
+.msg.sum pre{white-space:pre-wrap;margin:.4em 0 0}
+#c-list .ren{padding:0 5px;font-size:.8rem}
+#c-list input.ctin{width:100%;font:inherit}
 .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .gallery a{display:block;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:var(--card)}
 .gallery img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
@@ -235,6 +240,7 @@ th{font-weight:400;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase
             <button class="ghost" id="c-mic" title="Голосовой ввод: нажми — говори — нажми ещё раз">Голос</button>
             <select id="c-tts" title="Озвучка ответов"><option value="off">озвучка: выкл</option><option value="after">озвучка: после ответа</option><option value="live">озвучка: по ходу</option></select>
             <select id="c-voice" title="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
+            <button class="ghost" id="c-compact" title="Сжать раннюю историю в краткое содержание — разговор можно продолжать долго. Полный текст сохраняется, модель находит в нём детали поиском. Сжимается и само, когда история подходит к окну модели">Сжать</button>
             <button id="c-send">Отправить</button>
           </div>
           <div class="est" id="c-est"></div>
@@ -488,18 +494,34 @@ const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span clas
 let C = null;
 const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
 // все модели чата (01.10): авто — лестница, остальные напрямую; список — с пульта
-j("/api/chat/models").then(L => { if(!L) return; const keep = store.get("c-mdl") || "auto";
+const MCTX = {};                                // окно модели (токены) — для автосжатия
+j("/api/chat/models").then(L => { if(!L) return; const keep = store.get("c-mdl") || "auto"; L.forEach(m => MCTX[m.id] = m.ctx);
   $("c-mdl").innerHTML = L.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(""); $("c-mdl").value = keep; if(!$("c-mdl").value) $("c-mdl").value = "auto"; });
 // настройки чата помнятся (модель, думает, файлы, озвучка, голос)
 ["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
 ["c-think", "c-files"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });
 async function chatsList(){
   const L = await j("/api/chats") || [];
-  $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}">${esc(c.title)}<small>${ago(c.updated)} · ${c.n} сообщ.</small>
-      <button class="ghost del" data-cdel="${c.id}" title="Удалить разговор насовсем">×</button></li>`).join("")
+  $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}"><span class="ct">${esc(c.title)}</span><small>${ago(c.updated)} · ${c.n} сообщ.${c.compacted ? " · сжат" : ""}</small>
+      <button class="ghost ren" data-cren="${c.id}" title="Переименовать">✎</button><button class="ghost del" data-cdel="${c.id}" title="Удалить разговор насовсем">×</button></li>`).join("")
     : '<li class="faint" style="cursor:default">пока пусто</li>';
 }
+// переименование (07.10): ✎ -> поле; Enter — сохранить, Esc — отмена. После ручного имени автоназвание разговор не трогает
+function renameChat(li){
+  const id = li.dataset.c, span = li.querySelector(".ct"), old = span.textContent;
+  const inp = document.createElement("input"); inp.className = "ctin"; inp.value = old; span.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async ok => { if(done) return; done = true;
+    const t = inp.value.trim();
+    if(ok && t && t !== old){ const r = await post(`/api/chats/${id}/rename`, {title: t}); toast(r && r.ok ? "Переименовано" : (r && r.error) || "не вышло"); }
+    chatsList(); };
+  inp.addEventListener("keydown", ev => { if(ev.key === "Enter"){ ev.preventDefault(); finish(true); } else if(ev.key === "Escape") finish(false); });
+  inp.addEventListener("blur", () => finish(true));
+}
 $("c-list").onclick = async e => {
+  if(e.target.closest("input.ctin")) return;
+  const ren = e.target.closest("[data-cren]");
+  if(ren){ renameChat(ren.closest("li")); return; }
   const del = e.target.closest("[data-cdel]");
   if(del){                                     // удаление насовсем — вторым нажатием
     if(!del.dataset.sure){ del.dataset.sure = 1; del.textContent = "удалить?"; setTimeout(() => { if(del.isConnected){ delete del.dataset.sure; del.textContent = "×"; } }, 4000); return; }
@@ -511,7 +533,7 @@ $("c-list").onclick = async e => {
   const li = e.target.closest("[data-c]"); if(!li) return;
   const c = await j(`/api/chats/${li.dataset.c}`); if(!c) return;
   SAY.reset();
-  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false};
+  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false, titled: true};
   renderConv(true); chatsList();
 };
 $("c-new").onclick = () => { SAY.reset(); C = newConv(); $("c-est").textContent = ""; renderConv(); chatsList(); };
@@ -521,6 +543,7 @@ function renderConv(force){
   if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор. «Авто» — модель выбирает Диспетчер; «без цензуры» — Qwen или Gemma, без сети.<br>Перетащи файлы в поле ввода — модель прочитает их из папки Offline. Под ответом «авто» — оценка.</div>'; return; }
   const last = C.msgs.length - 1;
   el.innerHTML = C.msgs.map((m, i) => m.role === "user" ? `<div class="msg u"><div class="t">${esc(m.content)}</div></div>` :
+    m.role === "summary" ? `<div class="msg sum"><details><summary>история выше сжата (${m.covers || "?"} сообщ.) — дальше модель видит это краткое содержание; детали находит поиском по полному тексту · ${esc(m.model || "")}</summary><pre>${esc(m.content)}</pre></details></div>` :
     `<div class="msg a">${m.reasoning ? `<details ${m.done ? "" : "open"}><summary>рассуждение · ${m.reasoning.length} симв.</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
      ${m.tools && m.tools.length ? `<div class="tools">${m.tools.map(t => `<span>→ ${esc(t.name)} ${esc(t.args)}</span>`).join("")}</div>` : ""}
      <div class="t">${esc(m.content || "…")}</div>
@@ -542,18 +565,38 @@ $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTime
 ["c-mdl", "c-files"].forEach(id => $(id).addEventListener("change", () => estimate(false)));
 $("c-text").addEventListener("keydown", e => { if(e.key === "Enter" && e.ctrlKey) send(); });
 $("c-send").onclick = send;
-const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta, tools, model}) => ({role, content, reasoning, meta, tools, model}))});
+const saveConv = () => post(`/api/chats/${C.id}`, {messages: C.msgs.map(({role, content, reasoning, meta, tools, model, covers, ts}) => ({role, content, reasoning, meta, tools, model, covers, ts}))});
+// что уходит модели (07.10): после сжатия — сводка (system) + сообщения после неё; полный текст модель ищет инструментами
+function payload(exclude){
+  const k = C.msgs.map(m => m.role).lastIndexOf("summary"), out = [];
+  if(k >= 0) out.push({role: "system", content: "Краткое содержание более ранней части разговора:\n" + C.msgs[k].content});
+  C.msgs.slice(k + 1).forEach(m => { if(m !== exclude && (m.role === "user" || m.role === "assistant")) out.push({role: m.role, content: m.content}); });
+  return {messages: out, compacted: k >= 0};
+}
+async function compactNow(auto){
+  const n = C.msgs.filter(m => m.role === "user" || m.role === "assistant").length;
+  if(n < 4){ if(!auto) toast("Сжимать нечего — разговор короткий"); return false; }
+  $("c-est").textContent = auto ? "история подходит к окну модели — сжимаю…" : "сжимаю историю…"; $("c-compact").disabled = true;
+  const r = await post(`/api/chats/${C.id}/compact`, {model: $("c-mdl").value, keep: 4});
+  $("c-compact").disabled = false;
+  if(r && r.ok && r.messages && !r.skipped){ C.msgs = r.messages.map(m => Object.assign({done: true}, m)); renderConv(true); chatsList();
+    $("c-est").textContent = `история сжата (${r.covers} сообщ.) · ${r.model}`; return true; }
+  $("c-est").textContent = ""; toast(r ? (r.error || r.skipped || "не вышло") : "пульт недоступен"); return false;
+}
+$("c-compact").onclick = async () => { if(C.busy) return; C.busy = true; try{ await compactNow(false); } finally{ C.busy = false; } };
 async function send(){
   const text = $("c-text").value.trim(); if(!text || C.busy) return;
   const model = $("c-mdl").value;
   C.busy = true; $("c-send").disabled = true; $("c-text").value = ""; SAY.reset();
+  // автосжатие (07.10): история + новое сообщение > ~60 % окна модели — сначала сжать (≈3.3 символа на токен)
+  const chars = payload().messages.reduce((s, m) => s + (m.content || "").length, 0) + text.length;
+  if(chars / 3.3 > 0.6 * (MCTX[model] || 65536)) await compactNow(true);
   C.msgs.push({role: "user", content: text, done: true});
   const a = {role: "assistant", content: "", reasoning: "", meta: "жду модель…", done: false, tools: [], model}; C.msgs.push(a); renderConv(true);
   const t0 = Date.now(); let mname = "";
   try{
     const r = await fetch(`/api/chat/${C.id}`, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({model, think: $("c-think").checked, files: $("c-files").checked,
-                            messages: C.msgs.filter(m => m !== a).map(m => ({role: m.role, content: m.content}))})});
+      body: JSON.stringify(Object.assign({model, think: $("c-think").checked, files: $("c-files").checked}, payload(a)))});
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
     for(;;){                                   // поток — по мере генерации (буфер Диспетчера для чата снят)
       const {value, done} = await rd.read(); if(done) break;
@@ -578,6 +621,9 @@ async function send(){
   a.done = true; C.busy = false; $("c-send").disabled = false;
   if($("c-tts").value === "live") SAY.feed(a.content, true); else if($("c-tts").value === "after") SAY.say(a.content);
   renderConv(); await saveConv(); chatsList();
+  // автоназвание (07.10): после первого ответа загруженная модель придумывает имя по первому сообщению; переименовать/удалить — в списке
+  if(!C.titled && C.msgs.filter(m => m.role === "user").length === 1){ C.titled = true; const cid = C.id;
+    post(`/api/chats/${cid}/autotitle`, {model}).then(r => { if(r && r.ok && !r.skipped) chatsList(); }); }
 }
 // ---- файлы: перетащил в чат -> папка Offline (E:\Documents\Agents\Offline), модель читает их оттуда
 const chatBox = document.querySelector("#v-chat .chat");

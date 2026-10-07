@@ -10,6 +10,8 @@ db.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, p
 db.execute("CREATE TABLE IF NOT EXISTS launches (rid TEXT PRIMARY KEY, agent TEXT, project TEXT, profile TEXT, pin TEXT, created REAL, parent TEXT, hidden INTEGER DEFAULT 0)")
 if "perms" not in {r[1] for r in db.execute("PRAGMA table_info(launches)")}:
     db.execute("ALTER TABLE launches ADD COLUMN perms TEXT")       # 01.10: normal | bypass — с каким режимом запущен
+if "title_src" not in {r[1] for r in db.execute("PRAGMA table_info(chats)")}:
+    db.execute("ALTER TABLE chats ADD COLUMN title_src TEXT")      # 07.10: first (первое сообщение) | auto (придумала модель) | manual (человек)
 db.commit()
 
 
@@ -20,14 +22,32 @@ def new_id(prefix=""):
 # ---------------- чат
 def chats():
     with LOCK:
-        rows = db.execute("SELECT id, title, project, created, updated, messages FROM chats WHERE hidden=0 ORDER BY updated DESC LIMIT 200").fetchall()
-    return [{"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "n": len(json.loads(r[5] or "[]"))} for r in rows]
+        rows = db.execute("SELECT id, title, project, created, updated, messages, title_src FROM chats WHERE hidden=0 ORDER BY updated DESC LIMIT 200").fetchall()
+    out = []
+    for r in rows:
+        m = json.loads(r[5] or "[]")
+        out.append({"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "title_src": r[6] or "first",
+                    "n": sum(1 for x in m if x.get("role") in ("user", "assistant")), "compacted": any(x.get("role") == "summary" for x in m)})
+    return out
 
 
 def chat(cid):
     with LOCK:
-        r = db.execute("SELECT id, title, project, created, updated, messages FROM chats WHERE id=?", (cid,)).fetchone()
-    return {"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "messages": json.loads(r[5] or "[]")} if r else None
+        r = db.execute("SELECT id, title, project, created, updated, messages, title_src FROM chats WHERE id=?", (cid,)).fetchone()
+    return {"id": r[0], "title": r[1], "project": r[2], "created": r[3], "updated": r[4], "messages": json.loads(r[5] or "[]"),
+            "title_src": r[6] or "first"} if r else None
+
+
+def set_title(cid, title, src):
+    """07.10: src = auto (название придумала модель по первому сообщению) | manual (переименовал человек — авто больше не трогает)"""
+    with LOCK:
+        db.execute("UPDATE chats SET title=?, title_src=? WHERE id=?", (title, src, cid)); db.commit()
+
+
+def set_messages(cid, messages):
+    """07.10: после сжатия — та же история + вставленная сводка (updated не трогаем — это не новое сообщение)"""
+    with LOCK:
+        db.execute("UPDATE chats SET messages=? WHERE id=?", (json.dumps(messages, ensure_ascii=False), cid)); db.commit()
 
 
 def save_chat(cid, messages, title=None, project=None):
@@ -38,8 +58,8 @@ def save_chat(cid, messages, title=None, project=None):
             db.execute("UPDATE chats SET messages=?, updated=?, title=COALESCE(?, title), project=COALESCE(?, project) WHERE id=?",
                        (json.dumps(messages, ensure_ascii=False), now, title, project, cid))
         else:
-            db.execute("INSERT INTO chats (id, title, project, created, updated, messages) VALUES (?,?,?,?,?,?)",
-                       (cid, title or first[:60], project, now, now, json.dumps(messages, ensure_ascii=False)))
+            db.execute("INSERT INTO chats (id, title, project, created, updated, messages, title_src) VALUES (?,?,?,?,?,?,?)",
+                       (cid, title or first[:60], project, now, now, json.dumps(messages, ensure_ascii=False), "manual" if title else "first"))
         db.commit()
 
 

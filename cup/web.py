@@ -186,9 +186,98 @@ CHAT_MODELS = {"auto": "авто (лестница)", "omni-q4": "OmniCoder 9B �
                "free-qwen": "без цензуры · Qwen3.6-35B", "free-gemma": "без цензуры · Gemma-4-26B"}
 
 
+# окно модели (токены) — чат сжимает историю сам, когда она подходит к ~60 % окна (07.10). auto — по самой узкой ступени лестницы
+CHAT_CTX = {"auto": 65536, "omni-q4": 163840, "omni-q6": 131072, "omni-q4x2": 81920, "omni-q6x2": 65536,
+            "gen": 65536, "monster": 16384, "free-qwen": 65536, "free-gemma": 65536}
+
+# 07.10: «навык транскрипта» — после сжатия модель видит сводку, а полный разговор (пока его не удалили) ищет и читает инструментами
+HIST_TOOLS = [
+    {"type": "function", "function": {"name": "search_history", "description": "Search the FULL transcript of this conversation (including the part "
+                                      "that was compacted into a summary) for a word or regular expression. Returns message numbers with snippets.",
+                                      "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}}},
+    {"type": "function", "function": {"name": "read_history", "description": "Read messages of the full transcript of this conversation by number "
+                                      "(numbers come from search_history; 1 = first message).",
+                                      "parameters": {"type": "object", "properties": {"start": {"type": "integer"}, "count": {"type": "integer"}},
+                                                     "required": ["start"]}}},
+]
+HIST_SYS = ("Ранняя часть этого разговора сжата в краткое содержание (выше). Если нужна точная деталь из неё — цитата, число, код, "
+            "имя файла — найди её в полном тексте разговора инструментами search_history и read_history, не выдумывай.")
+
+
+def _hist_msgs(cid):
+    import registry
+    c = registry.chat(cid)
+    return [m for m in (c or {}).get("messages", []) if m.get("role") in ("user", "assistant")]
+
+
+def history_call(cid, name, args):
+    import re
+    try:
+        a = json.loads(args or "{}")
+    except Exception:
+        a = {}
+    msgs = _hist_msgs(cid)
+    if not msgs:
+        return "транскрипт пуст или удалён"
+    if name == "search_history":
+        pat = str(a.get("pattern") or "").strip()
+        if not pat:
+            return "нужен pattern"
+        try:
+            rx = re.compile(pat, re.I)
+        except re.error:
+            rx = re.compile(re.escape(pat), re.I)
+        hits = []
+        for i, m in enumerate(msgs, 1):
+            t = m.get("content") or ""
+            for mt in rx.finditer(t):
+                s = max(0, mt.start() - 120)
+                hits.append(f"#{i} {m['role']}: …{t[s:mt.end() + 120]}…".replace("\n", " "))
+                break
+            if len(hits) >= 20:
+                break
+        return "\n".join(hits) if hits else f"«{pat}» в разговоре не найдено (сообщений {len(msgs)})"
+    if name == "read_history":
+        st = max(1, int(a.get("start") or 1)); n = max(1, min(int(a.get("count") or 4), 10))
+        out = [f"#{i} {m['role']}:\n{(m.get('content') or '')[:3000]}" for i, m in enumerate(msgs, 1) if st <= i < st + n]
+        return "\n\n".join(out) if out else f"нет сообщений с №{st} (всего {len(msgs)})"
+    return f"нет инструмента {name}"
+
+
+async def ask_model(cid, model, messages, max_tokens=600):
+    """короткий служебный запрос (название, сжатие) — без потока, без рассуждения. Сессия svc-cup:<id> — удаление разговора стирает и её"""
+    url = f"{DISP}/offline/v1/chat/completions" if model in FREE else f"{DISP}/v1/chat/completions"
+    r = await HC.post(url, headers={"X-Fujion-Session": f"svc-cup:{cid}"}, timeout=900,
+                      json={"model": model, "messages": messages, "max_tokens": max_tokens, "stream": False,
+                            "chat_template_kwargs": {"enable_thinking": False}})
+    j = r.json()
+    if r.status_code != 200 or "choices" not in j:
+        raise RuntimeError((j.get("error") or {}).get("message") if isinstance(j.get("error"), dict) else str(j)[:300])
+    import re
+    t = (j["choices"][0].get("message") or {}).get("content") or ""
+    return re.sub(r"<think>.*?</think>", "", t, flags=re.S).strip()
+
+
+async def service_model(chat_model):
+    """чем делать название и сжатие (07.10, Алексей: «загруженной же моделью»): разговор без цензуры — той же моделью (содержание может
+    не пройти цензуру); иначе — тем, что уже загружено (без перезагрузки), если это рабочая модель (не монстр, не без цензуры);
+    ничего подходящего — моделью разговора (авто → omni-q4)"""
+    if chat_model in FREE:
+        return chat_model
+    try:
+        st = (await HC.get(f"{DISP}/admin/state", timeout=5)).json()
+        run, prof = st.get("running"), st.get("profiles") or {}
+        p = prof.get(run or "", {})
+        if run and p.get("agents", True) and not p.get("night") and not p.get("uncensored"):
+            return run
+    except Exception:
+        pass
+    return chat_model if chat_model in CHAT_MODELS and chat_model not in ("auto", "monster") else "omni-q4"
+
+
 @app.get("/api/chat/models")
 async def chat_models():
-    return [{"id": k, "name": v} for k, v in CHAT_MODELS.items()]
+    return [{"id": k, "name": v, "ctx": CHAT_CTX.get(k, 65536)} for k, v in CHAT_MODELS.items()]
 
 
 @app.post("/api/chat/{sid}")
@@ -207,8 +296,12 @@ async def chat(sid: str, request: Request):
     hdr = {} if model == "auto" else {"X-Fujion-Session": f"cup:{sid}"}
     msgs = list(body.get("messages") or [])
     use_files = body.get("files", True)
-    if use_files:
-        msgs = [{"role": "system", "content": CHAT_SYS}] + [m for m in msgs if m.get("role") != "system"]
+    compacted = bool(body.get("compacted"))           # 07.10: история сжата — страница прислала сводку system-сообщением
+    sys_parts = ([CHAT_SYS] if use_files else []) + [m.get("content") or "" for m in msgs if m.get("role") == "system"] + ([HIST_SYS] if compacted else [])
+    if sys_parts:
+        msgs = [{"role": "system", "content": "\n\n".join(p for p in sys_parts if p)}] + [m for m in msgs if m.get("role") != "system"]
+    tools = (CHAT_TOOLS if use_files else []) + (HIST_TOOLS if compacted else [])
+    hist_names = {t["function"]["name"] for t in HIST_TOOLS}
     jail = Jail(OFFLINE_RO)
     ev = lambda o: ("data: " + json.dumps(o, ensure_ascii=False) + "\n\n").encode()
 
@@ -216,8 +309,8 @@ async def chat(sid: str, request: Request):
         try:
             for _ in range(8):                                # до 8 кругов инструментов
                 req = {"model": model, "messages": msgs, "stream": True, "chat_template_kwargs": {"enable_thinking": bool(body.get("think"))}}
-                if use_files:
-                    req["tools"] = CHAT_TOOLS
+                if tools:
+                    req["tools"] = tools
                 calls, content, buf = {}, "", b""
                 async with HC.stream("POST", url, json=req, headers=hdr) as r:
                     async for chunk in r.aiter_raw():
@@ -244,7 +337,10 @@ async def chat(sid: str, request: Request):
                 msgs.append({"role": "assistant", "content": content, "tool_calls": [
                     {"id": c["id"] or f"c{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}} for i, c in calls.items()]})
                 for i, c in calls.items():
-                    res = await asyncio.to_thread(jail.call, c["name"], c["args"] or "{}")
+                    if c["name"] in hist_names:
+                        res = await asyncio.to_thread(history_call, sid, c["name"], c["args"] or "{}")
+                    else:
+                        res = await asyncio.to_thread(jail.call, c["name"], c["args"] or "{}")
                     msgs.append({"role": "tool", "tool_call_id": c["id"] or f"c{i}", "content": res})
                     yield ev({"fujion_tool": {"name": c["name"], "args": c["args"][:200], "result": res[:300]}})
         except Exception as e:
@@ -608,6 +704,91 @@ async def chat_save(cid: str, request: Request):
     j = await request.json()
     registry.save_chat(cid, j.get("messages") or [], j.get("title"), j.get("project"))
     return {"ok": True}
+
+
+@app.post("/api/chats/{cid}/rename")
+async def chat_rename(cid: str, request: Request):
+    """07.10: переименовать вручную — после этого автоназвание разговор не трогает"""
+    t = " ".join(str((await request.json()).get("title") or "").split())[:80]
+    if not t:
+        return JSONResponse({"error": "пустое название"}, status_code=400)
+    if not registry.chat(cid):
+        return JSONResponse({"error": "нет такого разговора"}, status_code=404)
+    registry.set_title(cid, t, "manual")
+    return {"ok": True, "title": t}
+
+
+TITLE_SYS = ("Придумай короткое название (2–6 слов) для разговора по первому сообщению пользователя. Язык — как у сообщения. "
+             "Ответь ТОЛЬКО названием: без кавычек, без точки в конце, без пояснений.")
+
+
+@app.post("/api/chats/{cid}/autotitle")
+async def chat_autotitle(cid: str, request: Request):
+    """07.10: название по первому сообщению — загруженной моделью (service_model), один раз в начале; ручное название не трогает"""
+    import re
+    c = registry.chat(cid)
+    if not c:
+        return JSONResponse({"error": "нет такого разговора"}, status_code=404)
+    if c["title_src"] in ("manual", "auto"):
+        return {"ok": True, "title": c["title"], "skipped": c["title_src"]}
+    first = next((m.get("content") or "" for m in c["messages"] if m.get("role") == "user"), "").strip()
+    if not first:
+        return JSONResponse({"error": "нет первого сообщения"}, status_code=400)
+    model = await service_model((await request.json()).get("model") or "auto")
+    try:
+        t = await ask_model(cid, model, [{"role": "system", "content": TITLE_SYS}, {"role": "user", "content": first[:4000]}], max_tokens=40)
+    except Exception as e:
+        return JSONResponse({"error": f"название не получилось: {e}"}, status_code=502)
+    t = (t.strip().splitlines() or [""])[0]
+    t = re.sub(r"^(название|title)\s*[:：]\s*", "", t, flags=re.I).strip(" \"'«»`*#.").strip()[:60]
+    if not t:
+        return JSONResponse({"error": "модель вернула пустое название"}, status_code=502)
+    if (registry.chat(cid) or {}).get("title_src") == "manual":      # пока модель думала, человек переименовал сам
+        return {"ok": True, "title": registry.chat(cid)["title"], "skipped": "manual"}
+    registry.set_title(cid, t, "auto")
+    return {"ok": True, "title": t, "model": model}
+
+
+COMPACT_SYS = ("Ты сжимаешь историю разговора, чтобы его можно было продолжать дальше. Напиши краткое содержание: чего хочет пользователь, "
+               "ключевые факты и данные, принятые решения и договорённости, что уже сделано, открытые вопросы, важные детали дословно "
+               "(имена файлов, числа, команды, короткие фрагменты кода). Ничего не выдумывай. Язык — как у разговора. До 450 слов, без вступлений.")
+
+
+@app.post("/api/chats/{cid}/compact")
+async def chat_compact(cid: str, request: Request):
+    """07.10: сжатие — всё, кроме последних keep сообщений, заменяется для модели сводкой (role=summary в истории). Полный текст
+    остаётся в разговоре: на странице он виден, модели — через search_history / read_history. Повторное сжатие учитывает прежнюю сводку."""
+    j = await request.json()
+    c = registry.chat(cid)
+    if not c:
+        return JSONResponse({"error": "нет такого разговора — сначала отправь сообщение"}, status_code=404)
+    msgs = c["messages"]
+    keep = max(2, min(int(j.get("keep") or 4), 20))
+    k = max((i for i, m in enumerate(msgs) if m.get("role") == "summary"), default=-1)
+    pos = len(msgs) - keep
+    while pos > k + 1 and msgs[pos].get("role") != "user":                # продолжение начинается с реплики пользователя
+        pos -= 1
+    part = [m for m in msgs[k + 1:pos] if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+    if len(part) < 2:
+        return {"ok": True, "skipped": "сжимать нечего — история короткая", "messages": msgs}
+    model = await service_model(j.get("model") or "auto")
+    budget = int(CHAT_CTX.get(model, 65536) * 0.55 * 3.0)                  # символов входа ≈ 55 % окна модели, сводке хватит места
+    lines = [f"{'Пользователь' if m['role'] == 'user' else 'Ассистент'}: {m['content'][:6000]}" for m in part]
+    text = "\n\n".join(lines)
+    if len(text) > budget:                                               # не влезает — берём конец (начало уже в прежней сводке или теряется)
+        text = "…\n" + text[-budget:]
+    prev = msgs[k]["content"] if k >= 0 else ""
+    user = (f"Краткое содержание более ранней части:\n{prev}\n\n---\nПродолжение разговора:\n{text}" if prev else text)
+    try:
+        s = await ask_model(cid, model, [{"role": "system", "content": COMPACT_SYS}, {"role": "user", "content": user}], max_tokens=1200)
+    except Exception as e:
+        return JSONResponse({"error": f"сжатие не получилось: {e}"}, status_code=502)
+    if not s:
+        return JSONResponse({"error": "модель вернула пустую сводку"}, status_code=502)
+    covered = sum(1 for m in msgs[:pos] if m.get("role") in ("user", "assistant"))
+    new = msgs[:pos] + [{"role": "summary", "content": s, "model": model, "ts": time.time(), "covers": covered}] + msgs[pos:]
+    registry.set_messages(cid, new)
+    return {"ok": True, "messages": new, "model": model, "covers": covered}
 
 
 @app.post("/api/chats/{cid}/hide")
