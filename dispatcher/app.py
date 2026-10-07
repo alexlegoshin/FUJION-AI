@@ -2032,6 +2032,7 @@ async def proxy(full: str, request: Request):
     if GUARD.yielding and POL["guard"]:
         return stop("СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится.", f"уступил Windows: свободно {GUARD.mem.get('win_free_gb')} ГБ")
     running = await running_model()
+    upgrade = False                  # 07.10: маршрут сознательно перешёл одинарная → двойная ради параллельной работы
     # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
     if client == "agent" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")):
         # 07.10: брат, который ещё ГРУЗИТСЯ, — тоже «загружен»: иначе запрос во время загрузки omni-q4x2 просил omni-q4, и llama-swap
@@ -2039,6 +2040,7 @@ async def proxy(full: str, request: Request):
         m2, why2 = sibling_choice(model, running or await running_model("starting"), est, rec.get("session"))
         if why2:
             model, rule = m2, rule + " · " + why2
+            upgrade = "двойной" in why2
         # чат ЦУП — кнопки человека; грузящаяся модель — тоже «загружена» (иначе в момент загрузки проверка пропускалась и модели чередовались)
         m3, why3 = no_evict_choice(model, running or await running_model("starting"), est, rec.get("session")) if agent != "cup" else (model, None)
         if why3:
@@ -2061,8 +2063,10 @@ async def proxy(full: str, request: Request):
         LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
     try:
         alt = SIBLING.get(model)
+        # переход на двойную ради параллельности — НЕ подменяем на занятую одинарную (иначе переход не случался никогда: два агента
+        # чередовались на одинарной, и каждый запрос видел её занятой); ждём, пока одинарная освободится, и переключаем
         if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")) and alt
-                and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
+                and not upgrade and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
             got = await GUARD.acquire_any([model, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
             if got != model:
                 model, rule = got, rule + f" · пока ждал очередь, загрузили брата {got} — на нём"

@@ -427,6 +427,22 @@ class Live(unittest.TestCase):
         w.join(); slow.join()
         httpx.post(f"{T1.U}/admin/pin", json={"session": "opencode:so2", "clear": True})
 
+    def test_upgrade_to_double_waits_not_takes_busy_single(self):
+        """07.10 (живой прогон claude + kimi): маршрут решил «параллельно → двойная», а очередь вставала на занятую одинарную —
+        переход не случался никогда. Теперь запрос ждёт освобождения одинарной и уходит на двойную"""
+        import threading, time
+        httpx.post(f"{T1.U}/admin/_forget_seen")
+        httpx.post(f"{T1.U}/v1/chat/completions", json={"model": "omni-q4", "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        ask = lambda sid, h=None: httpx.post(f"{T1.U}/a/opencode/{sid}/v1/chat/completions", headers=h or {}, timeout=30,
+                                             json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "ход " + sid}]})
+        ask("ug1")                                                        # первый агент — на одинарной, его оценка известна
+        slow = threading.Thread(target=lambda: ask("ug1", {"x-fake-delay": "3"}))
+        slow.start(); time.sleep(0.8)
+        n0 = n_events()
+        ask("ug2")                                                        # второй агент параллельно — переход на двойную
+        slow.join()
+        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4x2")
+
     def test_queue_takes_busy_sibling(self):
         """07.10 (живой прогон kimi + opencode): запрос, выбравший omni-q4x2, пока ждал очередь, а модель уже переключили на omni-q4
         для другого агента, — встаёт на omni-q4 (контекст влезает), а не гоняет перезагрузку туда-обратно"""
