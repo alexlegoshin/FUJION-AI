@@ -268,6 +268,22 @@ class Live(unittest.TestCase):
         self.assertEqual(ask(turn(8)), "omni-q4")                                                    # после — снова постоянная
         httpx.post(f"{T1.U}/admin/pin", json={"session": addr, "clear": True})
 
+    def test_x2_siblings_and_parallel(self):
+        """07.10: одинарная ↔ двойная одной модели — без перезагрузки туда-обратно; подагент того же запуска — не «параллельно»"""
+        load = lambda m: httpx.post(f"{T1.U}/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
+        ask = lambda addr, msgs, h=None: (lambda n0: (httpx.post(f"{T1.U}/a/opencode/{addr}/v1/chat/completions", headers=h or {}, timeout=30,
+                                                             json={"model": "auto", "tools": TOOLS_OC, "messages": msgs}),
+                                                     [e for e in events_since(n0) if e[0] == "start"][-1][1])[1])(n_events())
+        m = [{"role": "user", "content": "задача"}]
+        # загружена двойная, сессия просит одинарную (база omni-q4) — остаётся на двойной, контекст влезает
+        load("omni-q4x2")
+        self.assertEqual(ask("xa1", m, {"x-session-affinity": "sxa1"}), "omni-q4x2")
+        # загружена одинарная, параллельной работы другого запуска нет (только подагент того же адреса) — одинарная, не x2
+        load("omni-q4")
+        self.assertEqual(ask("xa1", [{"role": "user", "content": "подзадача"}], {"x-session-affinity": "sxa1c", "x-parent-session-id": "sxa1"}), "omni-q4")
+        log = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]
+        self.assertNotIn("x2", log["model"])
+
     def test_manual_step_editing(self):
         """07.10: ручная правка шагов — правка оценки, перенос оценки, слияние (телеметрия суммируется), удаление в корзину и возврат"""
         U = f"{T1.U}/a/opencode/sx1/v1/chat/completions"

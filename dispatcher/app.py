@@ -655,8 +655,35 @@ def scan_project(root, limit_files=20000):
 
 
 def parallel_now(session=None):
+    """другой ЗАПУСК агента слал запросы за последние N с. 07.10: подагенты того же запуска (тот же адрес /a/<агент>/<id>) —
+    это не параллельная работа (они идут внутри шага родителя по очереди) — раньше из-за них выбирались двойные профили зря"""
     w = CFG["route"].get("parallel_window_s", 300)
-    return any(s != session and time.time() - t <= w for s, t in SEEN.items())
+    mine = ADDR.get(session) if session else None
+    return any(s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= w for s, t in SEEN.items())
+
+
+LAST_EST = {}                     # сессия -> оценка контекста последнего запроса (для решения «одинарная ↔ двойная»)
+SIBLING = {"omni-q4": "omni-q4x2", "omni-q4x2": "omni-q4", "omni-q6": "omni-q6x2", "omni-q6x2": "omni-q6"}
+
+
+def sibling_choice(model, running, est, session):
+    """07.10: одинарный и двойной профиль одной модели — те же веса, но РАЗНЫЕ процессы llama-server: переход между ними = перезагрузка
+    (~20 с, кэш промпта теряется). Раньше сессия с оценкой omni-q4 и сессия с omni-q4x2 гоняли модель туда-обратно на каждом запросе.
+    Теперь: загружен «брат» и он вмещает контекст — работаем на нём. Одинарная → двойная — только если реально параллельно работают
+    другие запуски и все они (и этот запрос) влезают в слот двойной. -> (модель, пояснение | None)"""
+    if not running or SIBLING.get(model) != running:
+        return model, None
+    cap = CFG.get("max_tokens_cap", 8192)
+    fits = lambda m, n: PROFILES.get(m, {}).get("ctx", 0) - cap >= n
+    if PROFILES.get(running, {}).get("slots", 1) > 1:              # загружена двойная, просили одинарную
+        return (running, f"брат {running} уже загружен и вмещает ~{est // 1000}K — без перезагрузки") if fits(running, est) else (model, None)
+    # загружена одинарная, просили двойную: переходим, только если параллельная работа и всем хватает слота двойной
+    w = CFG["route"].get("parallel_window_s", 300)
+    mine = ADDR.get(session)
+    others = [LAST_EST.get(s, 0) for s, t in SEEN.items() if s != session and (not mine or ADDR.get(s) != mine) and time.time() - t <= w]
+    if others and fits(model, est) and all(fits(model, n) for n in others):
+        return model, None
+    return (running, f"брат {running} уже загружен — без перезагрузки" + ("" if others else " (параллельной работы нет)")) if fits(running, est) else (model, None)
 
 
 def choose_base(need, parallel):
@@ -1531,6 +1558,7 @@ async def proxy(full: str, request: Request):
     rec["policy"] = POL["name"]
     if client == "agent" and agent != "cup" and not rec.get("service"):
         LAST_AGENT[0] = SEEN[rec["session"]] = time.time()
+        LAST_EST[rec["session"]] = est
     if client == "agent" and sid:
         ADDR[rec["session"]] = f"{agent}:{sid}"
     # ---- выбор estimate до загрузки (ЦУП / cup agent) — для auto, пока контекст сессии не перерос его
@@ -1706,6 +1734,11 @@ async def proxy(full: str, request: Request):
     if GUARD.yielding and POL["guard"]:
         return stop("СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится.", f"уступил Windows: свободно {GUARD.mem.get('win_free_gb')} ГБ")
     running = await running_model()
+    # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
+    if client == "agent" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")):
+        m2, why2 = sibling_choice(model, running, est, rec.get("session"))
+        if why2:
+            model, rule = m2, rule + " · " + why2
     if model != running and POL["guard"]:
         ok, free = GUARD.fits(model, running)
         if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
