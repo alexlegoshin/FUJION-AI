@@ -341,6 +341,16 @@ class Live(unittest.TestCase):
         self.assertEqual(httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json(), [])
         self.assertTrue(P("restore", {"id": a["id"]})["ok"])
         self.assertEqual([x["id"] for x in httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()], [a["id"]])
+        # 07.10 (живой прогон claude): слитый шаг берёт последний ход — продолжение хода не открывает пустой шаг;
+        # номер нового шага не повторяет номер из корзины (слитый b)
+        m3 = m2 + [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+                   {"role": "tool", "tool_call_id": "c1", "content": "ok"}]
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m3}, timeout=30)
+        self.assertEqual([x["id"] for x in httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()], [a["id"]])
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": m3 + [{"role": "assistant", "content": "готово"},
+                                                                                     {"role": "user", "content": "шаг три"}]}, timeout=30)
+        S = httpx.get(f"{T1.U}/admin/steps", params={"addr": "opencode:sx1"}).json()
+        self.assertEqual(len(S), 2); self.assertGreater(S[0]["id"], b["id"])
 
     def test_opencode_attached_media_message_is_not_a_turn(self):
         """02.10: «Attached media from tool result…» (opencode кладёт от имени пользователя после чтения картинки) — не ход человека"""

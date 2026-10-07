@@ -148,7 +148,12 @@ class Steps:
     def _insert(self, row):
         keys = [k for k in COLS if row.get(k) is not None]
         with self.lock:
-            cur = self.db.execute(f"INSERT INTO agent_steps ({', '.join(keys)}) VALUES ({', '.join('?' * len(keys))})", [row[k] for k in keys])
+            # 07.10: номер — больше всех, что были (и в корзине): SQLite без AUTOINCREMENT отдаёт удалённый последний id заново —
+            # слитый в корзину шаг 28 «воскрес» новым шагом 28, и номер шага в журнале запросов стал двусмысленным
+            self.db.execute("CREATE TABLE IF NOT EXISTS agent_steps_trash (step_id INTEGER, ts REAL, why TEXT, row TEXT)")
+            nid = 1 + max(self.db.execute("SELECT COALESCE(MAX(id), 0) FROM agent_steps").fetchone()[0],
+                          self.db.execute("SELECT COALESCE(MAX(step_id), 0) FROM agent_steps_trash").fetchone()[0])
+            cur = self.db.execute(f"INSERT INTO agent_steps (id, {', '.join(keys)}) VALUES (?, {', '.join('?' * len(keys))})", [nid] + [row[k] for k in keys])
             sid = cur.lastrowid
             for t in row.get("_types") or []:
                 self.db.execute("INSERT INTO agent_step_types VALUES (?, ?)", (sid, t))
@@ -313,6 +318,10 @@ class Steps:
         kw["ts_start"] = min(r.get("ts_start") or 9e18 for r in [a] + rows)
         kw["dur_s"] = round(kw["ts_end"] - kw["ts_start"], 1) if kw["ts_end"] else a.get("dur_s")
         kw["ctx_peak"] = max((r.get("ctx_peak") or 0) for r in [a] + rows) or None
+        # 07.10: ход — последний из слитых той же сессии: иначе Диспетчер видит «ход сессии ≠ ход шага» и открывает новый пустой шаг
+        same = [r.get("turn") for r in [a] + rows if r.get("session") == a.get("session") and r.get("turn") is not None]
+        if same:
+            kw["turn"] = max(same)
         kw["tps_in"] = round(kw["tokens_in"] / kw["prompt_s"], 1) if kw["prompt_s"] else None
         kw["tps_out"] = round(kw["tokens_out"] / kw["gen_s"], 1) if kw["gen_s"] else None
         for k in ("user_score", "user_label", "user_complexity", "user_note", "rated_ts"):

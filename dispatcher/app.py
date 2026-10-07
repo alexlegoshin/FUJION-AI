@@ -1452,6 +1452,11 @@ async def admin_steps_restore(request: Request):
     sid = (await request.json()).get("id")
     if not STEPS.restore(sid):
         return JSONResponse({"error": "в корзине нет такого шага (или он уже есть в таблице)"}, status_code=400)
+    # 07.10: удаление отвязало сессию от шага — возврат привязывает обратно, если у сессии нет другого текущего шага
+    # (иначе следующий запрос того же хода открывал новый шаг рядом с возвращённым)
+    row = STEPS.get(sid) or {}
+    if row.get("session") and row["session"] not in STEP_OF:
+        STEP_OF[row["session"]] = sid
     publish("step", {"id": sid, "restored": True})
     return {"ok": True}
 
