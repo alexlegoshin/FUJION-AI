@@ -305,6 +305,25 @@ async def run_consult(cid=None):
     return cid
 
 
+# 08.10: идущая консультация — задача, которую можно прервать запросом человека (ночная); manual — запущена кнопкой «Сейчас»
+CONS_TASK = {"task": None, "manual": False}
+
+
+def start_consult(cid=None, manual=False):
+    t = asyncio.create_task(run_consult(cid))
+    CONS_TASK.update(task=t, manual=manual)
+    return t
+
+
+def preempt_consult(why):
+    """прервать ночную консультацию (run_one вернёт её в очередь с этой пометкой). -> True, если прервана"""
+    t = CONS_TASK.get("task")
+    if not CONS.running or not t or t.done() or CONS_TASK.get("manual") or CONS.force:
+        return False
+    t.cancel(why)
+    return True
+
+
 async def unload_all():
     try:
         await CLIENT.get(UP + "/unload", timeout=30)
@@ -327,7 +346,7 @@ async def night_loop():
             idle = time.time() - LAST_AGENT[0] >= cc.get("idle_min", 20) * 60
             go = CONS.force or (CONS.in_night() and idle)
             if go and not CONS.running and not GUARD.yielding and GUARD.relief() is None:
-                await run_consult()
+                await asyncio.wait({start_consult(manual=CONS.force)})    # wait: прерывание консультации не роняет сам цикл
                 CONS_WAKE.set()          # следующий вопрос — без паузы
         except Exception:
             pass
@@ -1726,9 +1745,10 @@ async def admin_consult_run(request: Request):
     cid = j.get("id") or CONS.next_queued()
     if not cid:
         return JSONResponse({"error": "очередь пуста"}, status_code=400)
-    task = asyncio.create_task(run_consult(cid))
+    # кнопка «Сейчас» — человек так решил, запросы агентов её не прерывают; as_night — только для тестов (как ночной запуск)
+    task = start_consult(cid, manual=not j.get("as_night"))
     if j.get("wait"):           # для тестов
-        await task
+        await asyncio.wait({task})
     return {"ok": True, "id": cid}
 
 
@@ -2084,6 +2104,11 @@ async def proxy(full: str, request: Request):
         LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
     if not await upstream_ready(_gcfg.get("upstream_wait_s", 60)):
         return stop("СТОП: модели недоступны — llama-swap не отвечает минуту. Проверь стек (ЦУП → Состояние).", "llama-swap не отвечает")
+    if CONS.running and model != (CFG.get("consult") or {}).get("model", "monster"):
+        # 08.10: монстр не держит видеокарту, когда пришёл человек (агент, чат): иначе утром запрос стоял 600 с и падал, а ночной ответ
+        # (0.15 ток/с) шёл до обеда. Консультация — обратно в очередь; запущенную кнопкой «Сейчас» не трогаем — так решил человек
+        if preempt_consult(f"прервано: запрос {agent or client} к {model} — вернётся в очередь"):
+            rule += " · ночная консультация прервана (вернётся в очередь)"
     try:
         alt = SIBLING.get(model)
         # переход на двойную ради параллельности — НЕ подменяем на занятую одинарную (иначе переход не случался никогда: два агента

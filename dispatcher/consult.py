@@ -351,8 +351,9 @@ class Consults:
                     break
             finally:
                 await release(model)
-        except asyncio.CancelledError:
-            status, note = "queued", "прервано (уступка Windows / остановка) — вернётся в очередь"
+        except asyncio.CancelledError as e:
+            # 08.10: причина — из task.cancel(msg): «пришёл запрос агента» (app.preempt_consult) или уступка Windows / остановка
+            status, note = "queued", (e.args[0] if e.args and e.args[0] else "прервано (уступка Windows / остановка) — вернётся в очередь")
         except Exception as e:
             status, note = "failed", str(e)[:300]
         path, mirror, extra = None, None, {}

@@ -584,6 +584,36 @@ class Live(unittest.TestCase):
         self.assertIn("main.py", c["text"])                                               # монстр посмотрел папку
         self.assertEqual(os.listdir(d), ["main.py"])                                      # и ничего не изменил
 
+    def test_night_consult_yields_to_agent_request(self):
+        """08.10: ночная консультация (монстр ~0.15 ток/с) не держит видеокарту, когда пришёл агент: прерывается и встаёт обратно
+        в очередь; запрос агента идёт сразу, а не стоит 600 с. Запущенная кнопкой «Сейчас» — не прерывается."""
+        import threading, time
+        d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
+        F = f"http://127.0.0.1:{T1.FP}"
+        httpx.get(f"{F}/_slow", params={"model": "monster", "sec": 6})
+        try:
+            cid = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "ночной вопрос"}).json()["id"]
+            th = threading.Thread(target=lambda: httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid, "wait": True, "as_night": True}, timeout=60))
+            th.start(); time.sleep(1.5)
+            self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{cid}").json()["status"], "running")
+            t0 = time.time()
+            r = httpx.post(f"{T1.U}/a/opencode/nc1/v1/chat/completions", timeout=30,
+                           json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "почини тест"}]})
+            self.assertEqual(r.status_code, 200); self.assertLess(time.time() - t0, 5)            # не ждал конца ответа монстра
+            th.join(30)
+            c = httpx.get(f"{T1.U}/admin/consult/{cid}").json()
+            self.assertEqual(c["status"], "queued"); self.assertIn("прервано: запрос opencode", c["note"])
+            # кнопка «Сейчас»: агент ждёт, консультация доходит до конца
+            th = threading.Thread(target=lambda: httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid, "wait": True}, timeout=60))
+            th.start(); time.sleep(1.5)
+            httpx.post(f"{T1.U}/a/opencode/nc1/v1/chat/completions", timeout=60,
+                       json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "почини тест"}, {"role": "assistant", "content": "ok"},
+                                                                             {"role": "user", "content": "ещё"}]})
+            th.join(60)
+            self.assertEqual(httpx.get(f"{T1.U}/admin/consult/{cid}").json()["status"], "done")
+        finally:
+            httpx.get(f"{F}/_slow", params={"model": "monster", "sec": 0})
+
     def test_consult_queue_and_transcript(self):
         d = tempfile.mkdtemp(); open(os.path.join(d, "main.py"), "w").write("print(1)\n")
         httpx.post(f"{T1.U}/a/claude/cq1/v1/chat/completions", timeout=30,

@@ -44,6 +44,15 @@ async def unload():
 @app.get("/_events")
 async def events():
     return STATE["events"]
+
+
+SLOW = {}   # 08.10: задержка по имени модели (запросы без заголовка x-fake-delay — например, ночной консультант)
+
+
+@app.get("/_slow")
+async def slow(model: str, sec: float = 0):
+    SLOW[model] = sec
+    return SLOW
 MODELS = ["omni-q6", "omni-q6x2", "omni-q4", "omni-q4x2", "gen", "monster", "free-qwen", "free-gemma"]
 TIMINGS = {"prompt_n": 120, "cache_n": 900, "predicted_n": 3, "prompt_ms": 50.0, "predicted_ms": 30.0}
 
@@ -74,7 +83,7 @@ async def chat(request: Request):
         return {"object": "chat.completion", "model": body["model"], "timings": TIMINGS,
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(j)}, "finish_reason": "stop"}]}
     LAST.clear(); LAST.update(body)
-    delay = float(request.headers.get("x-fake-delay", 0))
+    delay = float(request.headers.get("x-fake-delay", 0)) or SLOW.get(body.get("model"), 0)
     if body.get("model") == "boom":
         return JSONResponse({"error": {"message": "fake upstream failure"}}, status_code=500)
     think = (body.get("chat_template_kwargs") or {}).get("enable_thinking") is True
