@@ -15,6 +15,7 @@ class Guard:
         self.mem = {"win_free_gb": None, "vram_used_mib": None, "ts": 0}
         self.fake = None                     # тесты: подмена показаний
         self.yielding = False                # «уступил Windows»
+        self.pending_unload = False          # 08.10: уступили посреди ответа — выгрузить, как только запросы закончатся
         self.active = {}                     # модель -> активных запросов
         self.cond = asyncio.Condition()
         self.current = None                  # модель, которой сейчас отданы запросы
@@ -67,11 +68,15 @@ class Guard:
                 if f >= lo:
                     self.mem["note"] = "кэш WSL сброшен — Windows хватило"
                     return
-            self.yielding = True
-            if sum(self.active.values()) == 0:   # выгружаем после текущих ответов, не посреди
-                await unload_cb()
+            self.yielding = self.pending_unload = True
         elif self.yielding and f >= hi:
-            self.yielding = False
+            self.yielding = self.pending_unload = False
+            return
+        # выгружаем после текущих ответов, не посреди. 08.10: раньше — только в момент перехода в «уступил»: нехватка пришлась на ответ
+        # агента (Алексей открыл тяжёлую программу, пока агент пишет) — модель так и оставалась загруженной, Windows ждала зря
+        if self.yielding and self.pending_unload and sum(self.active.values()) == 0:
+            self.pending_unload = False
+            await unload_cb()
 
     def foreign_vram(self, running):
         """чужая VRAM = вся занятая − наша модель (по таблице)."""

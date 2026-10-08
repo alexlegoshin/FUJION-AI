@@ -62,6 +62,20 @@ class B4(unittest.TestCase):
         self.assertFalse(self.mem(win_free_gb=3.5, vram_used_mib=500)["yielding"])
         self.assertEqual(self.content(self.ask()), "ok")
 
+    def test_yield_during_answer_unloads_after_it(self):
+        """08.10: памяти мало посреди ответа агента — не рвём ответ, но выгружаем сразу после него (раньше не выгружали вовсе)"""
+        self.mem(win_free_gb=8, vram_used_mib=500)
+        th = threading.Thread(target=lambda: httpx.post(U + "/a/opencode/q2/v1/chat/completions", headers={"x-fake-delay": "2"}, timeout=30,
+                                                        json={"model": "omni-q6", "messages": [{"role": "user", "content": "долгий ответ"}]}))
+        th.start(); time.sleep(0.7)
+        n0 = len(httpx.get(f"http://127.0.0.1:{FP}/_events").json())
+        self.assertTrue(self.mem(win_free_gb=1.5, vram_used_mib=11200)["yielding"])
+        self.assertNotIn("unload", [e[0] for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json()[n0:]])   # посреди ответа — нет
+        th.join(10)
+        self.mem(win_free_gb=1.5, vram_used_mib=11200)                                                         # следующий опрос
+        self.assertIn("unload", [e[0] for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json()[n0:]])      # ответ кончился — выгружена
+        self.mem(win_free_gb=8, vram_used_mib=500)
+
     def test_fits_fallback_and_refuse(self):
         self.mem(win_free_gb=16, vram_used_mib=1700)                        # чужие 1.7 ГБ: q6 (10700) нет, q4 (10450) да
         self.ask("omni-q6")
