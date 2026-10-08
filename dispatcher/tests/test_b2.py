@@ -113,6 +113,21 @@ class B2(unittest.TestCase):
         r = self.S.classify({"messages": msgs + [last], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c3")
         self.assertEqual((r["service"], r["turn_new"], r["turn"]), ("compaction", 0, 1))
 
+    def test_claude_compaction_in_one_block_with_reminder(self):
+        """08.10 (живой прогон): список skills и просьба о сжатии — в ОДНОМ текстовом блоке"""
+        msgs = [U("изучи скрипты"), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}]
+        self.S.classify({"messages": msgs + [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}]}],
+                         "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c4")
+        one = {"role": "user", "content": [{"type": "text", "text": "<system-reminder>\nThe following skills are available…\n" + "- skill: …\n" * 600 +
+                                            "</system-reminder>\nCRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far"}]}
+        r = self.S.classify({"messages": msgs + [one], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c4")
+        self.assertEqual((r["service"], r["turn_new"]), ("compaction", 0))
+        # маркер ВНУТРИ напоминания (прочитанный файл) — не служебный запрос, а обычный ход человека
+        own = {"role": "user", "content": [{"type": "text", "text": "<system-reminder>файл yaml: Your task is to create a detailed summary of</system-reminder>"},
+                                           {"type": "text", "text": "поправь маркеры сжатия в dispatcher.yaml"}]}
+        r = self.S.classify({"messages": msgs + [{"role": "assistant", "content": "ok"}, own], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c4")
+        self.assertEqual((r["service"], r["turn_new"]), (None, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

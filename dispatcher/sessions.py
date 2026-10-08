@@ -149,8 +149,11 @@ class Sessions:
             # 01.10 вечер: запрос сжатия истории (claude-code / kimi кладут просьбу в последнее сообщение, hermes — в системное)
             # 07.10: начало КАЖДОГО текстового блока, не склейки — claude-code перед просьбой о сжатии кладёт в то же сообщение
             # <system-reminder> с файлами (46K символов), маркер уходил за 3000-й символ и сжатие шло новым ходом человека (шаг 28)
+            # 08.10: бывает и в ОДНОМ блоке (список skills 5.5K + просьба) — начало блока считается после вырезания напоминаний
+            # (просто снять лимит нельзя: в напоминаниях — прочитанные файлы, маркер там может встретиться как текст)
             last = msgs[-1].get("content")
-            heads = [last[:3000]] if isinstance(last, str) else [b.get("text", "")[:3000] for b in last or [] if isinstance(b, dict)]
+            blocks = [last] if isinstance(last, str) else [b.get("text", "") for b in last or [] if isinstance(b, dict)]
+            heads = [REMINDER.sub("", t).lstrip()[:3000] for t in blocks]
             for kind, marks in (ad.get("service_text_markers") or {}).items():
                 if any(mk in sys_t[:600] or any(mk in t for t in heads) for mk in marks):
                     service = kind
