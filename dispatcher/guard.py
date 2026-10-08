@@ -16,6 +16,7 @@ class Guard:
         self.fake = None                     # тесты: подмена показаний
         self.yielding = False                # «уступил Windows»
         self.pending_unload = False          # 08.10: уступили посреди ответа — выгрузить, как только запросы закончатся
+        self.crit_since = None               # 08.10: с какого момента у Windows критично мало (тогда выгрузка не ждёт конца ответа)
         self.active = {}                     # модель -> активных запросов
         self.cond = asyncio.Condition()
         self.current = None                  # модель, которой сейчас отданы запросы
@@ -74,9 +75,22 @@ class Guard:
             return
         # выгружаем после текущих ответов, не посреди. 08.10: раньше — только в момент перехода в «уступил»: нехватка пришлась на ответ
         # агента (Алексей открыл тяжёлую программу, пока агент пишет) — модель так и оставалась загруженной, Windows ждала зря
-        if self.yielding and self.pending_unload and sum(self.active.values()) == 0:
+        # 08.10 (живой прогон): критично мало (< win_free_crit_gb дольше win_free_crit_s) — НЕ ждём конца ответа. gen с вытесненными
+        # экспертами читал их с диска (процесс в D, 0 токенов за минуты), у Windows было 0.5 ГБ: ответ не кончился бы никогда.
+        # Windows главнее (правило Алексея): выгружаем, оборванный запрос агент повторит — и получит «уступил Windows»
+        crit, crit_s = self.cfg.get("win_free_crit_gb", 1.0), self.cfg.get("win_free_crit_s", 45)
+        self.crit_since = (self.crit_since or time.time()) if self.yielding and f < crit else None
+        busy = sum(self.active.values()) > 0
+        forced = busy and self.crit_since is not None and time.time() - self.crit_since >= crit_s
+        if self.yielding and self.pending_unload and (not busy or forced):
             self.pending_unload = False
+            if forced:
+                self.mem["note"] = f"Windows критично мало ({f} ГБ) {crit_s}+ с — модель выгружена посреди ответа"
             await unload_cb()
+            # кэш файла модели остаётся в памяти WSL — без сброса Windows память не получит (живой прогон: после выгрузки 1.05 ГБ)
+            cmd = self.cfg.get("drop_cache_cmd")
+            if cmd and self.fake is None:
+                await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=60)
 
     def foreign_vram(self, running):
         """чужая VRAM = вся занятая − наша модель (по таблице)."""

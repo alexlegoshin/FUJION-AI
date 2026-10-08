@@ -643,6 +643,10 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
         to += (CFG.get("steps") or {}).get("triage_load_s", 300)
     if background:
         to += 600                                     # стоит в очереди слота за чужими запросами
+    if GUARD.yielding and POL["guard"]:
+        # 08.10: оценка ходит в llama-swap напрямую — во время уступки Windows она снова грузила бы выгруженную модель
+        STEPS.set_triage(step_id, None, model, 0, "пропущена: уступил Windows")
+        return
     j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, to)
     STEPS.set_triage(step_id, j, model, ms, err)
     if not background:
@@ -982,6 +986,8 @@ async def fake_mem(request: Request):
     if not TEST:
         return JSONResponse({"error": "только в тестах"}, status_code=403)
     GUARD.fake = await request.json(); GUARD.mem = GUARD.read_mem()
+    if "crit_s" in GUARD.fake:                        # тесты: порог «критично мало» без ожидания 45 с
+        GUARD.cfg["win_free_crit_s"] = GUARD.fake["crit_s"]
     await GUARD.decide(unload_all)
     return {"yielding": GUARD.yielding, "mem": GUARD.mem}
 
@@ -2170,6 +2176,14 @@ async def proxy(full: str, request: Request):
                 pass
         after_pre()
 
+    def yielded():
+        """08.10: «уступил Windows» включился, пока запрос ждал очередь / оценку задачи — к модели не идём. Проверка на входе
+        этого не ловила: такой запрос после ручной выгрузки gen тут же загружал его снова (у Windows было 0.5 ГБ)"""
+        if not (GUARD.yielding and POL["guard"]):
+            return None
+        rec["note"] = f"уступил Windows (ждал очередь/оценку): свободно {GUARD.mem.get('win_free_gb')} ГБ"
+        return "СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится."
+
     async def ka_pre():
         """то же для потока: заголовки ушли, пока идёт оценка — keep-alive-комментарии SSE"""
         while pre and not pre.done():
@@ -2237,6 +2251,9 @@ async def proxy(full: str, request: Request):
             try:
                 await wait_pre()
                 while True:
+                    if (y := yielded()):
+                        rec.update(status=200, sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
+                        return JSONResponse(stop_reply(y, anthropic, cur["model"]))
                     await switch_model(cur["model"])
                     try:
                         r = await CLIENT.post(url, content=json.dumps(cur).encode(), headers=hdrs)
@@ -2263,6 +2280,9 @@ async def proxy(full: str, request: Request):
                 async for k in ka_pre():
                     yield k
                 while True:
+                    if (y := yielded()):
+                        status = 200
+                        yield E.sse_stop(y, anthropic, cur["model"]); break
                     await switch_model(cur["model"])
                     qu: asyncio.Queue = asyncio.Queue()
 
@@ -2325,6 +2345,9 @@ async def proxy(full: str, request: Request):
     if not body.get("stream"):
         try:
             await wait_pre()
+            if (y := yielded()):
+                rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+                return JSONResponse(stop_reply(y, anthropic, model))
             r = await CLIENT.post(url, content=data, headers=hdrs)
         except Exception as e:
             rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
@@ -2357,6 +2380,9 @@ async def proxy(full: str, request: Request):
         try:
             async for k in ka_pre():          # оценка задачи — до запроса агента
                 yield k
+            if (y := yielded()):
+                status = 200
+                yield E.sse_stop(y, anthropic, model); return
             task = asyncio.create_task(pump())
             while True:
                 try:

@@ -80,6 +80,27 @@ class B4(unittest.TestCase):
         self.assertIn("unload", [e[0] for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json()[n0:]])      # ответ кончился — выгружена
         self.mem(win_free_gb=8, vram_used_mib=500)
 
+    def test_critical_shortage_unloads_mid_answer_and_queue_gets_stop(self):
+        """08.10 (живой прогон): у Windows 0.5 ГБ, gen читает экспертов с диска и ответ не кончается — ждать нельзя: выгрузка посреди
+        ответа. А запрос, ждавший очередь, после этого к модели не идёт (раньше — шёл и грузил модель обратно)"""
+        ev = lambda: [(e[0], e[1]) for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json()]
+        self.mem(win_free_gb=8, vram_used_mib=500)
+        res = {}
+        t1 = threading.Thread(target=lambda: res.update(a=httpx.post(U + "/a/opencode/c1/v1/chat/completions", headers={"x-fake-delay": "4"}, timeout=30,
+                                                                    json={"model": "omni-q6", "messages": [{"role": "user", "content": "долгий"}]})))
+        t1.start(); time.sleep(0.7)
+        t2 = threading.Thread(target=lambda: res.update(b=httpx.post(U + "/a/kimi/c2/v1/chat/completions", timeout=30,
+                                                                    json={"model": "omni-q4", "messages": [{"role": "user", "content": "в очереди"}]})))
+        t2.start(); time.sleep(0.5)                                     # ждёт очередь: занята omni-q6
+        n0 = len(ev())
+        self.assertTrue(self.mem(win_free_gb=0.6, vram_used_mib=11200, crit_s=0)["yielding"])     # первый опрос: отсчёт пошёл
+        self.mem(win_free_gb=0.6, vram_used_mib=11200, crit_s=0)                                   # второй: критично — не ждём
+        self.assertIn("unload", [k for k, _ in ev()[n0:]])                                         # выгружена посреди ответа
+        t1.join(15); t2.join(15)
+        self.assertNotIn(("start", "omni-q4"), ev()[n0:])                                          # ждавший к модели не пошёл
+        self.assertIn("уступил Windows", res["b"].json()["choices"][0]["message"]["content"])
+        self.mem(win_free_gb=8, vram_used_mib=500, crit_s=45)
+
     def test_fits_fallback_and_refuse(self):
         self.mem(win_free_gb=16, vram_used_mib=1700)                        # чужие 1.7 ГБ: q6 (10700) нет, q4 (10450) да
         self.ask("omni-q6")
