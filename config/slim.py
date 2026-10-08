@@ -40,9 +40,11 @@ BASE_TOOLS = {
 }
 
 
-def windows():
-    """07.10: заметка «разработка — в Windows через мост, Python — conda-env в Windows» отдельно — для формы full (родной промпт как есть + она)"""
-    w = f"{PROMPTS}/windows.md"
+def windows(bridge=True):
+    """07.10: заметка «разработка — в Windows через мост, Python — conda-env в Windows» отдельно — для формы full (родной промпт как есть + она).
+    08.10: bridge=False — для запроса БЕЗ инструментов моста (prime; мост не подключился): «Windows отсюда недоступна — так и скажи»
+    (prime по заметке про мост искал win_cmd в shell — 12 попыток вместо честного ответа)"""
+    w = f"{PROMPTS}/{'windows.md' if bridge else 'windows-nobridge.md'}"
     return open(w, encoding="utf-8").read().strip() if os.path.exists(w) else ""
 
 

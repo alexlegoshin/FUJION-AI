@@ -36,16 +36,32 @@ class Shape(unittest.TestCase):
         self.assertTrue(b["messages"][0]["content"].startswith("You are opencode"))
         self.assertIn("Available skills:", b["messages"][0]["content"])
 
+    BRIDGE = [{"type": "function", "function": {"name": "bridge_win_cmd", "parameters": {}}}]
+
     def test_full_and_unknown_agent_untouched(self):
         """07.10: full — родной промпт и все инструменты + в конце заметка про Windows/conda; чужой агент — как есть"""
-        b = SH.shape(self.BODY, "opencode", False, "full")
-        self.assertEqual(b["tools"], self.BODY["tools"])
+        body = dict(self.BODY, tools=self.BODY["tools"] + self.BRIDGE)
+        b = SH.shape(body, "opencode", False, "full")
+        self.assertEqual(b["tools"], body["tools"])
         s = b["messages"][0]["content"]
         self.assertTrue(s.startswith("You are opencode")); self.assertIn("CONDA ON WINDOWS", s)
-        self.assertEqual(SH.shape(self.BODY, "opencode", False, "full"), b)            # стабильно — кэш цел
+        self.assertEqual(SH.shape(body, "opencode", False, "full"), b)                 # стабильно — кэш цел
         self.assertIs(SH.shape(self.BODY, "cup", False, "core"), self.BODY)
-        a = SH.shape({"system": "You are Claude Code", "tools": [{"name": "Agent"}], "messages": []}, "claude", True, "full")
-        self.assertIn("CONDA ON WINDOWS", a["system"]); self.assertEqual(a["tools"], [{"name": "Agent"}])
+        a = SH.shape({"system": "You are Claude Code", "tools": [{"name": "Agent"}, {"name": "mcp__bridge__win_cmd"}], "messages": []}, "claude", True, "full")
+        self.assertIn("CONDA ON WINDOWS", a["system"])
+
+    def test_no_bridge_tools_gets_honest_windows_note(self):
+        """08.10 (живой прогон prime): без инструментов моста — «Windows отсюда недоступна, так и скажи», а не «работай через мост»
+        (prime 12 раз искал win_cmd в shell). Во всех формах и когда заметка попала в промпт при запуске"""
+        for level in ("core", "slim", "full"):
+            s = SH.shape(self.BODY, "opencode", False, level)["messages"][0]["content"]
+            self.assertIn("NO access to Windows", s, level); self.assertNotIn("CONDA ON WINDOWS", s, level)
+            s = SH.shape(dict(self.BODY, tools=self.BODY["tools"] + self.BRIDGE), "opencode", False, level)["messages"][0]["content"]
+            self.assertIn("CONDA ON WINDOWS", s, level); self.assertNotIn("NO access to Windows", s, level)
+        w = SH.windows_note(True)
+        b = {"model": "auto", "messages": [{"role": "system", "content": "You are prime.\n\n" + w}, {"role": "user", "content": "ver"}]}
+        s = SH.shape(b, "cup", False, "stock")["messages"][0]["content"]
+        self.assertIn("NO access to Windows", s); self.assertTrue(s.startswith("You are prime."))
 
     def test_anthropic(self):
         b = {"system": "You are Claude Code… Primary working directory: /w", "tools": [{"name": "Bash"}, {"name": "Agent"}, {"name": "escalate"}], "messages": []}
