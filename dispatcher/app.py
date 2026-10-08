@@ -2273,12 +2273,19 @@ async def proxy(full: str, request: Request):
                             await qu.put(("end", None))
                     task = asyncio.create_task(pump())
                     raw, err = b"", None
+                    # 08.10: keep-alive — по часам с последней отправки КЛИЕНТУ, а не по тишине модели: пока модель пишет (токены идут
+                    # непрерывно), ответ копится здесь, а клиент не получал ни байта — длинный ответ (> 300 с, таймаут undici у kimi)
+                    # рвался, агент переспрашивал, а лестница считала повторы застреванием и гнала ступени вверх
+                    sent = time.monotonic()
                     while True:
                         try:
-                            kind, val = await asyncio.wait_for(qu.get(), timeout=KA)
+                            kind, val = await asyncio.wait_for(qu.get(), timeout=max(0.5, KA - (time.monotonic() - sent)))
                         except asyncio.TimeoutError:
-                            rec["keepalives"] += 1
+                            kind = None
+                        if time.monotonic() - sent >= KA:
+                            rec["keepalives"] += 1; sent = time.monotonic()
                             yield b": keep-alive (FUJION: model working)\n\n"
+                        if kind is None:
                             continue
                         if kind == "status":
                             status = val

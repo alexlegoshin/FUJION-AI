@@ -78,6 +78,24 @@ class B5(unittest.TestCase):
             txt = b"".join(r.iter_raw()).decode()
         self.assertIn("ok после рано", txt); self.assertNotIn("escalate", txt)
 
+    def test_keepalive_while_model_writes_buffered_answer(self):
+        """08.10 (живой прогон kimi): с escalate ответ копится целиком; пока модель пишет (токены идут непрерывно), клиент раньше
+        не получал ни байта — ответ дольше 300 с рвался таймаутом undici, агент переспрашивал. Теперь keep-alive идёт по часам"""
+        import time
+        httpx.get(f"http://127.0.0.1:{FP}/_drip", params={"model": "omni-q6", "sec": 0.3, "n": 10})
+        try:
+            gaps = []
+            with httpx.stream("POST", f"{U}/a/opencode/drip/v1/chat/completions",
+                              json={"model": "omni-q6", "stream": True, "tools": TOOLS, "messages": [SYS, {"role": "user", "content": "пиши долго"}]},
+                              timeout=60) as r:
+                last = time.monotonic()
+                for _ in r.iter_raw():
+                    now = time.monotonic(); gaps.append(now - last); last = now
+            self.assertLess(max(gaps), 1.5, gaps)                           # клиент не сидел без байтов дольше ~KA (0.5 с) + запас
+            self.assertGreaterEqual(self.journal()[-1]["keepalives"], 3)
+        finally:
+            httpx.get(f"http://127.0.0.1:{FP}/_drip", params={"model": "omni-q6", "sec": 0})
+
     # ---- застревание: 3 неудачи из 6 -> ступень 1 (та же модель + рассуждение), ещё 3 -> ступень 2 (генералист)
     def test_stall_ladder(self):
         h = [SYS, {"role": "user", "content": "почини тесты"}]

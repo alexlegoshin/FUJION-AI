@@ -53,6 +53,15 @@ SLOW = {}   # 08.10: задержка по имени модели (запрос
 async def slow(model: str, sec: float = 0):
     SLOW[model] = sec
     return SLOW
+
+
+DRIP = {}   # 08.10: модель «пишет» медленно — N кусков потока с паузой (длинная генерация)
+
+
+@app.get("/_drip")
+async def drip(model: str, sec: float = 0, n: int = 10):
+    DRIP[model] = (sec, n)
+    return DRIP
 MODELS = ["omni-q6", "omni-q6x2", "omni-q4", "omni-q4x2", "gen", "monster", "free-qwen", "free-gemma"]
 TIMINGS = {"prompt_n": 120, "cache_n": 900, "predicted_n": 3, "prompt_ms": 50.0, "predicted_ms": 30.0}
 
@@ -106,6 +115,11 @@ async def chat(request: Request):
             yield f'data: {json.dumps({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": rep["tool"][1]}}]}}]}, ensure_ascii=False)}\n\n'.encode()
         elif rep["content"] != "ok":
             yield f'data: {json.dumps({"choices": [{"delta": {"content": rep["content"]}}]}, ensure_ascii=False)}\n\n'.encode()
+        elif body.get("model") in DRIP and DRIP[body["model"]][0] > 0:
+            sec, n = DRIP[body["model"]]
+            for i in range(n):
+                await asyncio.sleep(sec)
+                yield f'data: {json.dumps({"choices": [{"delta": {"content": f"слово{i} "}}]}, ensure_ascii=False)}\n\n'.encode()
         else:
             for w in ("раз", "два", "три"):
                 yield f'data: {json.dumps({"choices": [{"delta": {"content": w}}]}, ensure_ascii=False)}\n\n'.encode()
