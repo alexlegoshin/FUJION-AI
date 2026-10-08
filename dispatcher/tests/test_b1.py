@@ -35,6 +35,9 @@ class B1(unittest.TestCase):
         env = dict(os.environ, FAKE_PORT=str(FP), FAKE_RUNNING=running, DISPATCHER_UPSTREAM=f"http://127.0.0.1:{FP}",
                    DISPATCHER_PORT=str(DP), DISPATCHER_JOURNAL=cls.jdb, DISPATCHER_KEEPALIVE="0.5", DISPATCHER_TEST="1",
                    DISPATCHER_RELIEF_FLAG=cls.relief if hasattr(cls, "relief") else "/nonexistent/flag")
+        # 08.10: копии ответов консультанта — во временную папку для ЛЮБОГО запуска тестов (раньше только test_system; тест
+        # монстра в test_b4 насорил 14 файлов в настоящую E:\Documents\Monster)
+        env.setdefault("DISPATCHER_MIRROR_DIR", tempfile.mkdtemp(prefix="mirror_"))
         cls.procs.append(subprocess.Popen([PY, os.path.join(D, "tests", "fake_upstream.py")], env=env))
         cls.procs.append(subprocess.Popen([PY, os.path.join(D, "app.py")], env=env, cwd=D))
         up(FP); up(DP)
