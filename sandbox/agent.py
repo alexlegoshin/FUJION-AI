@@ -272,6 +272,11 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     for ro in RO_INSIDE_RW:
         if os.path.exists(ro):
             bw += ["--ro-bind", ro, ro]
+    if agent == "prime":
+        # 08.10: демон prime хранит «рабочих» в общем ~/.prime/agent/daemon-workers и при старте «усыновляет» записи прошлых запусков —
+        # а их процессы умерли вместе с песочницей (--unshare-pid). Демон зависал на этом, клиент 30 с ждал приветствия и закрывался.
+        # Своя пустая папка на каждый запуск; продолжение сессии (-c) живёт в ~/.prime/agent/sessions и от этого не зависит
+        bw += ["--tmpfs", f"{HOME}/.prime/agent/daemon-workers"]
     bw += ["--chdir", project, "--clearenv"]
     for k, v in env.items():
         bw += ["--setenv", k, v]

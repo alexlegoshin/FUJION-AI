@@ -6,6 +6,7 @@ import json, os, sys, urllib.parse, urllib.request
 
 BR = os.environ.get("FUJION_BRIDGE", "http://127.0.0.1:7010")
 AGENT, SESSION = os.environ.get("FUJION_AGENT", "?"), os.environ.get("FUJION_SESSION", "?")
+HELLO_SENT = []          # отметка «мост ✓» для ЦУП уже отправлена этим процессом
 WAIT = float(os.environ.get("FUJION_BRIDGE_WAIT", 600))
 # 07.10: один вызов ждёт решения человека не дольше STEP с — дальше агенту ответ «ждёт подтверждения, вызови wait_decision».
 # Раньше вызов висел до 10 мин, и клиент MCP агента обрывал его своим таймаутом («Request timed out») — агент решал, что инструмент
@@ -99,10 +100,17 @@ def main():
             res = {"tools": TOOLS}
             try:      # 07.10: агент получил инструменты моста — отметка для ЦУП («мост ✓»; у hermes без пакета mcp её не было бы)
                 http("POST", "/hello", {"agent": AGENT, "session": SESSION, "pid": os.getpid()}, timeout=3)
+                HELLO_SENT.append(1)
             except Exception:
                 pass
         elif meth == "tools/call":
             p = m.get("params") or {}
+            if not HELLO_SENT:   # 08.10: prime зовёт инструмент сразу, без tools/list — отметка «мост ✓» и по первому вызову
+                try:
+                    http("POST", "/hello", {"agent": AGENT, "session": SESSION, "pid": os.getpid()}, timeout=3)
+                except Exception:
+                    pass
+                HELLO_SENT.append(1)
             text, err = call(p.get("name"), p.get("arguments") or {})
             res = {"content": [{"type": "text", "text": text}], "isError": err}
         elif meth == "ping":
