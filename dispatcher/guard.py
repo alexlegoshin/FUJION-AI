@@ -17,6 +17,12 @@ class Guard:
         self.yielding = False                # «уступил Windows»
         self.pending_unload = False          # 08.10: уступили посреди ответа — выгрузить, как только запросы закончатся
         self.crit_since = None               # 08.10: с какого момента у Windows критично мало (тогда выгрузка не ждёт конца ответа)
+        self.exempt = lambda: False          # 08.10: «система принадлежит монстру» — app ставит: идёт консультация
+        self.extreme_since = None            # 08.10: с какого момента Windows задыхается окончательно (тогда и монстра гасим)
+
+        async def _noop(why):
+            return None
+        self.on_extreme = _noop              # app ставит: прервать консультацию (вернуть в очередь) перед выгрузкой
         self.active = {}                     # модель -> активных запросов
         self.cond = asyncio.Condition()
         self.current = None                  # модель, которой сейчас отданы запросы
@@ -58,10 +64,13 @@ class Guard:
         lo, hi = self.cfg.get("win_free_min_gb", 4), self.cfg.get("win_free_resume_gb", 6)
         if f is None:
             return
+        # 08.10 (решение Алексея): пока идёт консультация монстра, система — его: не выгружаем и не сбрасываем кэш WSL (сброс выкинул бы
+        # его экспертов из памяти). «Уступил» при этом включается — другим агентам и чату отказ; выгрузка, если надо, — после консультации
+        exempt = self.exempt()
         if not self.yielding and f < lo:
             # сначала отдать Windows кэш страниц WSL (30.09: 4.7 -> 6.6 ГБ свободно), и только если мало — выгружать модель
             cmd = self.cfg.get("drop_cache_cmd")
-            if cmd and self.fake is None:
+            if cmd and self.fake is None and not exempt:
                 await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=60)
                 await asyncio.sleep(self.cfg.get("drop_cache_settle_s", 8))
                 self.mem = await asyncio.to_thread(self.read_mem)
@@ -78,6 +87,21 @@ class Guard:
         # 08.10 (живой прогон): критично мало (< win_free_crit_gb дольше win_free_crit_s) — НЕ ждём конца ответа. gen с вытесненными
         # экспертами читал их с диска (процесс в D, 0 токенов за минуты), у Windows было 0.5 ГБ: ответ не кончился бы никогда.
         # Windows главнее (правило Алексея): выгружаем, оборванный запрос агент повторит — и получит «уступил Windows»
+        if exempt:
+            # …кроме окончательного удушья (Алексей: «гасить, только если система задыхается уже окончательно» — сбой, всё в подкачке
+            # на G:): < win_free_extreme_gb подряд win_free_extreme_s — консультация обратно в очередь, монстр выгружается
+            self.crit_since = None
+            ext, ext_s = self.cfg.get("win_free_extreme_gb", 0.3), self.cfg.get("win_free_extreme_s", 180)
+            self.extreme_since = (self.extreme_since or time.time()) if f < ext else None
+            if self.extreme_since and time.time() - self.extreme_since >= ext_s:
+                self.extreme_since = None
+                self.mem["note"] = f"Windows задыхается ({f} ГБ) {ext_s}+ с — монстр выгружен, консультация вернулась в очередь"
+                await self.on_extreme(self.mem["note"])
+                await unload_cb()
+                cmd = self.cfg.get("drop_cache_cmd")
+                if cmd and self.fake is None:
+                    await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=60)
+            return
         crit, crit_s = self.cfg.get("win_free_crit_gb", 1.0), self.cfg.get("win_free_crit_s", 45)
         self.crit_since = (self.crit_since or time.time()) if self.yielding and f < crit else None
         busy = sum(self.active.values()) > 0

@@ -283,6 +283,16 @@ def publish(kind, data):
 from consult import Consults    # noqa: E402  (ночной консультант, 01.10)
 import consult as C             # noqa: E402  (переписка сессии для консультанта)
 CONS = Consults(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]), CFG.get("consult"))
+GUARD.exempt = lambda: CONS.running is not None   # 08.10: пока идёт консультация, сторож памяти монстра не выгружает
+
+
+async def _cons_extreme(why):
+    """08.10: Windows задыхается окончательно — консультацию (и запущенную кнопкой) обратно в очередь, потом сторож выгрузит монстра"""
+    t = CONS_TASK.get("task")
+    if t and not t.done():
+        t.cancel(why)
+        await asyncio.wait({t}, timeout=10)
+GUARD.on_extreme = _cons_extreme
 LAST_AGENT = [0.0]                # время последнего запроса агента — консультант ночью ждёт тишины
 from triage import Triage       # noqa: E402  (B3)
 TRI = Triage(CFG.get("triage"), CFG["profiles"], os.path.dirname(os.path.abspath(__file__)))
@@ -988,6 +998,8 @@ async def fake_mem(request: Request):
     GUARD.fake = await request.json(); GUARD.mem = GUARD.read_mem()
     if "crit_s" in GUARD.fake:                        # тесты: порог «критично мало» без ожидания 45 с
         GUARD.cfg["win_free_crit_s"] = GUARD.fake["crit_s"]
+    if "extreme_s" in GUARD.fake:                     # тесты: «задыхается окончательно» без ожидания 3 мин
+        GUARD.cfg["win_free_extreme_s"] = GUARD.fake["extreme_s"]
     await GUARD.decide(unload_all)
     return {"yielding": GUARD.yielding, "mem": GUARD.mem}
 

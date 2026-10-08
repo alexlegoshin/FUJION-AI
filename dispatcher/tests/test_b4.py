@@ -101,6 +101,43 @@ class B4(unittest.TestCase):
         self.assertIn("уступил Windows", res["b"].json()["choices"][0]["message"]["content"])
         self.mem(win_free_gb=8, vram_used_mib=500, crit_s=45)
 
+    def test_monster_consult_owns_the_system(self):
+        """08.10 (решение Алексея): пока идёт консультация монстра, система — его: даже критичная нехватка у Windows не выгружает его;
+        выгрузка (если всё ещё мало) — после конца консультации"""
+        ev = lambda: [e[0] for e in httpx.get(f"http://127.0.0.1:{FP}/_events").json()]
+        d = tempfile.mkdtemp(); open(os.path.join(d, "a.py"), "w").write("x = 1\n")
+        httpx.get(f"http://127.0.0.1:{FP}/_slow", params={"model": "monster", "sec": 2})
+        try:
+            self.mem(win_free_gb=8, vram_used_mib=500)
+            cid = httpx.post(U + "/admin/consult", json={"project": d, "question": "вопрос"}).json()["id"]
+            th = threading.Thread(target=lambda: httpx.post(U + "/admin/consult/run", json={"id": cid, "wait": True}, timeout=60))
+            th.start(); time.sleep(1.0)
+            n0 = len(ev())
+            self.assertTrue(self.mem(win_free_gb=0.5, vram_used_mib=11200, crit_s=0)["yielding"])
+            self.mem(win_free_gb=0.5, vram_used_mib=11200, crit_s=0)
+            self.assertNotIn("unload", ev()[n0:])                                     # монстр работает — не трогаем
+            th.join(30)
+            self.assertEqual(httpx.get(f"{U}/admin/consult/{cid}").json()["status"], "done")
+            self.mem(win_free_gb=0.5, vram_used_mib=11200, crit_s=0)                  # консультация кончилась
+            self.assertIn("unload", ev()[n0:])
+            # окончательное удушье (< 0.3 ГБ дольше 3 мин) — гасим и монстра, консультация не теряется: обратно в очередь
+            self.mem(win_free_gb=8, vram_used_mib=500)
+            cid2 = httpx.post(U + "/admin/consult", json={"project": d, "question": "второй"}).json()["id"]
+            th = threading.Thread(target=lambda: httpx.post(U + "/admin/consult/run", json={"id": cid2, "wait": True}, timeout=60))
+            th.start(); time.sleep(1.0)
+            n1 = len(ev())
+            self.mem(win_free_gb=0.2, vram_used_mib=11200, extreme_s=0)
+            self.mem(win_free_gb=0.2, vram_used_mib=11200, extreme_s=0)
+            th.join(30)
+            c = httpx.get(f"{U}/admin/consult/{cid2}").json()
+            self.assertEqual(c["status"], "queued"); self.assertIn("задыхается", c["note"])
+            self.assertIn("unload", ev()[n1:])
+            httpx.post(U + "/admin/consult/cancel", json={"id": cid2})
+            time.sleep(2.5)                     # оборванный запрос к фальшивому монстру догорает — его «end» не должен попасть в чужой тест
+        finally:
+            httpx.get(f"http://127.0.0.1:{FP}/_slow", params={"model": "monster", "sec": 0})
+            self.mem(win_free_gb=8, vram_used_mib=500, crit_s=45, extreme_s=180)
+
     def test_fits_fallback_and_refuse(self):
         self.mem(win_free_gb=16, vram_used_mib=1700)                        # чужие 1.7 ГБ: q6 (10700) нет, q4 (10450) да
         self.ask("omni-q6")
