@@ -172,6 +172,9 @@ class Consults:
         for c in COLS:
             if c not in have:
                 self.db.execute(f"ALTER TABLE consults ADD COLUMN {c}")
+        # 08.10 (живой прогон): «думает» после перезапуска Диспетчера — задача умерла вместе с процессом, а статус остался; такую
+        # консультацию не брали ни «Сейчас», ни ночь (берут только queued/failed) — висела бы вечно. При старте — обратно в очередь
+        self.db.execute("UPDATE consults SET status='queued', note='прервана перезапуском Диспетчера — вернулась в очередь' WHERE status='running'")
         self.db.commit()
         self.dir = self.cfg.get("dir") or os.path.join(os.path.dirname(db_path) or ".", "consults")
         os.makedirs(self.dir, exist_ok=True)

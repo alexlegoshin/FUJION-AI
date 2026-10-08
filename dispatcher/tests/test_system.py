@@ -81,6 +81,18 @@ class Shape(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class ConsultRestart(unittest.TestCase):
+    def test_running_consult_requeued_after_restart(self):
+        """08.10 (живой прогон): перезапуск Диспетчера посреди консультации — «думает» навсегда; при старте — обратно в очередь"""
+        from consult import Consults
+        d = tempfile.mkdtemp(); db = os.path.join(d, "j.db")
+        c = Consults(db, {"dir": d})
+        cid = c.add("s", d, "вопрос"); c.set(cid, status="running")
+        c2 = Consults(db, {"dir": d})                                       # «перезапуск»
+        self.assertEqual(c2.get(cid)["status"], "queued"); self.assertIn("перезапуском", c2.get(cid)["note"])
+        self.assertEqual(c2.next_queued(), cid)
+
+
 class LadderSystem(unittest.TestCase):
     def esc(self, **kw):
         return E.Escalation(dict(ladder=LADDER, ladder_kind="full+agent", ctx={"omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "gen": 65536},
