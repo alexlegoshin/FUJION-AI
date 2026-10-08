@@ -65,6 +65,13 @@ class B2(unittest.TestCase):
         self.oc(h); r = self.oc(h)
         self.assertEqual(r["retry"], 1); self.assertEqual(r["turn_new"], 0)
 
+    def test_hermes_title_is_service(self):
+        """08.10: заголовок сессии hermes — служебный (не ход, не очередь шага)"""
+        self.S.classify({"messages": [U("задача")]}, {}, "agent", "hermes", "h1")
+        r = self.S.classify({"messages": [{"role": "system", "content": "You name chat sessions. Given the user's opening message, write a title"},
+                                          U("задача")], "max_tokens": 1024}, {}, "agent", "hermes", "h1")
+        self.assertEqual((r["service"], r["turn_new"]), ("title", 0))
+
     def test_late_retry_is_still_retry(self):
         """08.10: тот же запрос через 9 минут (клиент оборвал долгий ответ и переспросил) — повтор, а не новая попытка"""
         h = [SYS, U("y")]
