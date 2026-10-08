@@ -194,6 +194,20 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
         over = [(f"{cfgdir}/hermes.yaml", f"{HOME}/.hermes/config.yaml")]
     elif agent == "kimi":
         over = [(f"{cfgdir}/kimi.toml", f"{HOME}/.kimi-code/config.toml")]
+        # 08.10: папка проекта — доверенная заранее (как у claude): иначе «Trust this folder?» на каждом новом проекте.
+        # Формат kimi 2.1.1: ~/.kimi-code/workspace-trust/wd_<имя папки строчными>_<sha256(путь как есть)[:12]> = {"root", "trustedAt" (мс)}
+        # (сверено с файлами, которые kimi создал сам: todocli, samosvaly-landing, TutorScope -> wd_tutorscope_aad963eb181b)
+        try:
+            import hashlib, time
+            td =f"{HOME}/.kimi-code/workspace-trust"
+            tf = f"{td}/wd_{os.path.basename(project.rstrip('/')).lower()}_{hashlib.sha256(project.encode()).hexdigest()[:12]}"
+            if not os.path.exists(tf):
+                os.makedirs(td, mode=0o700, exist_ok=True)
+                with open(tf, "w") as fh:
+                    json.dump({"root": project, "trustedAt": int(time.time() * 1000)}, fh, separators=(",", ":"))
+                os.chmod(tf, 0o600)
+        except Exception:
+            pass
     elif agent == "prime":
         over = [(f"{cfgdir}/prime.json", f"{HOME}/.prime/agent/models.json")]
     elif agent == "claude":
