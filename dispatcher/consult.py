@@ -31,6 +31,9 @@ COLS = ["id", "ts", "session", "project", "question", "status", "started", "fini
         # 02.10: возврат ответа в сессию (delivery: pending → delivered | skipped), зеркало в E:\Documents\Monster, текст ответа
         "addrs", "answer", "delivery", "delivered_step", "delivered_ts", "mirror"]
 OUT_CAP = 8000
+FINAL = ("Просмотры файлов закончились — инструментов больше нет, не пытайся их вызывать. Напиши итог сейчас по тому, что уже видел: "
+         "1. Диагноз. 2. План. 3. Риски.")
+TEXT_CALL = re.compile(r"<tool_call>.*?(</tool_call>|$)|<function=.*?(</function>|$)", re.S)   # вызов инструмента, написанный текстом
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
 
@@ -326,6 +329,10 @@ class Consults:
                 while True:
                     fit_budget(msgs, self.cfg.get("ctx_chars", 34000))
                     last = steps >= self.cfg.get("max_steps", 8)
+                    if last and msgs[-1].get("content") != FINAL:
+                        # 08.10 (живой прогон): инструменты на последнем шаге просто убирали — монстр всё равно «звал» read_file текстом
+                        # (<tool_call>…), и это ушло бы агенту как ответ. Теперь прямо: просмотры кончились, нужен итог
+                        msgs.append({"role": "user", "content": FINAL})
                     body = {"model": model, "messages": msgs, "max_tokens": self.cfg.get("max_tokens", 2048), "temperature": 0.3, "stream": False}
                     if not last:
                         body["tools"] = tools
@@ -349,7 +356,10 @@ class Consults:
                         steps += 1
                         self.set(cid, steps=steps)
                         continue
-                    report = (m.get("content") or "").strip() or "(пустой ответ)"
+                    report = TEXT_CALL.sub("", m.get("content") or "").strip()
+                    if not report:
+                        # вызов инструмента текстом вместо итога — не ответ; консультация не удалась (ничего не доставляем агенту)
+                        raise RuntimeError("модель не дала итог (на последнем шаге снова пыталась смотреть файлы)")
                     status = "done"
                     break
             finally:

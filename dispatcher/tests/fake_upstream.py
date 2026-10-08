@@ -23,7 +23,11 @@ def fake_reply(body):
     if body.get("model") == "monster":                 # ночной консультант: сначала смотрит папку, потом итог
         if last.get("role") != "tool" and body.get("tools"):
             return {"tool": ("list_dir", '{"path": "."}')}
-        return {"content": "1. Диагноз: x\n2. План: y\n3. Риски: z\nВидел: " + str(last.get("content", ""))[:200]}
+        if not body.get("tools") and not str(last.get("content", "")).startswith("Просмотры файлов закончились"):
+            # 08.10: как настоящий монстр — инструменты убрали, а о конце просмотров не сказали: «зовёт» инструмент текстом
+            return {"content": "<tool_call>\n<function=read_file>\n<parameter=path>\nindex.html\n</parameter>\n</function>\n</tool_call>"}
+        seen = next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "tool"), "")
+        return {"content": "1. Диагноз: x\n2. План: y\n3. Риски: z\nВидел: " + str(seen)[:200]}
     if body.get("response_format"):                    # оценка-совет (B3): строгий JSON
         return {"content": json.dumps({"difficulty": 3, "context": "small", "reasoning": False, "type": "write"})}
     if last.get("role") == "tool" and str(last.get("content", "")).startswith("Рано"):
