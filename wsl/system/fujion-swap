@@ -1,0 +1,10 @@
+#!/bin/bash
+# 08.10 (решение Алексея): подкачка WSL на время консультации монстра — выключена. Модель — файловые страницы (mmap), подкачка ей
+# не нужна, а со swap на G: (swap.vhdx, медленный HDD) монстр выталкивал Диспетчер/пульт/агентов и парализовал WSL (0 токенов за 38 мин).
+# fujion-swap off|on|status — ставит wsl/system/install_fujion_swap.sh (sudo-правило без пароля только на эту команду)
+case "$1" in
+  off) swapoff -a && echo "подкачка выключена" ;;
+  on) swapon -a 2>/dev/null; swapon --show=NAME,SIZE,USED --noheadings | grep -q . && echo "подкачка включена" || { echo "подкачка НЕ включилась"; exit 1; } ;;
+  status) swapon --show=NAME,SIZE,USED --noheadings | grep . || echo "подкачки нет" ;;
+  *) echo "fujion-swap off|on|status"; exit 2 ;;
+esac

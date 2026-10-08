@@ -106,8 +106,11 @@ consult:
   night: "01:00-08:00"        # окно; вне окна — только кнопкой «Сейчас» в ЦУП
   idle_min: 20                # агенты молчат столько минут
   poll_s: 300
-  max_steps: 8                # просмотров файлов (list_dir / read_file / grep), потом итог без инструментов
-  max_tokens: 2048            # итог: при 5–10 с на токен это 3–6 ч — ровно одна ночь
+  # 08.10 (живой прогон, решение Алексея): монстр 0.025–0.05 ток/с — было 8 просмотров и 2048 токенов (11–22 ч, в ночь не влезало)
+  max_steps: 3                # просмотров файлов (list_dir / read_file / grep), потом итог без инструментов
+  max_tokens: 1500            # итог; при ~20 с на токен — до ~8 ч (если не успел к утру: человек пришёл — консультация в очередь)
+  swap_off_cmd: sudo -n /usr/local/sbin/fujion-swap off   # подкачка WSL (на G:) на время консультации выключена
+  swap_on_cmd: sudo -n /usr/local/sbin/fujion-swap on
   queue_timeout_s: 3600
   mirror_dir: /mnt/e/Documents/Monster   # 02.10: копия каждого ответа — в Windows (E:\Documents\Monster)
 

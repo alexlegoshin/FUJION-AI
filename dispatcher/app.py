@@ -302,9 +302,27 @@ app = FastAPI(title="FUJION dispatcher", docs_url=None, redoc_url=None)
 CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(CFG.get("upstream_timeout_s", 3600), connect=10))
 
 
+async def consult_swap(state):
+    """08.10 (решение Алексея): подкачка WSL на время консультации — выключена (монстр выталкивал всё остальное в swap на G:,
+    0 токенов за 38 мин). swap_off_cmd / swap_on_cmd — узкий sudo-помощник wsl/system/fujion-swap"""
+    cmd = (CFG.get("consult") or {}).get(f"swap_{state}_cmd")
+    if cmd and not TEST:
+        import subprocess
+        try:
+            await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=1800)
+        except Exception:
+            pass
+
+
 async def run_consult(cid=None):
     """консультация + строка в таблице шагов (kind='consult', ссылка на шаг сессии) — и ночью, и по кнопке"""
-    cid = await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish, cid=cid)
+    if not (cid or CONS.next_queued()) or CONS.running:
+        return None
+    await consult_swap("off")
+    try:
+        cid = await CONS.run_one(CLIENT, UP, GUARD.acquire, GUARD.release, publish, cid=cid)
+    finally:
+        await consult_swap("on")
     if cid:
         c = CONS.get(cid)
         if c and c["status"] in ("done", "failed"):
