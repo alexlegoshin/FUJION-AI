@@ -164,6 +164,9 @@ adapters:
     service_text_markers:
       skill_review: ["Review the conversation above and update the skill library"]       # фоновый обзор навыков
       compaction: ["You are a summarization agent creating a context checkpoint"]
+    # 08.10 (живой прогон): название сессии (agent/title_generator.py) шло ходом в общей очереди, ждало 197 с и истекало у hermes
+    service_system_prefixes:
+      title: ["You name chat sessions"]
   claude:                            # claude-code шлёт короткие боковые запросы без инструментов (заголовки, классификация)
     service_max_tokens: 1024
     # 07.10 (живой прогон): название сессии — max_tokens 32000, правило «короткий без инструментов» его не ловило: шло ходом человека
