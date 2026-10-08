@@ -128,6 +128,17 @@ class B2(unittest.TestCase):
         r = self.S.classify({"messages": msgs + [last], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c3")
         self.assertEqual((r["service"], r["turn_new"], r["turn"]), ("compaction", 0, 1))
 
+    def test_claude_compaction_not_in_last_message(self):
+        """08.10 вечер (живой прогон, шаг 51): просьба о сжатии — в предпоследнем сообщении, последнее — только <system-reminder>"""
+        msgs = [U("изучи скрипты"), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}]
+        self.S.classify({"messages": msgs + [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}]}],
+                         "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c5")
+        ask = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "y"},
+                                           {"type": "text", "text": "CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far"}]}
+        tail = {"role": "user", "content": [{"type": "text", "text": "<system-reminder>\n<total_tokens>14989569 tokens left</total_tokens>\n</system-reminder>"}]}
+        r = self.S.classify({"messages": msgs + [ask, tail], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c5")
+        self.assertEqual((r["service"], r["turn_new"]), ("compaction", 0))
+
     def test_claude_compaction_in_one_block_with_reminder(self):
         """08.10 (живой прогон): список skills и просьба о сжатии — в ОДНОМ текстовом блоке"""
         msgs = [U("изучи скрипты"), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}]

@@ -151,8 +151,16 @@ class Sessions:
             # <system-reminder> с файлами (46K символов), маркер уходил за 3000-й символ и сжатие шло новым ходом человека (шаг 28)
             # 08.10: бывает и в ОДНОМ блоке (список skills 5.5K + просьба) — начало блока считается после вырезания напоминаний
             # (просто снять лимит нельзя: в напоминаниях — прочитанные файлы, маркер там может встретиться как текст)
-            last = msgs[-1].get("content")
-            blocks = [last] if isinstance(last, str) else [b.get("text", "") for b in last or [] if isinstance(b, dict)]
+            # 08.10 вечер: и не только в ПОСЛЕДНЕМ сообщении — claude-code положил просьбу в предпоследнее, а последним — отдельное
+            # сообщение с одним <system-reminder> (счётчик токенов): сжатие снова пошло ходом (шаг 51). Смотрим все сообщения
+            # пользователя после последнего ответа ассистента
+            tail = []
+            for m in reversed(msgs):
+                if m.get("role") == "assistant":
+                    break
+                if m.get("role") == "user":
+                    tail.append(m.get("content"))
+            blocks = [t for c in tail for t in ([c] if isinstance(c, str) else [b.get("text", "") for b in c or [] if isinstance(b, dict)])]
             heads = [REMINDER.sub("", t).lstrip()[:3000] for t in blocks]
             for kind, marks in (ad.get("service_text_markers") or {}).items():
                 if any(mk in sys_t[:600] or any(mk in t for t in heads) for mk in marks):
