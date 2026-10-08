@@ -131,8 +131,22 @@ def win_mode_text():
 
 def add_bridge(agent, cfgdir, rid):
     """мост к Windows (решение Алексея 01.10): MCP-сервер bridge/mcp_bridge.py в конфиг агента. Каждая команда ждёт
-    «Разрешить» в ЦУП (до 10 мин). -> (доп. аргументы, доп. накрытия, доп. окружение). prime — пока нет (свой MCP-слой)."""
+    «Разрешить» в ЦУП (до 10 мин). -> (доп. аргументы, доп. накрытия, доп. окружение)."""
     env = {"FUJION_AGENT": agent, "FUJION_SESSION": rid}
+    if agent == "prime":
+        # 08.10: prime 0.9.8 умеет stdio-MCP (`prime-agent mcp add`, ~/.prime/agent/settings.json → mcpServers). Без моста он
+        # нашёл mcp_bridge.py и звал мост из своего Python в обход (агент «?», сессия «?»). Переменные — ссылками на окружение запуска
+        sp = f"{HOME}/.prime/agent/settings.json"
+        try:
+            s = json.load(open(sp)) if os.path.exists(sp) else {}
+            s.setdefault("mcpServers", {})["bridge"] = {"type": "stdio", "command": "python3", "args": [MCP_BRIDGE],
+                                                        "env": {k: {"env": k} for k in env}, "callTimeoutMs": 660000}
+            with open(sp + ".tmp", "w") as fh:
+                json.dump(s, fh, indent=2)
+            os.replace(sp + ".tmp", sp)
+        except Exception:
+            pass
+        return [], [], dict(env)
     if agent == "opencode":
         f = f"{cfgdir}/opencode.json"; c = json.load(open(f))
         c["mcp"] = {"bridge": {"type": "local", "command": ["python3", MCP_BRIDGE], "environment": env, "enabled": True,
@@ -323,6 +337,15 @@ def main():
     if win:
         a2, o2, e2 = add_bridge(agent, cfgdir, rid)
         args, over, xenv = args + a2, list(over) + o2, dict(xenv, **e2)
+    elif agent == "prime":
+        # 08.10: у prime мост записан в общий ~/.prime/agent/settings.json — без моста убираем, чтобы не висел с прошлого запуска
+        sp = f"{HOME}/.prime/agent/settings.json"
+        try:
+            s = json.load(open(sp))
+            if (s.get("mcpServers") or {}).pop("bridge", None) is not None:
+                json.dump(s, open(sp, "w"), indent=2)
+        except Exception:
+            pass
     bypass = "--bypass" in sys.argv
     if bypass:
         a3, o3 = apply_bypass(agent, cfgdir)

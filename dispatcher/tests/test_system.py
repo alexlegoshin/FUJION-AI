@@ -59,9 +59,15 @@ class Shape(unittest.TestCase):
             s = SH.shape(dict(self.BODY, tools=self.BODY["tools"] + self.BRIDGE), "opencode", False, level)["messages"][0]["content"]
             self.assertIn("CONDA ON WINDOWS", s, level); self.assertNotIn("NO access to Windows", s, level)
         w = SH.windows_note(True)
-        b = {"model": "auto", "messages": [{"role": "system", "content": "You are prime.\n\n" + w}, {"role": "user", "content": "ver"}]}
+        b = {"model": "auto", "messages": [{"role": "system", "content": "You are some agent.\n\n" + w}, {"role": "user", "content": "ver"}]}
         s = SH.shape(b, "cup", False, "stock")["messages"][0]["content"]
-        self.assertIn("NO access to Windows", s); self.assertTrue(s.startswith("You are prime."))
+        self.assertIn("NO access to Windows", s); self.assertTrue(s.startswith("You are some agent."))
+        # prime: MCP — не инструменты, а Python-модуль mcp; заметка — как звать мост из Python (во всех формах, один раз)
+        bp = {"model": "auto", "tools": [{"type": "function", "function": {"name": "ipython"}}],
+              "messages": [{"role": "system", "content": "You are prime.\n\n" + w}, {"role": "user", "content": "ver"}]}
+        for level in ("core", "slim", "full", "stock"):
+            s = SH.shape(bp, "prime", False, level)["messages"][0]["content"]
+            self.assertEqual(s.count("# Windows bridge in THIS agent"), 1, level); self.assertNotIn("NO access to Windows", s, level)
 
     def test_anthropic(self):
         b = {"system": "You are Claude Code… Primary working directory: /w", "tools": [{"name": "Bash"}, {"name": "Agent"}, {"name": "escalate"}], "messages": []}

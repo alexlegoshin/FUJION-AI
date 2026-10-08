@@ -40,12 +40,15 @@ BASE_TOOLS = {
 }
 
 
-def windows(bridge=True):
+def windows(bridge=True, agent=None):
     """07.10: заметка «разработка — в Windows через мост, Python — conda-env в Windows» отдельно — для формы full (родной промпт как есть + она).
-    08.10: bridge=False — для запроса БЕЗ инструментов моста (prime; мост не подключился): «Windows отсюда недоступна — так и скажи»
-    (prime по заметке про мост искал win_cmd в shell — 12 попыток вместо честного ответа)"""
-    w = f"{PROMPTS}/{'windows.md' if bridge else 'windows-nobridge.md'}"
-    return open(w, encoding="utf-8").read().strip() if os.path.exists(w) else ""
+    08.10: bridge=False — для запроса БЕЗ инструментов моста (мост не подключился): «Windows отсюда недоступна — так и скажи»
+    (prime по заметке про мост искал win_cmd в shell — 12 попыток вместо честного ответа).
+    prime: MCP у него не инструменты, а Python-модуль `mcp` (await mcp.call_tool("bridge", …)) — свой заголовок + общие правила"""
+    rd = lambda n: open(f"{PROMPTS}/{n}", encoding="utf-8").read().strip() if os.path.exists(f"{PROMPTS}/{n}") else ""
+    if agent == "prime":
+        return (rd("windows-prime.md") + "\n\n" + rd("windows.md")).strip()
+    return rd("windows.md" if bridge else "windows-nobridge.md")
 
 
 def rule(agent):
