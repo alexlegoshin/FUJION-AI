@@ -12,7 +12,7 @@
   CUP_URL=http://127.0.0.1:7000  — адрес пульта (по умолчанию)
 
 Привязка к кнопке, а не к функции: если в странице у кнопки поменяется запрос — править здесь ту же команду (BUTTONS ниже)."""
-import argparse, json, os, sys, time, urllib.parse, urllib.request, uuid
+import argparse, json, os, re, sys, time, urllib.parse, urllib.request, uuid
 
 try:
     sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
@@ -176,9 +176,12 @@ def c_chat_send(a):
     cid, msgs, new = a.chat, [], not a.chat
     if cid:
         c = j(f"/api/chats/{cid}")
-        if not c or c.get("error"):
+        if c and not c.get("error"):
+            msgs = [dict(m, done=True) for m in c["messages"]]
+        elif c is None or not re.fullmatch(r"c[0-9a-f]{8}", cid):
             return toast(err(c))
-        msgs = [dict(m, done=True) for m in c["messages"]]
+        else:
+            new = True                       # 08.10: id из «chat new» — разговора на сервере ещё нет (как на странице до первого сообщения)
     else:
         cid = "c" + uuid.uuid4().hex[:8]
         print(f"новый разговор {cid}")
@@ -233,7 +236,7 @@ def c_chat_send(a):
 
 def c_chat_new(a):
     cid = "c" + uuid.uuid4().hex[:8]
-    print(f"{cid}  (разговор появится в списке после первого сообщения: cupctl chat send --chat {cid} \"…\")")
+    out({"id": cid}, lambda o: print(f"{o['id']}  (разговор появится в списке после первого сообщения: cupctl chat send --chat {o['id']} \"…\")"))
 
 
 def c_chat_rename(a):
