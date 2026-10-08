@@ -173,7 +173,9 @@ class Sessions:
         with self.lock:
             st = self.s.setdefault(sid, dict(turn=0, last_user=None, n_msgs=0, last_body=None, last_body_ts=0, requests=0, agent=agent, how=how, parent=parent))
             r = dict(session=sid, session_how=how, parent=parent, service=service, turn=st["turn"], turn_new=0, retry=0, compaction=0, delta_msgs=0, tool_errors=0, delta_tools=0)
-            if bh == st["last_body"] and now - st["last_body_ts"] <= 60:
+            # 08.10: окно повтора — час (было 60 с): kimi переспрашивал оборванный ответ через 5–9 мин (таймаут клиента), а такое
+            # тело засчитывалось новой попыткой — лестница видела «застревание» и поднимала ступени. То же тело — ничего нового от агента
+            if bh == st["last_body"] and now - st["last_body_ts"] <= 3600:
                 r["retry"] = 1                         # повтор после сбоя — не попытка, не оценка
             elif service:
                 pass                                   # служебное не трогает ход и счётчики

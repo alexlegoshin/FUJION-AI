@@ -65,6 +65,14 @@ class B2(unittest.TestCase):
         self.oc(h); r = self.oc(h)
         self.assertEqual(r["retry"], 1); self.assertEqual(r["turn_new"], 0)
 
+    def test_late_retry_is_still_retry(self):
+        """08.10: тот же запрос через 9 минут (клиент оборвал долгий ответ и переспросил) — повтор, а не новая попытка"""
+        h = [SYS, U("y")]
+        self.oc(h)
+        st = self.S.s["opencode:ses_A"]; st["last_body_ts"] -= 9 * 60
+        r = self.oc(h)
+        self.assertEqual((r["retry"], r["delta_msgs"]), (1, 0))
+
     def test_compaction_is_continuation(self):
         h = [SYS, U("большая задача")] + [A(), T("ok")] * 5
         self.oc(h)
