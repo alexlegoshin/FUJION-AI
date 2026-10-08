@@ -126,6 +126,18 @@ class B5(unittest.TestCase):
         self.assertTrue(self.events()[-1][3]["think"])
         self.assertIn("подряд", self.journal()[-1]["esc_why"] or "")
 
+    def test_waiting_for_human_is_not_a_repeat(self):
+        """08.10 (живой прогон opencode/habits): wait_decision подряд с тем же request_id — ожидание решения человека, не застревание"""
+        h = [SYS, {"role": "user", "content": "проверь страницу"}]
+        self.post("waitd", h)
+        for i in range(4):
+            h += [{"role": "assistant", "content": "", "tool_calls": [{"id": f"w{i}", "type": "function", "function": {
+                "name": "bridge_wait_decision", "arguments": json.dumps({"request_id": "7525c56e66"})}}]},
+                  res(i, "⏳ Команда ЖДЁТ решения человека в пульте FUJION")]
+            self.post("waitd", h)
+        self.assertFalse(self.events()[-1][3]["think"])
+        self.assertNotIn("подряд", self.journal()[-1]["esc_why"] or "")
+
     # ---- заработанный escalate (неудач ≥ earn_n=2 < fail_k=3) -> ступень вверх без «рано»
     def test_earned_escalate(self):
         h = [SYS, {"role": "user", "content": "FAKE_ESCALATE сложное"}]

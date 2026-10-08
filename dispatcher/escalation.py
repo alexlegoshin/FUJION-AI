@@ -6,7 +6,7 @@
   Сработал → ступень вверх без согласия модели. Заработанный `escalate` (неудач ≥ N_earn) — тоже вверх.
 - Лестница по модели хода; вершина → «нужна помощь человека». Вниз посреди хода не спускаемся.
 - Память провала (§4): новый ход той же сессии в течение memory_s не ниже достигнутой ступени."""
-import hashlib, json, time
+import hashlib, json, re, time
 
 ESC_NAME = "escalate"
 ESC_DESC = ("Use ONLY when you are genuinely stuck after several real attempts. Hands the task to a stronger setup. "
@@ -96,20 +96,26 @@ def add_note(body, anthropic, note):
     return b
 
 
+# 08.10: ожидание — не застревание. wait_decision (человек ещё не решил в ЦУП) и job_status (сервер стартует) законно зовут
+# подряд с теми же аргументами; детектор повторов поднимал за это ступень (opencode/habits: 3 × wait_decision → 12 → 13)
+WAITING_TOOL = re.compile(r"(^|_)(wait_decision|job_status)$")
+
+
 def last_call_hash(body):
-    """хэш последнего вызова инструмента ассистентом в истории (OpenAI и Anthropic) — для детектора повторов"""
+    """хэш последнего вызова инструмента ассистентом в истории (OpenAI и Anthropic) — для детектора повторов; ожидание — None"""
+    h = lambda name, args: None if WAITING_TOOL.search(name or "") else hashlib.md5(((name or "") + args).encode()).hexdigest()
     for m in reversed(body.get("messages") or []):
         if m.get("role") != "assistant":
             continue
         tc = m.get("tool_calls")
         if tc:
             f = tc[-1].get("function", {})
-            return hashlib.md5((f.get("name", "") + str(f.get("arguments", ""))).encode()).hexdigest()
+            return h(f.get("name", ""), str(f.get("arguments", "")))
         c = m.get("content")
         if isinstance(c, list):
             for p in reversed(c):
                 if isinstance(p, dict) and p.get("type") == "tool_use":
-                    return hashlib.md5((p.get("name", "") + json.dumps(p.get("input"), sort_keys=True)).encode()).hexdigest()
+                    return h(p.get("name", ""), json.dumps(p.get("input"), sort_keys=True))
         return None
     return None
 
