@@ -1882,6 +1882,11 @@ async def proxy(full: str, request: Request):
         return overflow_reply(anthropic, e.need, e.limit)
     # ---- ответ «СТОП» (не 503 — агенты повторяют в цикле; ТЗ §10)
     def stop(text, note):
+        if rec.get("service"):
+            # 08.10: служебному запросу агента СТОП — ошибкой, а не ответом модели: hermes сделал «СТОП: уступил Windows…» названием
+            # сессии, а запрос СЖАТИЯ заменил бы этим текстом всю историю. Ошибка — агент оставит своё / повторит позже
+            rec.update(status=503, note=note, sec=0, model=model, rule=rule); JOURNAL.write(rec)
+            return JSONResponse({"error": {"message": text, "type": "unavailable"}}, status_code=503)
         rec.update(status=200, note=note, sec=0, model=model, rule=rule); JOURNAL.write(rec)
         if body.get("stream"):
             return StreamingResponse(iter([E.sse_stop(text, anthropic, model)]), media_type="text/event-stream")

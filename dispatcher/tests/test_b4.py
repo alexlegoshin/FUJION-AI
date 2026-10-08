@@ -58,6 +58,10 @@ class B4(unittest.TestCase):
         ev = httpx.get(f"http://127.0.0.1:{FP}/_events").json()
         self.assertEqual(ev[-1][0], "unload")                                # модель выгружена
         self.assertIn("уступил Windows", self.content(self.ask()))
+        # 08.10: служебный запрос (название сессии hermes, сжатие истории) — ошибкой 503, а не текстом «СТОП…» вместо ответа модели
+        r = httpx.post(U + "/a/hermes/qh/v1/chat/completions", timeout=30, json={"model": "auto", "max_tokens": 64, "messages": [
+            {"role": "system", "content": "You name chat sessions. Given the user's opening message, write a title"}, {"role": "user", "content": "x"}]})
+        self.assertEqual(r.status_code, 503); self.assertIn("уступил Windows", r.json()["error"]["message"])
         self.assertTrue(self.mem(win_free_gb=2.5, vram_used_mib=500)["yielding"])   # гистерезис: 2.5 < 3 — ещё уступаем
         self.assertFalse(self.mem(win_free_gb=3.5, vram_used_mib=500)["yielding"])
         self.assertEqual(self.content(self.ask()), "ok")
