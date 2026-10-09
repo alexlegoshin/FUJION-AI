@@ -125,6 +125,18 @@ def _decode(raw):
         return raw.decode("cp866", "replace")           # вывод старых программ — OEM-кодировка
 
 
+FOR_VAR = re.compile(r"\bfor\b(?:\s+/[a-z]+(?:\s+\"[^\"]*\"|\s+[^\s%]+)?)*\s+%%?([a-z])\s+in\b", re.I)
+
+
+def batch_for_vars(command):
+    """09.10 (живой прогон prime): агенты пишут команды «как в консоли» — `for /R %I in (*.py) do …`; мост кладёт команду в .cmd-файл,
+    а в батнике переменная цикла — `%%I`: cmd ломался («I was unexpected at this time»). Переменные циклов (и `%~nxI`) удваиваем;
+    `%PATH%` и уже удвоенные не трогаем"""
+    for v in set(FOR_VAR.findall(command)):
+        command = re.sub(r"(?<!%)%(~[a-z$:]*)?" + v + r"\b", lambda m: "%%" + (m.group(1) or "") + v, command)
+    return command
+
+
 def make_script(sid, command, shell="cmd", log=None):
     """файл-скрипт с командой агента -> (путь в WSL, путь в Windows). log — вывод в файл (для задач)"""
     os.makedirs(SCRIPT_DIR, exist_ok=True)
@@ -147,6 +159,7 @@ def make_script(sid, command, shell="cmd", log=None):
         data = b"\xef\xbb\xbf" + body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
     else:
         name = f"{sid}.cmd"
+        command = batch_for_vars(command)
         if log:
             body = f'@echo off\r\nset PYTHONIOENCODING=utf-8\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
         else:
