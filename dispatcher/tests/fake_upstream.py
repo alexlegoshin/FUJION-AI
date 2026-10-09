@@ -74,7 +74,18 @@ TIMINGS = {"prompt_n": 120, "cache_n": 900, "predicted_n": 3, "prompt_ms": 50.0,
 @app.get("/running")
 async def running():
     m = STATE["running"]
-    return {"running": [{"model": m, "state": "ready"}] if m else []}
+    tr = STATE.get("transient")      # 09.10: модель в смене (stopping/starting) — как llama-swap посреди переключения
+    return {"running": ([{"model": m, "state": "ready"}] if m else []) + ([tr] if tr else [])}
+
+
+@app.get("/_transient")
+async def transient(model: str, state: str = "stopping", sec: float = 2):
+    STATE["transient"] = {"model": model, "state": state}
+
+    async def clear():
+        await asyncio.sleep(sec); STATE["transient"] = None
+    asyncio.create_task(clear())
+    return {"ok": True}
 
 
 @app.get("/v1/models")

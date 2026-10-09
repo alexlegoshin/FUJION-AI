@@ -709,6 +709,21 @@ async def upstream_ready(wait_s=60):
         await asyncio.sleep(2)
 
 
+async def swap_settled(timeout=30):
+    """09.10: llama-swap не меняет модели (нет starting/stopping) — ждём до timeout с. -> True, если устоялось"""
+    t_end = time.time() + timeout
+    while True:
+        try:
+            r = await CLIENT.get(UP + "/running", timeout=3)
+            if all(m.get("state", "ready") == "ready" for m in r.json().get("running", [])):
+                return True
+        except Exception:
+            pass
+        if time.time() >= t_end:
+            return False
+        await asyncio.sleep(1)
+
+
 async def running_model(state="ready"):
     try:
         r = await CLIENT.get(UP + "/running", timeout=3)
@@ -2193,13 +2208,19 @@ async def proxy(full: str, request: Request):
         LAST_MODEL[rec["session"]] = model
     if model != running and POL["guard"]:
         ok, free = GUARD.fits(model, running)
-        if not ok:                                   # 09.10: замер мог устареть (модель только что выгружена) — перемерить;
-            await asyncio.to_thread(GUARD.refresh_vram)   # грузящаяся модель — тоже «наша», а не чужая VRAM
+        if not ok:
+            # 09.10 (живой прогон kimi + claude): VRAM виден с утра (до этого проверка молча пропускалась) — и в момент смены
+            # omni-q4 → omni-q4x2 наша же выгружаемая модель («stopping») считалась ЧУЖОЙ: kimi получил «не влезает, держит Windows».
+            # Ждём, пока llama-swap закончит смену (до 30 с), и меряем заново
+            await swap_settled(30)
+            await asyncio.to_thread(GUARD.refresh_vram)
+            running = await running_model()
             ok, free = GUARD.fits(model, running or await running_model("starting"))
         if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
             model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
         elif not ok:
-            return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её держит Windows. Попробуй позже.", f"не влезает: свободно {free} МиБ")
+            return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её занимают не наши модели (игра, браузер, "
+                        "ComfyUI?). Попробуй позже.", f"не влезает: свободно {free} МиБ")
     if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"] and GUARD.current not in (None, model) and sum(GUARD.active.values()):
         # 07.10: в карточке ЦУП видно, ЧЕГО ждёт запрос: «omni-q4 — очередь: занята omni-q4x2»
         LIVE[rec["session"]].update(model=model, phase=f"очередь: {queue_busy_by()}", why=rule[-160:])

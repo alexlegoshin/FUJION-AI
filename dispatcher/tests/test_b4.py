@@ -185,6 +185,20 @@ class B4(unittest.TestCase):
         order = [(e[0], e[1]) for e in ev]
         self.assertEqual(order, [("start", "omni-q6"), ("end", "omni-q6"), ("start", "omni-q4"), ("end", "omni-q4")])
 
+    def test_vram_check_waits_for_model_swap_09_10(self):
+        """09.10 (живой прогон kimi + claude): в момент смены omni-q4 → omni-q4x2 выгружаемая модель («stopping») ещё держит VRAM — её
+        считали ЧУЖОЙ, и агент получал «не влезает в видеопамять, держит Windows». Теперь проверка ждёт конца смены и меряет заново"""
+        self.mem(win_free_gb=16, vram_used_mib=10700)                       # наша omni-q4 ещё в памяти, а llama-swap её выгружает
+        httpx.get(f"http://127.0.0.1:{FP}/_transient", params={"model": "omni-q4", "state": "stopping", "sec": 2})
+        threading.Timer(1.5, lambda: self.mem(win_free_gb=16, vram_used_mib=500)).start()   # выгрузилась — VRAM освободилась
+        r = self.ask("omni-q4x2")
+        self.assertEqual(self.content(r), "ok", r.text)
+        # а настоящая чужая VRAM (игра) — по-прежнему отказ, без ожидания смены
+        self.mem(win_free_gb=16, vram_used_mib=4000)
+        httpx.get(f"http://127.0.0.1:{FP}/unload")
+        self.assertIn("не влезает", self.content(self.ask("omni-q4x2")))
+        self.mem(win_free_gb=16, vram_used_mib=500)
+
     def test_same_model_parallel(self):
         out = []
         ts = [threading.Thread(target=self.ask, args=("omni-q6x2", 1.0, out)) for _ in range(2)]
