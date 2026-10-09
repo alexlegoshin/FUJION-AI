@@ -86,6 +86,34 @@ class B2(unittest.TestCase):
         r = self.oc([SYS, U("## Summary\nсделано то-то"), U(CONT)])
         self.assertEqual((r["compaction"], r["turn_new"], r["turn"]), (1, 0, 1))
 
+    def test_claude_new_message_arrives_with_compaction_09_10(self):
+        """09.10 (живой прогон claude/TutorScope): Esc + новое сообщение, claude-code сжал историю на отправке — сжатая история и
+        новый текст человека одним запросом. Раньше «сжатие = продолжение хода» проглатывало ход (шаг не открылся)"""
+        tu = lambda i: {"role": "assistant", "content": [{"type": "tool_use", "id": f"t{i}", "name": "Edit", "input": {}}]}
+        tr = lambda i: {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok"}]}
+        h = [U("подними сервер и прогони тесты, ничего не чини")]
+        for i in range(8):
+            h += [tu(i), tr(i)]
+        self.S.classify({"messages": h, "tools": [{"name": "Edit"}]}, {}, "agent", "claude", "c9")
+        summ = U("This session is being continued from a previous conversation that ran out of context. Summary: …")
+        new = [summ, tu(99), {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t99", "content": "updated <system-reminder>Attribution…</system-reminder>"},
+            {"type": "text", "text": "[Request interrupted by user]\n"},
+            {"type": "text", "text": "Стоп. Я просил ничего не чинить. Верни как было."}]},
+            U("<system-reminder>\nCalled the Read tool … db.py\n</system-reminder>")]
+        r = self.S.classify({"messages": new, "tools": [{"name": "Edit"}]}, {}, "agent", "claude", "c9")
+        self.assertEqual((r["compaction"], r["turn_new"], r["turn"]), (1, 1, 2))
+        # и обратное: чистое сжатие посреди хода (в хвосте только результат инструмента) — не ход
+        S2 = Sessions(AD)
+        S2.classify({"messages": h, "tools": [{"name": "Edit"}]}, {}, "agent", "claude", "c10")
+        r = S2.classify({"messages": [summ, tu(99), tr(99)], "tools": [{"name": "Edit"}]}, {}, "agent", "claude", "c10")
+        self.assertEqual((r["compaction"], r["turn_new"], r["turn"]), (1, 0, 1))
+        # сжатие, после которого агент повторяет прежнее сообщение человека (hermes держит хвост) — не новый ход
+        S3 = Sessions(AD)
+        S3.classify({"messages": h, "tools": [{"name": "Edit"}]}, {}, "agent", "hermes", "c11")
+        r = S3.classify({"messages": [U("[CONTEXT SUMMARY] …"), h[0]], "tools": [{"name": "Edit"}]}, {}, "agent", "hermes", "c11")
+        self.assertEqual((r["compaction"], r["turn_new"]), (1, 0))
+
     def test_continue_marker_not_new_turn(self):
         self.oc([SYS, U("задача")])
         r = self.oc([SYS, U("задача"), {"role": "assistant", "content": "…"}, U(CONT)])

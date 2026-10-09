@@ -1139,6 +1139,48 @@ class NoEvictParallel(unittest.TestCase):
         self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B), ("omni-q6x2", None))  # другой давно молчит
 
 
+class LiveSlotAttribution(unittest.TestCase):
+    """09.10 (живой прогон): прогресс слота — сессии, только если на модели один запрос ВСЕГО, включая служебные
+    (сжатие claude шло в слот, а карточка kimi показывала «читает 54.6K из 89.2K»)"""
+    def test_service_request_not_attributed(self):
+        d = tempfile.mkdtemp()
+        os.environ.update(DISPATCHER_JOURNAL=os.path.join(d, "journal.db"), DISPATCHER_TEST="1")
+        import asyncio, importlib, sys, time
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        app = importlib.import_module("app")
+        slot = [{"is_processing": True, "n_prompt_tokens": 89200, "n_prompt_tokens_processed": 54600, "next_token": [{"n_decoded": 0}]}]
+
+        class R:
+            def json(self):
+                return slot
+
+        class C:
+            async def get(self, *a, **k):
+                return R()
+        old = app.CLIENT, app.running_model, dict(app.GUARD.active)
+        app.CLIENT = C()
+
+        async def run():
+            return "omni-q4"
+        app.running_model = run
+        K = "kimi:live1"
+        try:
+            app.LIVE[K] = {"rq": 1, "since": time.time() - 10, "model": "omni-q4", "phase": "запрос"}
+            app.GUARD.active.clear(); app.GUARD.active["omni-q4"] = 1
+            out = {K: {}}
+            asyncio.run(app.add_live(out, {}))
+            self.assertEqual(out[K]["now"]["phase"], "читает контекст")           # один запрос — его прогресс
+            app.GUARD.active["omni-q4"] = 2                                        # + служебный (сжатие другого агента)
+            out = {K: {}}
+            asyncio.run(app.add_live(out, {}))
+            self.assertEqual(out[K]["now"]["phase"], "запрос")
+            self.assertNotIn("prompt_total", out[K]["now"])
+        finally:
+            app.LIVE.pop(K, None)
+            app.CLIENT, app.running_model = old[0], old[1]
+            app.GUARD.active.clear(); app.GUARD.active.update(old[2])
+
+
 class ShapedEstimate(unittest.TestCase):
     """07.10: оценка контекста — по тому, что модель увидит в форме ступени (core/slim — только базовые инструменты)"""
     def test_shaped(self):

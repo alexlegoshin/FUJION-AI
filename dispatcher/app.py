@@ -1209,7 +1209,10 @@ async def add_live(out, snap):
             pass                                            # ждёт свою модель, пока на другой идут чужие запросы
         elif v.get("model") and running and v["model"] != running:
             v["phase"] = "загрузка модели"
-        elif v.get("phase") == "запрос" and v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1:
+        # 09.10: служебные запросы (сжатие, название) в LIVE не попадают — считаем и их (GUARD.active); иначе карточка kimi
+        # показывала «читает 54.6K из 89.2K» — прогресс сжатия claude, пока сам kimi ждал слот
+        elif (v.get("phase") == "запрос" and v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1
+              and GUARD.active.get(running, 0) <= 1):
             sl = slots[0]
             tot, done = sl.get("n_prompt_tokens") or 0, sl.get("n_prompt_tokens_processed") or 0
             dec = sum((t.get("n_decoded") or 0) for t in sl.get("next_token") or [])

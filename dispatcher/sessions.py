@@ -169,12 +169,14 @@ class Sessions:
             service = "короткий без инструментов"
         # ---- последнее настоящее сообщение пользователя (служебные «продолжай» — мимо)
         cont = ad.get("continue_markers", [])
-        u = ""
+        u, ui = "", -1
         for i in range(len(msgs) - 1, -1, -1):
             t = human_text(msgs, i, cont)
             if t:
-                u = t
+                u, ui = t, i
                 break
+        last_asst = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant"), default=-1)
+        first_user = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), -1)
         uh = h(u) if u else None
         bh = h(json.dumps(body, sort_keys=True, ensure_ascii=False))
         now = time.time()
@@ -191,6 +193,12 @@ class Sessions:
                 n = len(msgs)
                 if st["n_msgs"] >= 6 and n < st["n_msgs"] * 0.5:
                     r["compaction"] = 1                # сжатие истории — продолжение хода, даже если «последнее user» сменилось
+                    # 09.10 (живой прогон claude/TutorScope): Esc + новое сообщение, а claude-code сжал историю на отправке — сжатая
+                    # история и новый текст человека пришли ОДНИМ запросом, ход проглатывался (шаг не открылся). Новый ход — если текст
+                    # новый и стоит после последнего ответа ассистента (только что набран), и это не первое user-сообщение (сводка)
+                    if uh and uh != st["last_user"] and ui > last_asst and ui > first_user:
+                        st["turn"] += 1; r["turn_new"] = 1
+                        st["n_msgs_turn0"] = n
                     if uh:
                         st["last_user"] = uh
                 elif uh and uh != st["last_user"]:
