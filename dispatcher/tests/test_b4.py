@@ -101,6 +101,35 @@ class B4(unittest.TestCase):
         self.assertIn("уступил Windows", res["b"].json()["choices"][0]["message"]["content"])
         self.mem(win_free_gb=8, vram_used_mib=500, crit_s=45)
 
+    def test_forced_unload_mid_stream_is_an_error_not_silence(self):
+        """09.10 (живой тест gen): выгрузка посреди потока — раньше поток просто кончался (обрывок = «готовый ответ»), а запрос, ждавший
+        в очереди llama-server, получал пустую 502. Теперь: обрывок -> ошибка, ждавший -> «уступил Windows»; таймер «критично мало»
+        не обнуляется одним замером чуть выше 1 ГБ"""
+        httpx.get(f"http://127.0.0.1:{FP}/_drip", params={"model": "omni-q6", "sec": 0.3, "n": 30})
+        try:
+            self.mem(win_free_gb=8, vram_used_mib=500)
+            res = {}
+
+            def stream():
+                with httpx.stream("POST", U + "/a/opencode/d1/v1/chat/completions", timeout=30,
+                                  json={"model": "omni-q6", "stream": True, "messages": [{"role": "user", "content": "длинный рассказ"}]}) as r:
+                    res["a"] = b"".join(r.iter_raw()).decode()
+            t1 = threading.Thread(target=stream); t1.start(); time.sleep(1.5)
+            t2 = threading.Thread(target=lambda: res.update(b=httpx.post(U + "/a/kimi/d2/v1/chat/completions", headers={"x-fake-delay": "6"},
+                                  timeout=30, json={"model": "omni-q6", "messages": [{"role": "user", "content": "в очереди"}]})))
+            t2.start(); time.sleep(0.5)
+            self.assertTrue(self.mem(win_free_gb=0.6, vram_used_mib=11200, crit_s=0.5)["yielding"])   # отсчёт пошёл
+            self.mem(win_free_gb=1.3, vram_used_mib=11200, crit_s=0.5)                                # чуть выше 1 ГБ — отсчёт НЕ обнуляется
+            time.sleep(0.6)
+            self.mem(win_free_gb=0.9, vram_used_mib=11200, crit_s=0.5)                                # 0.5 с прошло — выгрузка
+            t1.join(15); t2.join(15)
+            self.assertIn("слово0", res["a"]); self.assertNotIn("[DONE]", res["a"])
+            self.assertIn("ответ оборван", res["a"])
+            self.assertIn("уступил Windows", res["b"].json()["choices"][0]["message"]["content"])
+        finally:
+            httpx.get(f"http://127.0.0.1:{FP}/_drip", params={"model": "omni-q6", "sec": 0})
+            self.mem(win_free_gb=8, vram_used_mib=500, crit_s=45)
+
     def test_monster_consult_owns_the_system(self):
         """08.10 (решение Алексея): пока идёт консультация монстра, система — его: даже критичная нехватка у Windows не выгружает его;
         выгрузка (если всё ещё мало) — после конца консультации"""

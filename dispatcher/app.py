@@ -912,6 +912,9 @@ def clamp_tokens(body):
             body[k] = cap
 
 
+Y_TXT = "СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится."
+
+
 def stop_reply(text, anthropic, model):
     """§10: не 503 (агенты повторяют в цикле), а обычный ответ ассистента."""
     if anthropic:
@@ -2188,6 +2191,26 @@ async def proxy(full: str, request: Request):
     t0 = time.monotonic()   # грабля §17.16: только монотонные часы
     url = UP + up_path + q
     held = [model]          # модель, под которую сейчас взята очередь (при эскалации меняется)
+    ep0 = GUARD.unloads     # 09.10: выгрузки сторожем памяти до начала запроса
+
+    def cut_by_guard():
+        """09.10 (живой тест gen под нехваткой памяти): сторож выгрузил модель посреди этого запроса. Раньше ответ, который писался,
+        обрывался МОЛЧА (поток просто кончался — агент принял бы обрывок за готовый ответ), а ждавший в очереди llama-server получал
+        пустую ошибку 502 вместо «уступил Windows»"""
+        if GUARD.unloads == ep0:
+            return False
+        rec["note"] = f"уступил Windows: модель выгружена посреди запроса (свободно {GUARD.mem.get('win_free_gb')} ГБ)"
+        return True
+
+    def cut_event():
+        """часть ответа уже ушла клиенту — честная ошибка (клиент переспросит и получит «уступил Windows» обычным ответом)"""
+        msg = "FUJION: ответ оборван — Windows не хватило памяти, модель выгружена (уступил Windows). Повтори позже."
+        if anthropic:
+            return b"event: error\ndata: " + json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": msg}}, ensure_ascii=False).encode() + b"\n\n"
+        return ("data: " + json.dumps({"error": {"message": msg, "type": "server_error", "code": 503}}, ensure_ascii=False) + "\n\n").encode()
+
+    def finished(b):
+        return b"[DONE]" in b or b"message_stop" in b
 
     # оценка задачи НЕ входит в телеметрию шага: часы запроса (t0) и начало шага — после неё; её keep-alive не считаются
     def after_pre():
@@ -2288,8 +2311,14 @@ async def proxy(full: str, request: Request):
                     try:
                         r = await CLIENT.post(url, content=json.dumps(cur).encode(), headers=hdrs)
                     except Exception as e:
+                        if cut_by_guard():
+                            rec.update(status=200, sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
+                            return JSONResponse(stop_reply(Y_TXT, anthropic, cur["model"]))
                         rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
                         return JSONResponse(stop_reply(f"СТОП: модели недоступны ({e}).", anthropic, model))
+                    if r.status_code >= 400 and cut_by_guard():
+                        rec.update(status=200, sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
+                        return JSONResponse(stop_reply(Y_TXT, anthropic, cur["model"]))
                     try:
                         absorb(r.json(), rec)
                     except Exception:
@@ -2351,6 +2380,9 @@ async def proxy(full: str, request: Request):
                         elif kind == "end":
                             break
                     task.cancel()
+                    if not finished(raw) and cut_by_guard():
+                        status = 200                  # клиенту ещё ничего не ушло (ответ копится) — «уступил» обычным ответом
+                        yield E.sse_stop(Y_TXT, anthropic, cur["model"]); break
                     if err:
                         status = 502; rec["note"] = f"upstream: {err}"[:300]
                         yield E.sse_stop(f"СТОП: модели недоступны ({err}).", anthropic, cur["model"]); break
@@ -2379,7 +2411,13 @@ async def proxy(full: str, request: Request):
                 rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
                 return JSONResponse(stop_reply(y, anthropic, model))
             r = await CLIENT.post(url, content=data, headers=hdrs)
+            if r.status_code >= 400 and cut_by_guard():
+                rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+                return JSONResponse(stop_reply(Y_TXT, anthropic, model))
         except Exception as e:
+            if cut_by_guard():
+                rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
+                return JSONResponse(stop_reply(Y_TXT, anthropic, model))
             rec.update(status=502, note=f"upstream: {e}"[:300], sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
             return JSONResponse(stop_reply(f"СТОП: модели недоступны ({e}). Проверь llama-swap и диск моделей (models-up).", anthropic, model))
         finally:
@@ -2407,6 +2445,15 @@ async def proxy(full: str, request: Request):
                 await qu.put(("end", None))
 
         task, tail, buf, status = None, b"\n\n", b"", None
+        sent, endw = False, b""       # 09.10: ушло ли клиенту что-то от модели; хвост потока — был ли конец ([DONE] / message_stop)
+
+        def cut():
+            """модель выгрузил сторож, а конца ответа не было -> «уступил» (ничего не ушло) или честная ошибка (обрывок ушёл)"""
+            nonlocal status
+            if finished(endw) or not cut_by_guard():
+                return None
+            status = 503 if sent else 200
+            return cut_event() if sent else E.sse_stop(Y_TXT, anthropic, model)
         try:
             async for k in ka_pre():          # оценка задачи — до запроса агента
                 yield k
@@ -2428,7 +2475,9 @@ async def proxy(full: str, request: Request):
                     if status and status >= 400:
                         buf += val; continue
                     tail = (tail + val)[-2:]
+                    endw = (endw + val)[-64:]
                     yield val
+                    sent = sent or b"data:" in val
                     buf += val
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
@@ -2438,10 +2487,14 @@ async def proxy(full: str, request: Request):
                             except Exception:
                                 pass
                 elif kind == "error":
+                    if (c := cut()):
+                        yield c; break
                     status = 502; rec["note"] = f"upstream: {val}"[:300]
                     yield ("data: " + json.dumps({"error": {"message": f"FUJION: модели недоступны ({val})"}}, ensure_ascii=False) + "\n\n").encode()
                 elif kind == "end":
-                    if status and status >= 400:
+                    if (c := cut()):
+                        yield c
+                    elif status and status >= 400:
                         rec["note"] = buf.decode("utf-8", "replace")[:300]
                         yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode()
                     break

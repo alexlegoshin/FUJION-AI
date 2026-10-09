@@ -2,7 +2,7 @@
 import asyncio, json, os
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 app = FastAPI()
 LAST = {}
@@ -42,6 +42,7 @@ def fake_reply(body):
 @app.get("/unload")
 async def unload():
     ev("unload", STATE["running"]); STATE["running"] = ""
+    STATE["unloads"] = STATE.get("unloads", 0) + 1     # 09.10: как llama-swap — идущие ответы обрываются (поток без [DONE], ждавший — 502)
     return {"ok": True}
 
 
@@ -103,8 +104,12 @@ async def chat(request: Request):
     note = any("[FUJION]" in str(m.get("content", "")) for m in body.get("messages") or [] if m.get("role") == "system")
     STATE["running"] = body.get("model", ""); ev("start", body.get("model"), {"think": think, "note": note, "tools": [((t.get("function") or {}).get("name")) for t in body.get("tools") or []]})
     rep = fake_reply(body)
+    u0 = STATE.get("unloads", 0)
     if not body.get("stream"):
         await asyncio.sleep(delay)
+        if STATE.get("unloads", 0) != u0:
+            ev("end", body.get("model"))
+            return Response(b"", status_code=502)
         ev("end", body.get("model"))
         msg = {"role": "assistant", "content": rep.get("content", "")}
         if "tool" in rep:
@@ -123,6 +128,8 @@ async def chat(request: Request):
             sec, n = DRIP[body["model"]]
             for i in range(n):
                 await asyncio.sleep(sec)
+                if STATE.get("unloads", 0) != u0:
+                    ev("end", body.get("model")); return
                 yield f'data: {json.dumps({"choices": [{"delta": {"content": f"слово{i} "}}]}, ensure_ascii=False)}\n\n'.encode()
         else:
             for w in ("раз", "два", "три"):

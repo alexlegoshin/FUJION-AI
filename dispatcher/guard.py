@@ -6,6 +6,8 @@
 import asyncio, os, subprocess, time
 
 PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"   # в WSL не в PATH (грабля §17.8)
+# 09.10: у службы systemd в PATH нет /usr/lib/wsl/lib — «nvidia-smi» не находился, VRAM всегда None (та же грабля, что у ламп ЦУП)
+NVSMI = next((p for p in ("/usr/lib/wsl/lib/nvidia-smi", "/usr/bin/nvidia-smi") if os.path.exists(p)), "nvidia-smi")
 
 
 class Guard:
@@ -19,6 +21,7 @@ class Guard:
         self.crit_since = None               # 08.10: с какого момента у Windows критично мало (тогда выгрузка не ждёт конца ответа)
         self.exempt = lambda: False          # 08.10: «система принадлежит монстру» — app ставит: идёт консультация
         self.extreme_since = None            # 08.10: с какого момента Windows задыхается окончательно (тогда и монстра гасим)
+        self.unloads = 0                     # 09.10: счётчик выгрузок сторожем — запрос видит, что его модель выгрузили из-под него
 
         async def _noop(why):
             return None
@@ -42,7 +45,7 @@ class Guard:
             return dict(self.fake, ts=time.time())
         m = {"ts": time.time(), "win_free_gb": None, "vram_used_mib": None}
         try:
-            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True, timeout=10).stdout
+            out = subprocess.run([NVSMI, "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True, timeout=10).stdout
             m["vram_used_mib"] = int(out.strip().splitlines()[0])
         except Exception:
             pass
@@ -97,19 +100,26 @@ class Guard:
                 self.extreme_since = None
                 self.mem["note"] = f"Windows задыхается ({f} ГБ) {ext_s}+ с — монстр выгружен, консультация вернулась в очередь"
                 await self.on_extreme(self.mem["note"])
+                self.unloads += 1
                 await unload_cb()
                 cmd = self.cfg.get("drop_cache_cmd")
                 if cmd and self.fake is None:
                     await asyncio.to_thread(subprocess.run, cmd, shell=True, capture_output=True, timeout=60)
             return
         crit, crit_s = self.cfg.get("win_free_crit_gb", 1.0), self.cfg.get("win_free_crit_s", 45)
-        self.crit_since = (self.crit_since or time.time()) if self.yielding and f < crit else None
+        # 09.10 (живой тест gen): у Windows на грани свободно скачет 0.9 ↔ 1.4 ГБ (она сама ужимает процессы) — один замер ≥ 1 ГБ
+        # обнулял отсчёт, выгрузка опоздала на ~40 с. Отсчёт начинается с провала ниже crit и обнуляется, только когда стало ≥ min (2 ГБ)
+        if not self.yielding or f >= lo:
+            self.crit_since = None
+        elif f < crit:
+            self.crit_since = self.crit_since or time.time()
         busy = sum(self.active.values()) > 0
         forced = busy and self.crit_since is not None and time.time() - self.crit_since >= crit_s
         if self.yielding and self.pending_unload and (not busy or forced):
             self.pending_unload = False
             if forced:
                 self.mem["note"] = f"Windows критично мало ({f} ГБ) {crit_s}+ с — модель выгружена посреди ответа"
+            self.unloads += 1
             await unload_cb()
             # кэш файла модели остаётся в памяти WSL — без сброса Windows память не получит (живой прогон: после выгрузки 1.05 ГБ)
             cmd = self.cfg.get("drop_cache_cmd")
