@@ -65,6 +65,23 @@ def _outside_writes(command, cwd_win):
     return None
 
 
+WRITE_TARGET = r"(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?-(?:Literal)?(?:File)?Path\s+['\"]?([^'\"\s;|]+)"
+
+
+def _overwrite_in_project(c, cwd_win):
+    """09.10 (живой прогон prime): «перезапись» спрашивала человека даже про свой файл в своей папке — 3 клика подряд на один и тот же
+    count_lines.py в primetest. Все цели Set-Content/Add-Content/Out-File (-Path/-LiteralPath/-FilePath) внутри папки проекта → не
+    спрашивать. Цель вне проекта (агент писал в чужой TutorScope), без -Path или с «..» — спрашивать, как раньше"""
+    targets = re.findall(WRITE_TARGET, c, I)
+    if not targets or not cwd_win:
+        return False
+    root = cwd_win.lower().rstrip("\\") + "\\"
+    for t in targets:
+        if t.startswith(("$", "%")) or ".." in t or (re.match(r"[a-z]:[\\/]|\\\\", t, I) and not t.replace("/", "\\").lower().startswith(root)):
+            return False
+    return True
+
+
 def _shared_env_install(c):
     """07.10 (живой прогон TutorScope): установка пакетов в ОБЩЕЕ окружение — conda base / Python без окружения проекта / npm -g.
     Агент сделал `C:\\anaconda3\\python.exe -m pip install fastapi …` в base, лайт-контроль пропустил (правило знало только --user).
@@ -104,6 +121,8 @@ def classify(command, kind="win_cmd", cwd_win=None):
     words = _no_paths(c)
     for rx, why in ASK:
         if re.search(rx, words, I):
+            if why == "перезапись" and _overwrite_in_project(c, cwd_win):
+                continue
             return "ask", why
     t = _outside_writes(c, cwd_win)
     if t:
