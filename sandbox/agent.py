@@ -268,7 +268,7 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
     for src, dst in list(over) + list(extra_over):
         bw += ["--ro-bind", src, os.path.realpath(dst)]
     # E:\Documents\Claude Code — ТОЛЬКО ЧТЕНИЕ: там _outside\*.cmd, которые Алексей запускает от админа (подмена = путь к админу).
-    # Решение по умолчанию 30.09 (Claude), на подтверждение Алексею.
+    # Решение по умолчанию 30.09 (Claude), ПОДТВЕРЖДЕНО Алексеем 09.10.
     for ro in RO_INSIDE_RW:
         if os.path.exists(ro):
             bw += ["--ro-bind", ro, ro]

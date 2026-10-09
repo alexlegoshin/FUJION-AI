@@ -22,7 +22,7 @@ ALL_KINDS = {
              "tags": "аниме/мульт, животные · БЕЗ ЦЕНЗУРЫ (проверено) · «Negative:» в тексте не понимает · фон обычный"},
     # энкодер Qwen3-VL из GGUF загрузчик GGUF раскладывает неверно (12288 вместо 4096) — официальный safetensors (Comfy-Org), 8.7 ГБ
     "qwen": {"name": "Картинка Qwen-Image 2.1 (точный текст на картинке)", "eta": "", "need": "image/qwen-image/qwen3vl_8b_int8_convrot.safetensors",
-             "min_size": 9_300_000_000, "tags": "реализм, надписи · цензура: не проверяли · фон обычный"},
+             "min_size": 9_300_000_000, "tags": "реализм, надписи · без жёсткой цензуры (обнажённую натуру рисует — проверено 09.10) · фон обычный"},
     # 01.10: LayerDiffuse на нашей связке не даёт альфу (декодер прозрачности отдаёт 1 везде) — прозрачный фон = SDXL + BiRefNet
     "transparent": {"name": "Картинка с прозрачным фоном (SDXL + вырезание фона BiRefNet)", "eta": "~3 мин", "need": "image/birefnet/model.safetensors",
                     "tags": "ПРОЗРАЧНЫЙ ФОН ✓ (вырезка после генерации) · Illustrious — без цензуры"},
@@ -38,9 +38,9 @@ ALL_KINDS = {
                    "need": "image/sdxl/layer_xl_transparent_attn.safetensors",
                    "tags": "ПРОЗРАЧНЫЙ ФОН ✓ родной · предметы НЕ умеет (рисует людей) · вокруг бывает дымка — рядом копия «без дымки» · БЕЗ ЦЕНЗУРЫ"},
     "video": {"name": "Видео 2 с, 832×480 по тексту (Wan 2.1 1.3B)", "eta": "~25 мин", "need": "video/wan/wan2.1_t2v_1.3B_fp16.safetensors",
-              "tags": "видео · цензура: не проверяли"},
+              "tags": "видео · без жёсткой цензуры (обнажённую натуру рисует — проверено 09.10)"},
     "vace": {"name": "Видео 2 с из картинки (Wan VACE 1.3B: картинка — первый кадр)", "eta": "~25 мин", "image": True,
-             "need": "video/wan/wan2.1_vace_1.3B_fp16.safetensors", "tags": "видео из картинки · цензура: не проверяли"},
+             "need": "video/wan/wan2.1_vace_1.3B_fp16.safetensors", "tags": "видео из картинки · цензура: сама не проверялась (основа — та же Wan 1.3B, что у «Видео», там цензуры нет)"},
 }
 TRANSPARENT = "Conv"        # (не используется видами с 09.10 — alpha/pony_alpha берут Attention после заплатки lora→LoRAAdapter)
 QWEN_SIDE, QWEN_STEPS = 768, 16   # Qwen-Image 2.1 GGUF Q6 на TITAN X — как на стенде
