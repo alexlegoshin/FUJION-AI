@@ -139,6 +139,24 @@ class B2(unittest.TestCase):
         r = self.S.classify({"messages": msgs + [ask, tail], "tools": [{"name": "Read"}]}, {}, "agent", "claude", "c5")
         self.assertEqual((r["service"], r["turn_new"]), ("compaction", 0))
 
+    def test_prime_compaction_and_notices_09_10(self):
+        """09.10 (живой прогон prime/primetest): выжимка «<conversation>…» (инструкция — в конце длинного блока) шла ходом 4,
+        «[python-state]» после сжатия — ходом 5 (новый шаг, прежний закрылся); «[python-skills-unavailable]» — тоже служебное"""
+        cl = lambda msgs: self.S.classify({"messages": msgs}, {}, "agent", "prime", "p1")
+        h = [U("посчитай файлы")]
+        cl(h)
+        long_conv = "<conversation>\n[User]: посчитай файлы\n\n[Assistant thinking]: " + "думаю " * 2000 + \
+                    "\n</conversation>\n\nThe messages above are a conversation to summarize. Create a structured context checkpoint summary"
+        r = cl([U(long_conv)])
+        self.assertEqual((r["service"], r["turn_new"]), ("compaction", 0))
+        h2 = h + [{"role": "assistant", "content": "сжато"}, U("[python-state]\n\nYour Python kernel persisted through compaction; …")]
+        r = cl(h2)
+        self.assertEqual((r["turn_new"], r["turn"]), (0, 1))
+        r = cl(h2 + [{"role": "assistant", "content": "ok"}, U("[python-skills-unavailable]\n\nThese installed Python skill modules failed…")])
+        self.assertEqual(r["turn_new"], 0)
+        r = cl(h2 + [{"role": "assistant", "content": "ok"}, U("а теперь перенеси файл")])
+        self.assertEqual((r["turn_new"], r["turn"]), (1, 2))                      # человек — новый ход
+
     def test_claude_compaction_in_one_block_with_reminder(self):
         """08.10 (живой прогон): список skills и просьба о сжатии — в ОДНОМ текстовом блоке"""
         msgs = [U("изучи скрипты"), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}]

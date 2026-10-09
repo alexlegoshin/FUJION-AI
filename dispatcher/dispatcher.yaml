@@ -198,8 +198,17 @@ adapters:
       - "^Stop hook feedback"
   kimi:                              # 02.10: из бинарника kimi 2.1.1: уведомления фоновых задач; «Steer:» — это человек
     continue_markers: ["^<notification"]
-  prime:                             # 02.10: из бинарника prime 0.9.8: сообщение при возобновлении; других вставок в строках не найдено
-    continue_markers: ["^Continue from the saved transcript"]
+  prime:                             # 02.10: из бинарника prime 0.9.8: сообщение при возобновлении
+    # 09.10 (живой прогон primetest): после сжатия «[python-state]» шло ходом человека (шаг 75 «[python-state]», шаг 74 закрылся —
+    # оценить нельзя). Полный список служебных вставок — CHANGELOG prime (`[python-state]`…); НЕ маркеры: [user-refinement],
+    # [refinement], [goal: …] — могут сопровождать текст человека
+    continue_markers: ["^Continue from the saved transcript", "^[python-state", "^[python-skills-unavailable]", "^[child-exited", "^[child-failed",
+                       "^[autonomous-status", "^[autonomous-continuation", "^[update-complete]", "^[compaction-summary]", "^[branch-summary]",
+                       "^[harness-digest]", "^[heartbeat:", "^[bash-done", "^[agent-message from", "^[self-refinement]", "^[auto-refinement]"]
+    # сжатие prime: «<conversation>\n[User]: …» + в КОНЦЕ «Create a structured context checkpoint summary» (за 3000-м символом в длинной
+    # выжимке — одна из двух распознавалась, вторая шла ходом 4)
+    service_text_markers:
+      compaction: ["<conversation>\n[User]:", "<conversation>\n[Assistant", "Create a structured context checkpoint summary"]
 
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:
