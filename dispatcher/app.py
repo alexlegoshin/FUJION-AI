@@ -1640,6 +1640,19 @@ async def admin_estimate(request: Request):
             model, why = pin["model"], "фиксация в ЦУП" + (" — только на первый шаг, дальше лестница" if pin.get("once") else "")
         else:
             pin_note = f"контекст ~{need // 1000}K не влезает в {pin['model']} (окно {PROFILES[pin['model']]['ctx'] // 1000}K) — грузится база: {why}"
+    # 09.10 (живой прогон claude/TutorScope): «Продолжить» после «Провал» — предзагрузка брала базу (omni-q4), а первый же ход шёл на gen
+    # по лестнице: лишняя загрузка/выгрузка. Сессия, которую продолжает этот адрес (ALIAS), помнит поднятую ступень — как Escalation.step
+    # на новом ходе: память провала (floor) в пределах memory_s
+    sess = ALIAS.get(f"{agent}:{j['rid']}") if j.get("rid") else None
+    st = ESC.st.get(sess) if sess else None
+    if st and not (pin and pin.get("model")) and st.get("floor") and st.get("base"):
+        fr, fts = st["floor"]
+        if fr and (ECFG.get("scope") == "session" or time.time() - fts <= ECFG.get("memory_s", 1800)):
+            lad = ESC.ladder(st["base"], st.get("aware", False))
+            m = lad[min(fr, len(lad) - 1)]["model"]
+            ctx_now = LAST_EST.get(sess) or need      # продолжение — реальный размер последнего запроса, а не вся папка проекта
+            if m in PROFILES and ctx_now <= PROFILES[m]["ctx"] - CFG.get("max_tokens_cap", 8192):
+                model, why = m, f"продолжение: память провала — ступень {fr} ({m})"
     if j.get("rid"):
         HINTS[f"{agent}:{j['rid']}"] = {"model": normal, "ts": time.time(), "need": need}
     loading = await start_preload(model) if j.get("preload") else False

@@ -592,6 +592,19 @@ class Live(unittest.TestCase):
         lad = httpx.get(f"{T1.U}/admin/ladder").json()["sessions"]["hermes:ha1"]
         self.assertEqual(lad["addr"], "hermes:ha2")                          # карточка ЦУП найдёт сессию по новому адресу
 
+    def test_resume_after_fail_preloads_ladder_model_09_10(self):
+        """09.10 (живой прогон claude/TutorScope): «Провал» → «Продолжить» — предзагрузка брала базу (omni-q4), а первый ход шёл на gen"""
+        U = f"{T1.U}/a/claude/pf1/v1/chat/completions"
+        httpx.post(U, json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "перепиши раздел"}]}, timeout=30)
+        r = httpx.post(f"{T1.U}/admin/step/rate", json={"addr": "claude:pf1", "score": 1}).json()
+        self.assertIn("gen", r.get("effect", ""), r)
+        sess = httpx.get(f"{T1.U}/admin/log?n=1").json()[0]["session"]
+        httpx.post(f"{T1.U}/admin/alias", json={"addr": "claude:pf2", "session": sess})
+        e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "claude", "rid": "pf2", "message": ""}).json()
+        self.assertEqual(e["model"], "gen", e); self.assertIn("память провала", e["why"])
+        e0 = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "claude", "rid": "pf9", "message": ""}).json()   # новый запуск — база
+        self.assertNotEqual(e0["model"], "gen")
+
     def test_transcript_has_final_reply(self):
         """07.10: в транскрипте есть и последний ОТВЕТ модели (раньше — только тело запроса: итог шага в ЦУП не был виден)"""
         for stream in (False, True):
