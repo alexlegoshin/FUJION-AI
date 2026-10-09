@@ -26,6 +26,11 @@ ALL_KINDS = {
     # 01.10: LayerDiffuse на нашей связке не даёт альфу (декодер прозрачности отдаёт 1 везде) — прозрачный фон = SDXL + BiRefNet
     "transparent": {"name": "Картинка с прозрачным фоном (SDXL + вырезание фона BiRefNet)", "eta": "~3 мин", "need": "image/birefnet/model.safetensors",
                     "tags": "ПРОЗРАЧНЫЙ ФОН ✓ (вырезка после генерации) · Illustrious — без цензуры"},
+    # 09.10: LayerDiffuse заработала (Attention + заплатка) — только с Pony; Illustrious даёт полупрозрачную кашу
+    # 09.10 вечер: 7 предметов цифрами — чисто вышли 1–2 (яблоко; бутылка спорно), кот/машина/стул/кружка — каша или фон непрозрачный
+    "pony_alpha": {"name": "ЭКСПЕРИМЕНТ: прозрачный фон сразу (Pony V6 + LayerDiffuse)", "eta": "~3.5 мин",
+                   "need": "image/sdxl/layer_xl_transparent_attn.safetensors",
+                   "tags": "альфа НЕНАДЁЖНА (чисто ~1–2 из 6 предметов) — надёжнее «SDXL + BiRefNet» · БЕЗ ЦЕНЗУРЫ (Pony)"},
     "video": {"name": "Видео 2 с, 832×480 по тексту (Wan 2.1 1.3B)", "eta": "~25 мин", "need": "video/wan/wan2.1_t2v_1.3B_fp16.safetensors",
               "tags": "видео · цензура: не проверяли"},
     "vace": {"name": "Видео 2 с из картинки (Wan VACE 1.3B: картинка — первый кадр)", "eta": "~25 мин", "image": True,
@@ -72,8 +77,20 @@ def start():
     return "запускается"
 
 
+def collect_all():
+    """09.10: готовое копируется в F: только при опросе (job) — а страницу могли закрыть/уйти с вкладки, пока шла генерация. Перед
+    выключением ComfyUI — забрать всё готовое, иначе результат оставался в output ComfyUI и в галерею не попадал"""
+    for pid, j in list(JOBS.items()):
+        if "files" not in j:
+            try:
+                job(pid)
+            except Exception:
+                pass
+
+
 def stop():
     """ComfyUI стоп → llama-swap старт"""
+    collect_all()
     # [m] — чтобы шаблон не совпал с командной строкой самого bash (грабля pkill -f)
     _sh("for p in $(pgrep -f '[m]ain.py --listen 127.0.0.1 --port 8188'); do kill $p; done; sleep 4; sudo -n systemctl start llama-swap")
     return "остановлен"
@@ -124,7 +141,7 @@ def _vace_i2v(unet, te, vae, image_name, prompt, seed, w=832, h=480, length=33, 
 def workflow(kind, prompt, image=None):
     info = _get("/object_info", 60)
     seed = random.randint(1, 2 ** 31)
-    if kind == "pony":
+    if kind in ("pony", "pony_alpha"):
         ck = [c for c in _opts(info, "CheckpointLoaderSimple", "ckpt_name") if "pony" in c.lower()]
         if not ck:
             raise RuntimeError("нет Pony V6 в /mnt/models/image/sdxl")
@@ -133,6 +150,17 @@ def workflow(kind, prompt, image=None):
         wf["3"]["inputs"]["text"] = "score_4, score_5, score_6, " + NEG_IMG
         wf["12"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}}
         wf["2"]["inputs"]["clip"] = wf["3"]["inputs"]["clip"] = ["12", 0]
+        if kind == "pony_alpha":
+            # 09.10: РОДНОЙ прозрачный фон — LayerDiffuse «SDXL, Attention Injection» (нужна заплатка lora -> LoRAAdapter, comfy/patches 3).
+            # Проверено цифрами (comfy/ld_diag.py): Pony — 79 % прозрачных, 18 % непрозрачных, кромка 3.5 %; Illustrious — каша
+            cfg = next((c for c in _opts(info, "LayeredDiffusionApply", "config") if "SDXL" in c and "Attention" in c), None) \
+                if "LayeredDiffusionApply" in info else None
+            if not cfg:
+                raise RuntimeError("нода LayerDiffuse не найдена")
+            wf["10"] = {"class_type": "LayeredDiffusionApply", "inputs": {"model": ["1", 0], "config": cfg, "weight": 1.0}}
+            wf["5"]["inputs"]["model"] = ["10", 0]
+            wf["11"] = {"class_type": "LayeredDiffusionDecodeRGBA", "inputs": {"samples": ["5", 0], "images": ["6", 0], "sd_version": "SDXL", "sub_batch_size": 16}}
+            wf["7"]["inputs"].update(images=["11", 0], filename_prefix="fujion_cup_pony_alpha")
         return wf, PIC
     if kind == "qwen":
         un = [u for u in _opts(info, "UnetLoaderGGUF", "unet_name") if "qwen-image" in u.lower()] if "UnetLoaderGGUF" in info else []
@@ -236,7 +264,7 @@ def cutout(name, data):
     return {"file": dst, "sec": round(time.time() - t0), "log": p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""}
 
 
-FAMILY = {"image": "sdxl", "pony": "sdxl", "transparent": "sdxl", "qwen": "qwen", "video": "wan", "vace": "wan"}
+FAMILY = {"image": "sdxl", "pony": "sdxl", "pony_alpha": "sdxl", "transparent": "sdxl", "qwen": "qwen", "video": "wan", "vace": "wan"}
 LAST_FAMILY = [None]
 
 
