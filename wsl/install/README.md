@@ -13,5 +13,7 @@
 | 09 | hermes-agent из `agents/hermes-agent` (`uv sync --frozen --extra mcp` — без mcp нет моста к Windows) | phoenix |
 | 10 | claude-code, kimi-code, prime-agent — официальные сборки | phoenix |
 | 11–14 | загрузка моделей через `tools/hf_get.sh` (докачка до размера + SHA256): OmniCoder, генералист, монстр (`~/models-nvme`, C:) и без цензуры, картинки/видео/голос | phoenix |
+| 15–16 | ComfyUI, голос | phoenix |
+| 17 | корзина песочницы агентов: LD_PRELOAD-ловушка удаления (`sandbox/trashshim.c` → `sandbox/lib/libfujiontrash.so`), проверка `sandbox/test_trashshim.sh` | phoenix |
 
 Windows-часть (задачи, сторож, диск D:) — `E:\Documents\Claude Code\_outside\*.cmd`.

@@ -7,7 +7,7 @@ agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|-
   --rid — id запуска (задаёт ЦУП); --resume — продолжить последнюю сессию агента в этом проекте
   --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта
   --bypass — агент без своих вопросов о разрешениях; rm/unlink в песочнице переносят в корзину проекта (.fujion-trash)"""
-import json, os, secrets, subprocess, sys, urllib.request
+import json, os, secrets, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, "/home/phoenix/fujion/config")
 import slim   # noqa: E402  урезанный профиль: базовые инструменты + skills по требованию (01.10); --stock — агент «как есть»
@@ -297,7 +297,22 @@ def apply_bypass(agent, cfgdir):
         f = f"{cfgdir}/opencode.json"; c = json.load(open(f))
         c["permission"] = {"external_directory": "allow", "doom_loop": "allow"}
         json.dump(c, open(f, "w"))
-    return BYPASS_ARGS.get(agent, []), [(TRASH_RM, "/usr/bin/rm"), (TRASH_RM, "/usr/bin/unlink")]
+    # 09.10: корзину для rm теперь держит LD_PRELOAD-ловушка (trash_env) во всех режимах, кроме bypass — trash_rm.py не накрываем
+    return BYPASS_ARGS.get(agent, []), []
+
+
+# 09.10 (решение Алексея после живого прогона prime: os.remove из Python удалил файл насовсем, мимо rm-обёртки): «в лайт-контроле
+# ловить, в bypass пусть делает что хочет». LD_PRELOAD-ловушка unlink/unlinkat/remove (trashshim.c): файл под корнем — в
+# <корень>/.fujion-trash/<время запуска>/…; режим читает на лету из dispatcher/settings.json (bypass — удаляет по-настоящему)
+TRASH_SO = f"{HOME}/fujion/sandbox/lib/libfujiontrash.so"
+
+
+def trash_env(project):
+    if not os.path.exists(TRASH_SO):
+        print("ВНИМАНИЕ: нет lib/libfujiontrash.so — удаление из программ пойдёт мимо корзины (sandbox/build_trashshim.sh)")
+        return {}
+    return {"LD_PRELOAD": TRASH_SO, "FUJION_TRASH_ROOTS": ":".join([project, "/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"]),
+            "FUJION_TRASH_STAMP": time.strftime("%Y-%m-%d_%H%M%S")}
 
 
 # продолжить последнюю сессию агента в этом проекте (01.10, ЦУП «Продолжить»).
@@ -355,7 +370,7 @@ def main():
     if bypass:
         a3, o3 = apply_bypass(agent, cfgdir)
         args, over = args + a3, list(over) + o3
-    xenv = dict(xenv, FUJION_PROJECT=project)
+    xenv = dict(xenv, FUJION_PROJECT=project, **trash_env(project))
     if "--check" in sys.argv:
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
                  f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
@@ -372,7 +387,8 @@ def main():
           + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
           + (" · мост к Windows: " + win_mode_text() if win and agent != "prime" else "")
-          + (" · агент не спрашивает разрешений, rm/unlink → корзина проекта .fujion-trash" if bypass else ""))
+          + (" · агент не спрашивает разрешений" if bypass else "")
+          + " · удаление файлов → корзина .fujion-trash (кроме режима bypass)")
     os.execvp("bwrap", bwrap(agent, project, cfgdir, url, CMD[agent] + args, over, xenv))
 
 
