@@ -26,17 +26,23 @@ ALL_KINDS = {
     # 01.10: LayerDiffuse на нашей связке не даёт альфу (декодер прозрачности отдаёт 1 везде) — прозрачный фон = SDXL + BiRefNet
     "transparent": {"name": "Картинка с прозрачным фоном (SDXL + вырезание фона BiRefNet)", "eta": "~3 мин", "need": "image/birefnet/model.safetensors",
                     "tags": "ПРОЗРАЧНЫЙ ФОН ✓ (вырезка после генерации) · Illustrious — без цензуры"},
-    # 09.10: LayerDiffuse заработала (Attention + заплатка) — только с Pony; Illustrious даёт полупрозрачную кашу
-    # 09.10 вечер: 7 предметов цифрами — чисто вышли 1–2 (яблоко; бутылка спорно), кот/машина/стул/кружка — каша или фон непрозрачный
-    "pony_alpha": {"name": "ЭКСПЕРИМЕНТ: прозрачный фон сразу (Pony V6 + LayerDiffuse)", "eta": "~3.5 мин",
+    # 09.10 (LayerDiffuse Attention + заплатка lora→LoRAAdapter; просмотр МОИХ тестовых картинок): предмет LayerDiffuse вырезает чисто,
+    # решает композиция модели. Pony на предметы («стул», «машина») рисует женщин — и с «no humans», и с отрицанием «1girl»; Illustrious
+    # на голое «стул» — аниме-сцену с девочкой, а с припиской «isolated object, simple background, no humans» — отдельный предмет
+    # (стул, машина, яблоко — чисто; кружка — нарисовала фон). Фон у Illustrious — ровная серая пелена → уровни 0.55–0.9 чистят в ноль.
+    # SDXL base не нужна (вопрос Алексея «а стоит?»)
+    "alpha": {"name": "Предмет на прозрачном фоне сразу (Illustrious + LayerDiffuse)", "eta": "~3 мин",
+              "need": "image/sdxl/layer_xl_transparent_attn.safetensors",
+              "tags": "ПРОЗРАЧНЫЙ ФОН ✓ родной · для ПРЕДМЕТОВ (сам допишет «отдельно, без людей») · ~3 из 4 чисто, сырой — в «вход»"},
+    "pony_alpha": {"name": "Персонаж/животное на прозрачном фоне (Pony V6 + LayerDiffuse)", "eta": "~3.5 мин",
                    "need": "image/sdxl/layer_xl_transparent_attn.safetensors",
-                   "tags": "альфа НЕНАДЁЖНА (чисто ~1–2 из 6 предметов) — надёжнее «SDXL + BiRefNet» · БЕЗ ЦЕНЗУРЫ (Pony)"},
+                   "tags": "ПРОЗРАЧНЫЙ ФОН ✓ родной · предметы НЕ умеет (рисует людей) · вокруг бывает дымка — рядом копия «без дымки» · БЕЗ ЦЕНЗУРЫ"},
     "video": {"name": "Видео 2 с, 832×480 по тексту (Wan 2.1 1.3B)", "eta": "~25 мин", "need": "video/wan/wan2.1_t2v_1.3B_fp16.safetensors",
               "tags": "видео · цензура: не проверяли"},
     "vace": {"name": "Видео 2 с из картинки (Wan VACE 1.3B: картинка — первый кадр)", "eta": "~25 мин", "image": True,
              "need": "video/wan/wan2.1_vace_1.3B_fp16.safetensors", "tags": "видео из картинки · цензура: не проверяли"},
 }
-TRANSPARENT = "Conv"        # вариант LayerDiffuse (стенд 01.10: Attention с Illustrious прозрачности не дал)
+TRANSPARENT = "Conv"        # (не используется видами с 09.10 — alpha/pony_alpha берут Attention после заплатки lora→LoRAAdapter)
 QWEN_SIDE, QWEN_STEPS = 768, 16   # Qwen-Image 2.1 GGUF Q6 на TITAN X — как на стенде
 
 
@@ -189,10 +195,22 @@ def workflow(kind, prompt, image=None):
         if not (un and te and vae):
             raise RuntimeError("нет файлов Wan VACE в /mnt/models/video/wan")
         return _vace_i2v(un[0], te[0], vae[0], image, prompt, seed), VID
-    if kind in ("image", "transparent"):
+    if kind in ("image", "transparent", "alpha"):
         ck = [c for c in _opts(info, "CheckpointLoaderSimple", "ckpt_name") if "Illustrious" in c] or _opts(info, "CheckpointLoaderSimple", "ckpt_name")
         if not ck:
             raise RuntimeError("нет чекпойнта SDXL в /mnt/models/image/sdxl")
+        if kind == "alpha":             # 09.10: LayerDiffuse Attention на Illustrious, предмет отдельно; фон чистится в job (уровни)
+            cfg = next((c for c in _opts(info, "LayeredDiffusionApply", "config") if "SDXL" in c and "Attention" in c), None) \
+                if "LayeredDiffusionApply" in info else None
+            if not cfg:
+                raise RuntimeError("нода LayerDiffuse не найдена")
+            wf = _sdxl(ck[0], "masterpiece, best quality, " + prompt + ", isolated object, simple background, no humans", 1024, 1024, 25, seed,
+                       "fujion_cup_alpha")
+            wf["10"] = {"class_type": "LayeredDiffusionApply", "inputs": {"model": ["1", 0], "config": cfg, "weight": 1.0}}
+            wf["5"]["inputs"]["model"] = ["10", 0]
+            wf["11"] = {"class_type": "LayeredDiffusionDecodeRGBA", "inputs": {"samples": ["5", 0], "images": ["6", 0], "sd_version": "SDXL", "sub_batch_size": 16}}
+            wf["7"]["inputs"]["images"] = ["11", 0]
+            return wf, PIC
         if kind == "transparent":       # объект на простом фоне — дальше BiRefNet вырезает (job)
             return _sdxl(ck[0], "masterpiece, best quality, " + prompt + ", isolated, simple plain background, centered", 1024, 1024, 25, seed,
                          "fujion_cup_obj"), PIC
@@ -243,6 +261,7 @@ def save_input(name, data):
 
 
 CUT = "/home/phoenix/fujion/comfy/birefnet_cut.py"
+LEVELS = "/home/phoenix/fujion/comfy/alpha_levels.py"
 
 
 def cutout(name, data):
@@ -264,7 +283,7 @@ def cutout(name, data):
     return {"file": dst, "sec": round(time.time() - t0), "log": p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""}
 
 
-FAMILY = {"image": "sdxl", "pony": "sdxl", "pony_alpha": "sdxl", "transparent": "sdxl", "qwen": "qwen", "video": "wan", "vace": "wan"}
+FAMILY = {"image": "sdxl", "pony": "sdxl", "pony_alpha": "sdxl", "alpha": "sdxl", "transparent": "sdxl", "qwen": "qwen", "video": "wan", "vace": "wan"}
 LAST_FAMILY = [None]
 
 
@@ -322,6 +341,25 @@ def job(pid):
                                     k += 1
                                 dst = f"{root}_{k}{ext}"
                             shutil.copy(src, dst); files.append(dst)
+        if j.get("kind") == "alpha" and files:
+            # 09.10: у Illustrious фон — ровная полупрозрачная пелена → уровни 0.55–0.9 в основной файл; сырой RGBA — в «вход»
+            out = []
+            for f in files:
+                raw = os.path.join(PIC, "вход", os.path.basename(f))
+                os.makedirs(os.path.dirname(raw), exist_ok=True); os.replace(f, raw)
+                p = subprocess.run([f"{ENGINE}/.venv/bin/python", LEVELS, raw, f, "0.55", "0.9"], capture_output=True, text=True, timeout=120)
+                out.append(f if p.returncode == 0 and os.path.exists(f) else raw)
+            files = out
+        if j.get("kind") == "pony_alpha" and files:
+            # 09.10: LayerDiffuse оставляет полупрозрачную дымку вокруг предмета. Алексей: «это не проблема — там само изображение с
+            # дымом» → основной файл как есть; рядом копия «…_без_дымки» с уровнями альфы (comfy/alpha_levels.py, питон ComfyUI)
+            extra = []
+            for f in files:
+                clean = os.path.splitext(f)[0] + "_без_дымки.png"
+                p = subprocess.run([f"{ENGINE}/.venv/bin/python", LEVELS, f, clean], capture_output=True, text=True, timeout=120)
+                if p.returncode == 0 and os.path.exists(clean):
+                    extra.append(clean)
+            files = files + extra
         if j.get("kind") == "transparent" and files:
             # прозрачный фон: выгрузить модели ComfyUI (освободить VRAM) и вырезать фон BiRefNet; исходник с фоном — в «вход»
             try:

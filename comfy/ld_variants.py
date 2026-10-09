@@ -34,7 +34,7 @@ def run(wf, tag):
     print(f"{tag:42s} {time.time() - t0:4.0f} с | альфа <.05 / .05–.5 / .5–.95 / >.95: {' '.join(f'{x:5.1f}' for x in h5)}", flush=True)
 
 
-ck = next(c for c in opts("CheckpointLoaderSimple", "ckpt_name") if "pony" in c.lower())
+ck = next(c for c in opts("CheckpointLoaderSimple", "ckpt_name") if (os.environ.get("LD_CKPT") or "pony").lower() in c.lower())
 cfg = next(c for c in opts("LayeredDiffusionApply", "config") if "SDXL" in c and "Attention" in c)
 
 
@@ -63,7 +63,13 @@ CASES = [("кружка · как ЦУП (euler_a, score, skip2, 25)", (MUG, "eu
          ("кружка · без score_*", (MUG, "euler_ancestral", 25, False, True)),
          ("кружка · без clip skip", (MUG, "euler_ancestral", 25, True, False)),
          ("кружка · как диагностика (euler, 20, без всего)", (MUG, "euler", 20, False, False))]
-if os.environ.get("LD_SET") == "objects":     # 09.10: разные предметы в настройках ЦУП — насколько надёжна альфа
+if os.environ.get("LD_SET") == "illu":     # 09.10: Illustrious как вид «image» ЦУП: masterpiece, euler_a 25, без score/clip skip
+    CASES = [(f"ILLU · {p[:30]}", ("masterpiece, best quality, " + p, "euler_ancestral", 25, False, False)) for p in (
+        "a wooden chair", "a red sports car, side view", "a white cat sitting, full body", "a green glass bottle", "a ceramic coffee mug")]
+elif os.environ.get("LD_SET") == "illu_iso":   # 09.10: + приписка «isolated object, simple background, no humans»
+    CASES = [(f"ISO · {p[:30]}", ("masterpiece, best quality, " + p + ", isolated object, simple background, no humans", "euler_ancestral", 25, False, False))
+             for p in ("a wooden chair", "a red sports car, side view", "a ceramic coffee mug")]
+elif os.environ.get("LD_SET") == "objects":     # 09.10: разные предметы в настройках ЦУП — насколько надёжна альфа
     CASES = [(f"ЦУП · {p[:34]}", (p, "euler_ancestral", 25, True, True)) for p in (
         "a single red apple with a green leaf, isolated object, simple background, high quality",
         "a white cat sitting, full body",
