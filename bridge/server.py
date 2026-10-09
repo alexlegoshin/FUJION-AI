@@ -116,13 +116,32 @@ SCRIPT_DIR_WIN = "C:\\Users\\Public\\fujion-bridge"
 SCRIPT_DIR = "/mnt/c/Users/Public/fujion-bridge"
 
 
+RU = set("абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+
+
+def _ru_score(s):
+    """похоже ли на русский: русские буквы минус прочие не-ASCII (псевдографика cp866, «Ђѓ…» cp1251 и т.п.)"""
+    ru = sum(c in RU for c in s)
+    return ru - 2 * sum(1 for c in s if ord(c) > 127 and c not in RU)
+
+
 def _decode(raw):
+    """09.10: вывод Windows-программ — построчно: utf-8 (chcp 65001, cmd) / cp1251 (Python в канал — ANSI) / cp866 (OEM, старые
+    программы); выбор по «похожести на русский». Раньше мост ставил PYTHONIOENCODING=utf-8 — он наследовался дочерними python
+    (тесты с subprocess) и прятал настоящие баги кодировки: под мостом 13/13, у Алексея в консоли 5 падали (kimi/wordfreq)"""
     if raw[:2] == b"\xff\xfe":
         return raw.decode("utf-16", "replace")
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
-        return raw.decode("cp866", "replace")           # вывод старых программ — OEM-кодировка
+        pass
+    out = []
+    for ln in raw.split(b"\n"):
+        try:
+            out.append(ln.decode("utf-8"))
+        except UnicodeDecodeError:
+            out.append(max((ln.decode(e, "replace") for e in ("cp1251", "cp866")), key=_ru_score))
+    return "\n".join(out)
 
 
 FOR_VAR = re.compile(r"\bfor\b(?:\s+/[a-z]+(?:\s+\"[^\"]*\"|\s+[^\s%]+)?)*\s+%%?([a-z])\s+in\b", re.I)
@@ -147,11 +166,14 @@ def make_script(sid, command, shell="cmd", log=None):
                 os.remove(p)
         except OSError:
             pass
-    # 07.10 (живой прогон kimi): Windows-python в канал пишет в cp1251 — кириллица в выводе pytest приходила агенту «������», и он
-    # отлаживал вслепую. PYTHONIOENCODING=utf-8 — stdout/stderr Python в UTF-8 (как ждёт мост)
+    # 07.10 (живой прогон kimi): Windows-python в канал пишет в cp1251 — кириллица в выводе pytest приходила агенту «������».
+    # 09.10: PYTHONIOENCODING=utf-8 убран — окружение команд как в консоли Алексея (переменная наследовалась тестами и прятала
+    # баги кодировки); читаемость — _decode (построчно utf-8 / cp1251 / cp866). PowerShell читает вывод программ в ANSI
+    # ([Text.Encoding]::Default = cp1251, как пишет Python в канал), не в UTF-8 (иначе кириллица Python терялась бы ещё в PowerShell).
+    # Цена: символы вне cp1251 из cmdlet'ов («✓», эмодзи) приходят «?» — кириллица цела (проверено живьём 09.10)
     if shell == "powershell":
         name = f"{sid}.ps1"
-        body = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n$env:PYTHONIOENCODING = 'utf-8'\r\n"
+        body = "[Console]::OutputEncoding = [Text.Encoding]::Default\r\n"
         if log:
             body += f"& {{\r\n{command}\r\n}} *> '{log.replace(chr(39), chr(39) * 2)}'\r\n"
         else:
@@ -161,9 +183,9 @@ def make_script(sid, command, shell="cmd", log=None):
         name = f"{sid}.cmd"
         command = batch_for_vars(command)
         if log:
-            body = f'@echo off\r\nset PYTHONIOENCODING=utf-8\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
+            body = f'@echo off\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
         else:
-            body = f"@echo off\r\nset PYTHONIOENCODING=utf-8\r\nchcp 65001 >nul\r\n{command}\r\n"
+            body = f"@echo off\r\nchcp 65001 >nul\r\n{command}\r\n"
         data = body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
     p = os.path.join(SCRIPT_DIR, name)
     with open(p, "wb") as fh:

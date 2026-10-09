@@ -68,7 +68,8 @@ class Scripts(unittest.TestCase):
         raw = open(p, "rb").read()
         self.assertTrue(w.endswith("\\t1.cmd") and " " not in w)                  # путь без пробелов — не нужны кавычки в командной строке
         self.assertIn(b'"C:\\anaconda3"', raw); self.assertIn("привет".encode(), raw)
-        self.assertTrue(raw.startswith(b"@echo off\r\nset PYTHONIOENCODING=utf-8\r\nchcp 65001"))   # 07.10: вывод Python — UTF-8
+        self.assertTrue(raw.startswith(b"@echo off\r\nchcp 65001"))
+        self.assertNotIn(b"PYTHONIOENCODING", raw)      # 09.10: окружение как у Алексея — переменная прятала баги кодировки в тестах
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))                          # только CRLF
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))                          # cmd BOM не любит
 
@@ -85,6 +86,21 @@ class Scripts(unittest.TestCase):
         self.assertEqual(S._decode("привет".encode("utf-8")), "привет")
         self.assertEqual(S._decode("привет".encode("cp866")), "привет")
         self.assertEqual(S._decode("hi".encode("utf-16")), "hi")
+
+    def test_decode_cp1251_and_mixed_09_10(self):
+        """Python в канал пишет ANSI (cp1251), cmd под chcp 65001 — utf-8, старые программы — cp866; бывает всё в одном журнале"""
+        self.assertEqual(S._decode("Ошибка: файл 'nope.txt' не найден".encode("cp1251")), "Ошибка: файл 'nope.txt' не найден")
+        self.assertEqual(S._decode("кот: 3\r\nпёс: 2".encode("cp1251")), "кот: 3\r\nпёс: 2")
+        self.assertEqual(S._decode("Ёжик в тумане".encode("cp866")), "Ёжик в тумане")
+        mixed = "Том в устройстве E имеет метку".encode("utf-8") + b"\n" + "FAILED тест_кириллица — ошибка".encode("cp1251") + \
+            b"\n" + "Обмен пакетами с ya.ru".encode("cp866")
+        self.assertEqual(S._decode(mixed), "Том в устройстве E имеет метку\nFAILED тест_кириллица — ошибка\nОбмен пакетами с ya.ru")
+
+    def test_powershell_reads_native_output_as_ansi_09_10(self):
+        p, _ = S.make_script("t4", "python -m pytest", shell="powershell")
+        raw = open(p, "rb").read()
+        self.assertIn(b"[Console]::OutputEncoding = [Text.Encoding]::Default", raw)
+        self.assertNotIn(b"PYTHONIOENCODING", raw)
 
 
 if __name__ == "__main__":
