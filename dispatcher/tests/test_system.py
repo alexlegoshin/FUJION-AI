@@ -1,6 +1,6 @@
 """Рабочая система 01.10: форма агента (core/slim/full), лестница из трёх осей + фильтр контекста, фиксация, оценка до
 загрузки, ночной консультант (только чтение), консоль ЦУП с эскалацией по кнопке."""
-import json, os, tempfile, unittest
+import json, os, tempfile, threading, time, unittest
 
 import httpx
 
@@ -158,7 +158,7 @@ class Live(unittest.TestCase):
         httpx.post(f"{T1.U}/a/opencode/sh1/v1/chat/completions", timeout=30,
                    json={"model": "omni-q6", "tools": TOOLS_OC, "messages": [{"role": "system", "content": "You are opencode"}, {"role": "user", "content": "x"}]})
         st = events_since(n0)
-        self.assertEqual(st[0][3]["tools"], ["bash", "read", "edit", "escalate"])     # core: базовые + escalate
+        self.assertEqual(st[0][3]["tools"], ["bash", "read", "edit"])     # core: базовые (09.10: escalate в fujion выключен)
 
     def test_console_escalates_by_button(self):
         sid = "cup:c1"
@@ -213,7 +213,7 @@ class Live(unittest.TestCase):
         m5 = m4 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "пятый"}]
         ev = model_of(m5)
         self.assertNotEqual((ev[1], ev[3]["think"]), ("gen", True)); self.assertEqual(rung(), 1)
-        self.assertIn("escalate", ev[3]["tools"])                                          # лестница снова включена
+        self.assertNotIn("escalate", ev[3]["tools"])     # 09.10: в fujion инструмента нет (give_up none); лестница — rung() выше
 
     def test_consult_answer_returns_to_session_and_mirror(self):
         """02.10: ответ консультанта (привязанный к сессии) уходит в Windows-папку и возвращается агенту со следующим ходом человека"""
@@ -251,6 +251,45 @@ class Live(unittest.TestCase):
         cid3 = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "общий вопрос"}).json()["id"]
         httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid3, "wait": True}, timeout=60)
         self.assertFalse(httpx.get(f"{T1.U}/admin/consult/{cid3}").json().get("delivery"))
+
+    def test_consult_now_stop_queue_keepalive_triage_09_10(self):
+        """09.10 (заглушка монстра, живьём): (1) новый ход агента во время «Сейчас» — оценка задачи НЕ выгоняет монстра (ходила мимо
+        очереди); (2) запрос ждёт очередь с keep-alive (раньше молчал — kimi рвал на 300 с); (3) «Остановить» идущую консультацию —
+        обратно в очередь, агент дождался; (4) клиент ушёл, пока ждал очередь — место в очереди не утекает"""
+        d = tempfile.mkdtemp(); open(os.path.join(d, "a.py"), "w").write("x = 1\n")
+        FU = f"http://127.0.0.1:{T1.FP}"
+        httpx.get(f"{FU}/_slow", params={"model": "monster", "sec": 3})
+        try:
+            cid = httpx.post(f"{T1.U}/admin/consult", json={"project": d, "question": "вопрос"}).json()["id"]
+            httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid})                       # «Сейчас»
+            time.sleep(1.0)
+            n0 = len(httpx.get(f"{FU}/_events").json())
+            res = {}
+
+            def stream():
+                with httpx.stream("POST", f"{T1.U}/a/kimi/qk1/v1/chat/completions", timeout=60,
+                                  json={"model": "auto", "stream": True, "tools": TOOLS_OC, "messages": [{"role": "user", "content": "новая задача"}]}) as r:
+                    res["a"] = b"".join(r.iter_raw()).decode()
+            th = threading.Thread(target=stream); th.start()
+            time.sleep(2.5)
+            ev = httpx.get(f"{FU}/_events").json()[n0:]
+            self.assertFalse([e for e in ev if e[0] in ("triage", "start") and e[1] != "monster"], ev)   # монстра никто не выгнал
+            r = httpx.post(f"{T1.U}/admin/consult/stop", json={}).json()
+            self.assertEqual(r["status"], "queued")
+            self.assertIn("остановлено человеком", httpx.get(f"{T1.U}/admin/consult/{cid}").json()["note"])
+            th.join(30)
+            self.assertIn("FUJION: queue", res["a"]); self.assertIn("[DONE]", res["a"])
+            self.assertEqual(httpx.post(f"{T1.U}/admin/consult/stop", json={}).status_code, 400)      # уже не идёт
+            # клиент ушёл из очереди — место не утекает
+            httpx.post(f"{T1.U}/admin/consult/run", json={"id": cid}); time.sleep(1.0)
+            with httpx.stream("POST", f"{T1.U}/a/kimi/qk2/v1/chat/completions", timeout=60,
+                              json={"model": "auto", "stream": True, "messages": [{"role": "user", "content": "уйду"}]}) as r:
+                next(r.iter_raw())                                                             # первый keep-alive — и закрыли
+            httpx.post(f"{T1.U}/admin/consult/stop", json={}); time.sleep(1.0)
+            self.assertEqual(sum(httpx.get(f"{T1.U}/admin/state").json()["active"].values()), 0)
+        finally:
+            httpx.get(f"{FU}/_slow", params={"model": "monster", "sec": 0})
+            httpx.post(f"{T1.U}/admin/consult/cancel", json={"id": cid})
 
     def test_pin_once_set_mid_turn_waits_for_next_step(self):
         """02.10: фиксация «на один шаг», поставленная посреди хода, доигрывает ход как был и начинается со следующего"""

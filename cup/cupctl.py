@@ -538,6 +538,12 @@ def c_consult_run(a):
     x = post("/api/d/consult/run", {"id": a.id}); toast("Консультант запущен" if x and x.get("ok") else err(x))
 
 
+def c_consult_stop(a):
+    if not a.yes:
+        return toast("Точно? Начатый ответ пропадёт — добавь --yes (на странице — второе нажатие)")
+    x = post("/api/d/consult/stop", {"id": a.id}); toast(f"Консультация №{x['id']} остановлена — снова в очереди" if x and x.get("ok") else err(x))
+
+
 def c_consult_cancel(a):
     x = post("/api/d/consult/cancel", {"id": a.id}); toast("Убрано из очереди (запись сохранена)" if x and x.get("ok") else err(x))
 
@@ -812,6 +818,7 @@ BUTTONS = [
     ("Консультант — «Выполнить очередь сейчас» / «Остановить после текущего»", "consult drain on|off"),
     ("Консультант — «В очередь на ночь»", "consult add --project P \"вопрос\""), ("Консультант — «Отчёт» / «Показать»", "consult show <id>"),
     ("Консультант — «Сейчас» (второе нажатие)", "consult run <id> --yes"), ("Консультант — «Убрать»", "consult cancel <id>"),
+    ("Консультант — «Остановить» идущую (второе нажатие)", "consult stop <id> --yes"),
     ("Консультант — «Изменить» → «Сохранить»", "consult edit <id> --question-file f"),
     ("Медиа — состояние и виды", "media state"), ("Медиа — «Запустить ComfyUI» / «Выключить»", "media toggle [start|stop]"),
     ("Медиа — «Создать» (+ «Выбрать картинку — первый кадр»)", "media gen --kind K \"описание\" [--image файл]"),
@@ -946,6 +953,7 @@ def main():
     for n, fn in (("show", c_consult_show), ("cancel", c_consult_cancel), ("skip", c_consult_skip)):
         add(g, n, fn).add_argument("id", type=int)
     p = add(g, "run", c_consult_run); p.add_argument("id", type=int); p.add_argument("--yes", action="store_true")
+    p = add(g, "stop", c_consult_stop); p.add_argument("id", type=int); p.add_argument("--yes", action="store_true")
     p = add(g, "edit", c_consult_edit); p.add_argument("id", type=int); p.add_argument("--question"); p.add_argument("--question-file")
 
     g = sp.add_parser("media", help="вкладка «Медиа»").add_subparsers(dest="act", required=True)

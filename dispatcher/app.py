@@ -445,6 +445,9 @@ async def lifespan(_app):
     if not TEST:
         load_state()
         GUARD.current = await running_model() or await running_model("starting")   # 07.10: очередь знает загруженную модель сразу
+        # 09.10 (заглушка монстра): Диспетчер перезапустили/убили посреди консультации — подкачку WSL включить было некому (finally
+        # не успел), и она оставалась выключенной навсегда. При старте консультация не идёт — подкачка должна быть включена
+        await consult_swap("on")
     tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop()),
                              asyncio.create_task(state_loop())]   # в тестах память — /admin/_fake_mem
     yield
@@ -674,6 +677,14 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
     if GUARD.yielding and POL["guard"]:
         # 08.10: оценка ходит в llama-swap напрямую — во время уступки Windows она снова грузила бы выгруженную модель
         STEPS.set_triage(step_id, None, model, 0, "пропущена: уступил Windows")
+        return
+    # 09.10 (тест на заглушке монстра): оценка ходила в llama-swap МИМО очереди — новый ход агента во время консультации «Сейчас»
+    # (или чата с моделью без цензуры) запрашивал omni-q4, и llama-swap выгонял монстра посреди ответа. В очередь оценку не ставим
+    # (запрос агента, уже взявший свою модель, ждёт оценку — взаимная блокировка): видеокарта занята ДРУГОЙ моделью с идущими
+    # запросами — оценка пропускается
+    run = await running_model() or await running_model("starting")
+    if run and run != model and GUARD.active.get(run, 0) > 0:
+        STEPS.set_triage(step_id, None, model, 0, f"пропущена: загружена {run}, в ней идут запросы — не выгоняем")
         return
     j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, to)
     STEPS.set_triage(step_id, j, model, ms, err)
@@ -913,6 +924,20 @@ def clamp_tokens(body):
 
 
 Y_TXT = "СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится."
+
+
+def queue_busy_by():
+    """09.10: кем занята очередь — для карточки ЦУП и текста СТОП агенту (раньше просто «занята monster» / «другая модель»)"""
+    if CONS.running:
+        return f"консультация монстра №{CONS.running}" + (" (запущена вручную)" if CONS_TASK.get("manual") or CONS.force else "")
+    return f"занята {GUARD.current}" if GUARD.current else "занята"
+
+
+def queue_stop_text():
+    if CONS.running:
+        return (f"СТОП: видеокарту держит {queue_busy_by()} — она идёт часами. Ждать или остановить её: "
+                "ЦУП → Консультант → «Остановить» (вопрос вернётся в очередь). Потом повтори.")
+    return "СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже."
 
 
 def stop_reply(text, anthropic, model):
@@ -1750,6 +1775,22 @@ async def admin_consult_cancel(request: Request):
     return {"ok": True}
 
 
+@app.post("/admin/consult/stop")
+async def admin_consult_stop(request: Request):
+    """09.10 (тест на заглушке): идущую консультацию нечем было остановить — «Сейчас» с настоящим монстром держит видеокарту ~4 ч,
+    агенты стоят в очереди. Остановить -> обратно в очередь с пометкой (дальше можно «Убрать»); монстр выгрузится по ttl или
+    первым же запросом к другой модели"""
+    t = CONS_TASK.get("task")
+    cid = CONS.running
+    if not cid or not t or t.done():
+        return JSONResponse({"error": "сейчас консультация не идёт"}, status_code=400)
+    CONS.force = CONS.draining = False      # иначе «выполнить очередь сейчас» тут же взял бы её снова
+    t.cancel("остановлено человеком в ЦУП — вернулась в очередь")
+    await asyncio.wait({t}, timeout=15)
+    publish("consult", {"id": cid, "status": "queued", "drain": False})
+    return {"ok": True, "id": cid, "status": (CONS.get(cid) or {}).get("status")}
+
+
 @app.post("/admin/consult/edit")
 async def admin_consult_edit(request: Request):
     j = await request.json()
@@ -2139,13 +2180,16 @@ async def proxy(full: str, request: Request):
         LAST_MODEL[rec["session"]] = model
     if model != running and POL["guard"]:
         ok, free = GUARD.fits(model, running)
+        if not ok:                                   # 09.10: замер мог устареть (модель только что выгружена) — перемерить;
+            await asyncio.to_thread(GUARD.refresh_vram)   # грузящаяся модель — тоже «наша», а не чужая VRAM
+            ok, free = GUARD.fits(model, running or await running_model("starting"))
         if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
             model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
         elif not ok:
             return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её держит Windows. Попробуй позже.", f"не влезает: свободно {free} МиБ")
     if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"] and GUARD.current not in (None, model) and sum(GUARD.active.values()):
         # 07.10: в карточке ЦУП видно, ЧЕГО ждёт запрос: «omni-q4 — очередь: занята omni-q4x2»
-        LIVE[rec["session"]].update(model=model, phase=f"очередь: занята {GUARD.current}", why=rule[-160:])
+        LIVE[rec["session"]].update(model=model, phase=f"очередь: {queue_busy_by()}", why=rule[-160:])
     if not await upstream_ready(_gcfg.get("upstream_wait_s", 60)):
         return stop("СТОП: модели недоступны — llama-swap не отвечает минуту. Проверь стек (ЦУП → Состояние).", "llama-swap не отвечает")
     if CONS.running and model != (CFG.get("consult") or {}).get("model", "monster"):
@@ -2153,24 +2197,40 @@ async def proxy(full: str, request: Request):
         # (0.15 ток/с) шёл до обеда. Консультация — обратно в очередь; запущенную кнопкой «Сейчас» не трогаем — так решил человек
         if preempt_consult(f"прервано: запрос {agent or client} к {model} — вернётся в очередь"):
             rule += " · ночная консультация прервана (вернётся в очередь)"
-    try:
-        alt = SIBLING.get(model)
+    async def take(want):
+        alt = SIBLING.get(want)
         # переход на двойную ради параллельности — НЕ подменяем на занятую одинарную (иначе переход не случался никогда: два агента
         # чередовались на одинарной, и каждый запрос видел её занятой); ждём, пока одинарная освободится, и переключаем
         if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")) and alt
                 and not upgrade and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
-            got = await GUARD.acquire_any([model, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
-            if got != model:
-                model, rule = got, rule + f" · пока ждал очередь, загрузили брата {got} — на нём"
-        else:
-            await GUARD.acquire(model, _gcfg.get("queue_timeout_s", 600))
-    except asyncio.TimeoutError:
-        return stop("СТОП: очередь — другая модель занята дольше 10 минут. Попробуй позже.", "таймаут очереди")
-    body["model"] = model
-    if rec.get("session"):
-        LAST_MODEL[rec["session"]] = model
-    if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"]:
-        LIVE[rec["session"]].update(model=model, phase="оценка задачи" if pre else "запрос")
+            return await GUARD.acquire_any([want, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
+        await GUARD.acquire(want, _gcfg.get("queue_timeout_s", 600))
+        return want
+
+    def took(got):
+        """модель досталась (возможно, брат) — запись и карточка ЦУП"""
+        nonlocal model, rule
+        if got != model:
+            model, rule = got, rule + f" · пока ждал очередь, загрузили брата {got} — на нём"
+        body["model"] = model
+        if rec.get("session"):
+            LAST_MODEL[rec["session"]] = model
+        if rec.get("_live") and LIVE.get(rec["session"], {}).get("rq") == rec["_live"]:
+            LIVE[rec["session"]].update(model=model, phase="оценка задачи" if pre else "запрос")
+
+    # 09.10 (тест на заглушке монстра): пока запрос ждал очередь (консультация «Сейчас» — часами), клиенту не уходило ни байта:
+    # у kimi (undici) предел ожидания заголовков 300 с — обрыв и переспрос. Поток: если очередь не наша сразу, ждём её ВНУТРИ
+    # ответа (заголовки ушли, keep-alive идут); целый ответ (не поток) — как раньше
+    acq = asyncio.create_task(take(model))
+    acq_wait = None
+    if (await asyncio.wait({acq}, timeout=0.3))[0] or not body.get("stream"):
+        try:
+            took(await acq)
+        except asyncio.TimeoutError:
+            return stop(queue_stop_text(), "таймаут очереди")
+    else:
+        acq_wait = acq
+        body["model"] = model
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
     if agent_turn and not rec.get("service"):
         save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
@@ -2211,6 +2271,35 @@ async def proxy(full: str, request: Request):
 
     def finished(b):
         return b"[DONE]" in b or b"message_stop" in b
+
+    acq_ok = [acq_wait is None]
+
+    async def ka_acq():
+        """09.10: очередь модели — внутри потока, с keep-alive. После: acq_ok[0] — досталась ли"""
+        if acq_wait is None:
+            return
+        while not acq_wait.done():
+            if not (await asyncio.wait({acq_wait}, timeout=KA))[0]:
+                yield b": keep-alive (FUJION: queue)\n\n"
+        try:
+            took(acq_wait.result())
+        except asyncio.TimeoutError:
+            rec["note"] = "таймаут очереди"
+            return
+        held[0] = model
+        rec.update(model=model, rule=rule)
+        acq_ok[0] = True
+
+    async def release_held():
+        """отдать очередь — только если она была наша (поток мог кончиться, пока ждали: тогда ожидание отменяем)"""
+        if acq_wait is not None:
+            if not acq_wait.done():
+                acq_wait.cancel(); return
+            if acq_wait.cancelled() or acq_wait.exception() is not None:
+                return
+            if not acq_ok[0]:
+                held[0] = acq_wait.result()
+        await GUARD.release(held[0])
 
     # оценка задачи НЕ входит в телеметрию шага: часы запроса (t0) и начало шага — после неё; её keep-alive не считаются
     def after_pre():
@@ -2336,6 +2425,11 @@ async def proxy(full: str, request: Request):
         async def gen_esc():
             cur, hops, status = body, 0, None
             try:
+                async for k in ka_acq():
+                    yield k
+                if not acq_ok[0]:
+                    status = 200
+                    yield E.sse_stop(queue_stop_text(), anthropic, model); return
                 async for k in ka_pre():
                     yield k
                 while True:
@@ -2397,7 +2491,7 @@ async def proxy(full: str, request: Request):
                         yield E.sse_stop(top_text, anthropic, cur["model"]); break
                     cur, hops = nxt, hops + 1
             finally:
-                await GUARD.release(held[0])
+                await release_held()
                 rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3), hops=hops); JOURNAL.write(rec)
 
         return StreamingResponse(gen_esc(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -2434,8 +2528,8 @@ async def proxy(full: str, request: Request):
         qu: asyncio.Queue = asyncio.Queue()
 
         async def pump():
-            try:
-                async with CLIENT.stream("POST", url, content=data, headers=hdrs) as r:
+            try:      # тело — на момент отправки: пока ждали очередь, модель могла смениться на брата (body["model"])
+                async with CLIENT.stream("POST", url, content=json.dumps(body).encode(), headers=hdrs) as r:
                     await qu.put(("status", r.status_code))
                     async for chunk in r.aiter_raw():
                         await qu.put(("data", chunk))
@@ -2455,6 +2549,11 @@ async def proxy(full: str, request: Request):
             status = 503 if sent else 200
             return cut_event() if sent else E.sse_stop(Y_TXT, anthropic, model)
         try:
+            async for k in ka_acq():          # 09.10: очередь модели — с keep-alive
+                yield k
+            if not acq_ok[0]:
+                status = 200
+                yield E.sse_stop(queue_stop_text(), anthropic, model); return
             async for k in ka_pre():          # оценка задачи — до запроса агента
                 yield k
             if (y := yielded()):
@@ -2501,7 +2600,7 @@ async def proxy(full: str, request: Request):
         finally:
             if task:
                 task.cancel()
-            await GUARD.release(model)
+            await release_held()
             rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

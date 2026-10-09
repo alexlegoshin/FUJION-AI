@@ -990,7 +990,7 @@ async function consults(){
     `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${items.slice(0, 15).map(x =>
       `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span>${x.status === "running" ? `<div class="faint">шагов ${x.steps || 0}</div>` : ""}${x.delivery ? `<div class="faint">${{pending: "ответ ждёт — уйдёт агенту", delivered: "доставлен агенту", skipped: "агенту не отправлен"}[x.delivery] || ""}</div>` : ""}</td>
        <td>${esc((x.question || "").split("\n--- Контекст")[0].slice(0, 200))}${x.question && x.question.includes("--- Контекст") ? ' <span class="faint">+ переписка</span>' : ""}<div class="faint mono">${esc(x.project)}</div></td>
-       <td class="row" style="flex-wrap:nowrap">${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "queued" ? `<button data-edit="${x.id}">Изменить</button><button data-run="${x.id}">Сейчас</button><button class="ghost" data-cancel="${x.id}">Убрать</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+       <td class="row" style="flex-wrap:nowrap">${x.status === "done" ? `<button data-rep="${x.id}">Отчёт</button>` : x.status === "running" ? `<button class="ghost" data-cstop="${x.id}">Остановить</button>` : x.status === "queued" ? `<button data-edit="${x.id}">Изменить</button><button data-run="${x.id}">Сейчас</button><button class="ghost" data-cancel="${x.id}">Убрать</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   consults.items = c.items;
 }
 async function saveWindow(done){       // сохраняется сразу при изменении — без кнопки «Сохранить»
@@ -1016,6 +1016,10 @@ document.addEventListener("click", async e => {
   if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }
   if(cn){ const x = await post("/api/d/consult/cancel", {id: +cn.dataset.cancel}); toast(x && x.ok ? "Убрано из очереди (запись сохранена)" : (x && x.error) || "не вышло"); consults(); }
+  // 09.10: идущую консультацию («Сейчас» держит машину часами) — остановить; вопрос вернётся в очередь, ответ не сохранится
+  const cs = e.target.closest("[data-cstop]");
+  if(cs){ if(!cs.dataset.sure){ cs.dataset.sure = 1; cs.textContent = "Точно? Начатый ответ пропадёт"; return; }
+    const x = await post("/api/d/consult/stop", {id: +cs.dataset.cstop}); toast(x && x.ok ? `Консультация №${x.id} остановлена — снова в очереди` : (x && x.error) || "не вышло"); consults(); }
   if(ed){ const it = (consults.items || []).find(x => x.id === +ed.dataset.edit); if(!it) return;
     $("drawer").hidden = false; $("d-title").textContent = `Вопрос №${it.id}`;
     $("d-body").innerHTML = `<div class="faint mono">${esc(it.project)}</div><textarea id="e-q" rows="18" style="width:100%">${esc(it.question)}</textarea><div class="row"><button id="e-save">Сохранить</button></div>`;

@@ -134,6 +134,17 @@ class Guard:
         ours = self.cfg.get("vram_mib", {}).get(running, 0) if running else 0
         return max(0, used - ours)
 
+    def refresh_vram(self):
+        """09.10: свежий замер VRAM перед отказом «не влезает» — опрос раз в poll_s, а сразу после выгрузки модели в mem ещё старое
+        «занято 10.9 ГБ» при «ничего не загружено» (= 10.9 ГБ чужих) — ложный отказ. До 09.10 VRAM не читался вовсе (nvidia-smi без пути)"""
+        if self.fake is not None:
+            return
+        try:
+            out = subprocess.run([NVSMI, "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True, timeout=10).stdout
+            self.mem["vram_used_mib"] = int(out.strip().splitlines()[0])
+        except Exception:
+            pass
+
     def fits(self, model, running):
         need = self.cfg.get("vram_mib", {}).get(model)
         foreign = self.foreign_vram(running)

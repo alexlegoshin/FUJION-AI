@@ -145,7 +145,7 @@ from fastapi.responses import StreamingResponse  # noqa: E402
 DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
 ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
-            "consult/settings", "consult/drain", "consult/cancel", "consult/edit", "consult/skip",
+            "consult/settings", "consult/drain", "consult/cancel", "consult/edit", "consult/skip", "consult/stop",
             "settings", "rung", "step/rate", "steps", "steps/scales",
             "steps/edit", "steps/move_rating", "steps/delete", "steps/merge", "steps/trash", "steps/restore"}   # 07.10: ручная правка шагов
 

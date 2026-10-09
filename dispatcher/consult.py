@@ -339,6 +339,10 @@ class Consults:
                     t1 = time.monotonic()
                     r = await client.post(up + "/v1/chat/completions", json=body, timeout=None)
                     tel["calls"] += 1; tel["model_s"] = round(tel["model_s"] + time.monotonic() - t1, 1)
+                    if r.status_code == 502 and not r.text.strip():
+                        # 09.10: человеку «upstream 502: » ничего не говорило (08.10, №2). Пустая 502 от llama-swap = процесс модели умер
+                        raise RuntimeError("монстр оборвался посреди ответа: процесс модели завершился (нехватка памяти, ручная выгрузка "
+                                           "или сбой; llama-swap 502). Повторить — «Сейчас»")
                     if r.status_code >= 400:
                         raise RuntimeError(f"upstream {r.status_code}: {r.text[:200]}")
                     rj = r.json()
