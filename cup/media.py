@@ -15,16 +15,21 @@ MODELS = "/mnt/models"
 INPUT = f"{ENGINE}/input"
 # вид -> название, время, нужна ли входная картинка, файл модели (вид показывается, только если модель на месте)
 ALL_KINDS = {
-    "image": {"name": "Картинка 1024×1024 (SDXL Illustrious)", "eta": "~2 мин", "need": "image/sdxl/Illustrious-XL-v2.0.safetensors"},
-    "pony": {"name": "Картинка 1024×1024 (Pony V6 XL)", "eta": "~2 мин", "need": "image/sdxl/ponyDiffusionV6XL.safetensors"},
+    # 09.10 (Алексей): tags — рядом с названием в списке: стиль, цензура, фон. Только известное; «не проверяли» — так и пишем
+    "image": {"name": "Картинка 1024×1024 (SDXL Illustrious)", "eta": "~2 мин", "need": "image/sdxl/Illustrious-XL-v2.0.safetensors",
+              "tags": "аниме/иллюстрация · без цензуры (обучена на Danbooru) · фон обычный"},
+    "pony": {"name": "Картинка 1024×1024 (Pony V6 XL)", "eta": "~2 мин", "need": "image/sdxl/ponyDiffusionV6XL.safetensors",
+             "tags": "аниме/мульт, животные · БЕЗ ЦЕНЗУРЫ (проверено) · «Negative:» в тексте не понимает · фон обычный"},
     # энкодер Qwen3-VL из GGUF загрузчик GGUF раскладывает неверно (12288 вместо 4096) — официальный safetensors (Comfy-Org), 8.7 ГБ
     "qwen": {"name": "Картинка Qwen-Image 2.1 (точный текст на картинке)", "eta": "", "need": "image/qwen-image/qwen3vl_8b_int8_convrot.safetensors",
-             "min_size": 9_300_000_000},
+             "min_size": 9_300_000_000, "tags": "реализм, надписи · цензура: не проверяли · фон обычный"},
     # 01.10: LayerDiffuse на нашей связке не даёт альфу (декодер прозрачности отдаёт 1 везде) — прозрачный фон = SDXL + BiRefNet
-    "transparent": {"name": "Картинка с прозрачным фоном (SDXL + вырезание фона BiRefNet)", "eta": "~3 мин", "need": "image/birefnet/model.safetensors"},
-    "video": {"name": "Видео 2 с, 832×480 по тексту (Wan 2.1 1.3B)", "eta": "~25 мин", "need": "video/wan/wan2.1_t2v_1.3B_fp16.safetensors"},
+    "transparent": {"name": "Картинка с прозрачным фоном (SDXL + вырезание фона BiRefNet)", "eta": "~3 мин", "need": "image/birefnet/model.safetensors",
+                    "tags": "ПРОЗРАЧНЫЙ ФОН ✓ (вырезка после генерации) · Illustrious — без цензуры"},
+    "video": {"name": "Видео 2 с, 832×480 по тексту (Wan 2.1 1.3B)", "eta": "~25 мин", "need": "video/wan/wan2.1_t2v_1.3B_fp16.safetensors",
+              "tags": "видео · цензура: не проверяли"},
     "vace": {"name": "Видео 2 с из картинки (Wan VACE 1.3B: картинка — первый кадр)", "eta": "~25 мин", "image": True,
-             "need": "video/wan/wan2.1_vace_1.3B_fp16.safetensors"},
+             "need": "video/wan/wan2.1_vace_1.3B_fp16.safetensors", "tags": "видео из картинки · цензура: не проверяли"},
 }
 TRANSPARENT = "Conv"        # вариант LayerDiffuse (стенд 01.10: Attention с Illustrious прозрачности не дал)
 QWEN_SIDE, QWEN_STEPS = 768, 16   # Qwen-Image 2.1 GGUF Q6 на TITAN X — как на стенде

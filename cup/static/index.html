@@ -1037,10 +1037,10 @@ async function media(){
   const m = await j("/api/media"); if(!m) return; M = m;
   const keep = $("m-kind").value || store.get("m-kind");       // виды — по моделям на диске (докачается Pony — появится)
   const sig = Object.keys(m.kinds).join(",");
-  if($("m-kind").dataset.sig !== sig){ $("m-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("");
+  if($("m-kind").dataset.sig !== sig){ $("m-kind").innerHTML = Object.entries(m.kinds).map(([k, v]) => `<option value="${k}">${esc(v.name)}${v.tags ? " — " + esc(v.tags) : ""}</option>`).join("");
     $("m-kind").dataset.sig = sig; if(keep && m.kinds[keep]) $("m-kind").value = keep; }
   const k = m.kinds[$("m-kind").value] || {};
-  $("m-eta").textContent = k.eta || "";
+  $("m-eta").textContent = [k.eta, k.tags].filter(Boolean).join(" · ");     // 09.10: стиль, цензура, прозрачный фон
   $("m-imgrow").hidden = !k.image;
   $("m-state").className = "pill " + (m.running ? "p-ok" : ""); $("m-state").textContent = m.running ? "ComfyUI работает · языковые модели выключены" : "выключено";
   $("m-toggle").textContent = m.running ? "Выключить (вернуть языковые модели)" : "Запустить ComfyUI";

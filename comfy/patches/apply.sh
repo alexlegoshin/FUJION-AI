@@ -52,3 +52,28 @@ PY
 else
   echo "  layerdiffuse: уже пропатчено"
 fi
+# 3) (09.10) LayerDiffuse «SDXL, Attention Injection» подаёт веса старым форматом ("lora", [up, down, …]) — ComfyUI 0.38 его не знает
+#    («patch type not recognized lora …attn1.to_q.weight» на каждый слой) и МОЛЧА выбрасывает: кадр с LayerDiffuse совпадал с кадром
+#    без неё (0.13 %), альфы не было. Оборачиваем в comfy.weight_adapter.LoRAAdapter((up, down, alpha, mid, dora, reshape)).
+if ! grep -q 'FUJION: lora -> LoRAAdapter' $F; then
+  python3 - $F <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = """            elif len(v) == 2 and v[0] == "diff":
+                return ("diff", [v[1][0], {"pad_weight": True}])
+            else:
+                return v"""
+new = """            elif len(v) == 2 and v[0] == "diff":
+                return ("diff", [v[1][0], {"pad_weight": True}])
+            elif len(v) == 2 and v[0] == "lora":
+                import comfy.weight_adapter   # FUJION: lora -> LoRAAdapter (ComfyUI 0.38 не знает старый формат)
+                return comfy.weight_adapter.LoRAAdapter(set(), tuple(v[1][:6]))
+            else:
+                return v"""
+assert old in s, "шаблон не найден — нода обновилась, проверить вручную"
+open(p, "w").write(s.replace(old, new))
+PY
+  echo "  layerdiffuse: заплатка lora -> LoRAAdapter"
+else
+  echo "  layerdiffuse: lora уже пропатчено"
+fi
