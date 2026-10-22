@@ -33,7 +33,11 @@ class PolicyPaths(unittest.TestCase):
         for c in ["C:\\anaconda3\\envs\\tutorscope\\python.exe -m pip install -r requirements.txt",
                   "C:\\anaconda3\\Scripts\\conda.exe create -y -n tutorscope --override-channels -c https://repo.anaconda.com/pkgs/main python=3.12",
                   "conda install -n tutorscope -y fastapi", "conda run -n tutorscope pip install fastapi",
-                  "E:\\Documents\\Agents\\proj\\.venv\\Scripts\\pip.exe install x", "npm install", "npm install express"]:
+                  "E:\\Documents\\Agents\\proj\\.venv\\Scripts\\pip.exe install x", "npm install", "npm install express",
+                  # 22.10: окружение в папке проекта
+                  "C:\\anaconda3\\Scripts\\conda.exe create -y -p E:\\Documents\\Agents\\proj\\.conda --override-channels -c https://repo.anaconda.com/pkgs/main python=3.12",
+                  "C:\\anaconda3\\Scripts\\conda.exe install -y -p E:\\Documents\\Agents\\proj\\.conda numpy",
+                  "E:\\Documents\\Agents\\proj\\.conda\\python.exe -m pip install --no-index --find-links .wheels x"]:
             self.assertEqual(self.r(c), "allow", c)
 
     def test_agreements_ask(self):

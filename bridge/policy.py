@@ -91,7 +91,8 @@ def _shared_env_install(c):
         if not m or (m.group(1) or "").lower() == "base":
             return "conda: установка в base"
     if re.search(r"\bpip3?(?:\.exe)?\s+install\b|-m\s+pip\s+install\b", c, I):
-        if not re.search(r"[\\/]envs[\\/]|[\\/]\.?venv[\\/]|\bconda(?:\.exe|\.bat)?\s+run\s+(?:-n|--name|-p|--prefix)\s+(?!base\b)", c, I):
+        # 22.10: окружение проекта теперь в папке проекта — <проект>\.conda\python.exe (не C:\anaconda3\envs)
+        if not re.search(r"[\\/]envs[\\/]|[\\/]\.?venv[\\/]|[\\/]\.conda[\\/]|\bconda(?:\.exe|\.bat)?\s+run\s+(?:-n|--name|-p|--prefix)\s+(?!base\b)", c, I):
             return "pip: установка в общий Python (не в окружение проекта)"
     if re.search(r"\bnpm(?:\.cmd)?\s+(?:install|i|uninstall|update)\b.*\s(?:-g|--global)\b", c, I):
         return "npm: глобальная установка"
