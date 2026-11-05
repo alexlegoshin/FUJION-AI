@@ -64,11 +64,22 @@ function Save-Incident([string]$kind, [string]$why) {
     if (Test-Path -LiteralPath $LogPath) { Copy-Item -LiteralPath $LogPath "$d\guard.log" }
     Get-ChildItem -LiteralPath $ArchiveDir -Filter 'guard_*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | Copy-Item -Destination $d
     try { (Invoke-WebRequest -Uri $LhmUrl -UseBasicParsing -TimeoutSec 3).Content | Set-Content -LiteralPath "$d\lhm_data.json" -Encoding UTF8 } catch {}
-    try { & nvidia-smi.exe -q -d TEMPERATURE,POWER,CLOCK,PERFORMANCE 2>&1 | Set-Content -LiteralPath "$d\nvidia-smi.txt" -Encoding UTF8 } catch {}
+    try { $q = Invoke-Timed 'nvidia-smi.exe' '-q -d TEMPERATURE,POWER,CLOCK,PERFORMANCE' 8000; Set-Content -LiteralPath "$d\nvidia-smi.txt" -Value $(if ($null -ne $q) { $q } else { 'nvidia-smi не ответил за 8 с' }) -Encoding UTF8 } catch {}
     Write-Log "  архив сбоя: $d"
   } catch { Write-Log "  архив сбоя не записан: $($_.Exception.Message)" }
 }
 function Send-Msg([string]$m) { if ($Sim) { Write-Log "  (msg) $m"; return }; try { & msg.exe * /time:120 $m } catch {} }
+# запуск программы с таймаутом: вернуть stdout или $null (зависла — убита). Сторож не должен слепнуть из-за зависшего nvidia-smi.
+function Invoke-Timed([string]$exe, [string]$cmdArgs, [int]$ms = 4000) {
+  try {
+    $psi = New-Object Diagnostics.ProcessStartInfo $exe, $cmdArgs
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit($ms)) { try { $p.Kill() } catch {}; return $null }
+    return $o.Result
+  } catch { return $null }
+}
 function Parse-Num([string]$s) { $v = 0.0; if ([double]::TryParse(($s -replace '"',''), [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { return $v } ; return $null }
 # правдоподобность: всё вне диапазона — сбой датчика, не повод выключать
 function Is-Temp($v) { return ($v -ne $null -and $v -gt 5 -and $v -lt 130) }
@@ -130,7 +141,9 @@ function Get-LhmSample() {
   }
 }
 function Get-NvGpu() {
-  try { return @(& nvidia-smi.exe --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>$null | ForEach-Object { Parse-Num $_ } | Where-Object { Is-Temp $_ }) } catch { return @() }
+  $o = Invoke-Timed 'nvidia-smi.exe' '--query-gpu=temperature.gpu --format=csv,noheader,nounits' 4000
+  if ($null -eq $o) { return @() }
+  try { return @($o -split "`r?`n" | Where-Object { $_ } | ForEach-Object { Parse-Num $_ } | Where-Object { Is-Temp $_ }) } catch { return @() }
 }
 
 $cnt = @{}; $state = @{ Stage1At = $null; Off = $false; Stale = $false }
@@ -193,22 +206,24 @@ Write-Log ("старт guard{0}, пороги: сокет {1}/{2}, Tctl {3}/{4},
 $tick = 0
 $script:lastBeat = Get-Date '2000-01-01'
 if ($Source -eq 'lhm') { Write-Log "источник: LibreHardwareMonitor $LhmUrl (K12=$K12)" }
-$started = Get-Date; $lastBeat = Get-Date '2000-01-01'; $lastOk = Get-Date; $miss = 0
+$started = Get-Date; $lastBeat = Get-Date '2000-01-01'; $lastOk = Get-Date; $miss = 0; $firstFail = $null; $lastLoop = Get-Date
 while ($true) {
   $tick++
+  $gap = ((Get-Date) - $lastLoop).TotalSeconds; $lastLoop = Get-Date
+  if ($gap -gt 20) { Write-Log ('простой цикла сторожа {0:N0} с (система под нагрузкой?) — датчики эти секунды не опрашивались' -f $gap) }   # честная запись вместо ложного «LHM молчит»
   if ($Source -eq 'lhm') {
     $nv = if ($tick % 3 -eq 0) { Get-NvGpu } else { @() }
     $s = $null; try { $s = Get-LhmSample } catch {}
     if ($s -and ($s.Socket.Count -or $s.V12.Count)) {
-      $lastOk = Get-Date
+      $lastOk = Get-Date; $firstFail = $null
       if ($state.Stale) { Write-Log 'LHM отвечает'; $state.Stale = $false }
       Evaluate $s $nv
       if (((Get-Date) - $lastBeat).TotalSeconds -ge $HeartbeatSec) { $lastBeat = Get-Date; Step-LogRotate; Write-Log ('пульс: сокет {0} °C, +12V {1} В, GPU {2} °C{3}' -f ($s.Socket -join '/'), ($s.V12 -join '/'), $s.GpuTxt, $(if ($miss) { ", пропусков LHM $miss" })); $miss = 0 }
     } else {
       # первые 5 минут после старта (загрузка ПК, LHM ещё не поднялся при входе) — не пугать сообщением
       $grace = ((Get-Date) - $started).TotalSeconds -lt 300
-      $miss++
-      if (-not $state.Stale -and -not $grace -and ((Get-Date) - $lastOk).TotalSeconds -ge $T.StaleSec) { $state.Stale = $true; Write-Log 'НЕТ ДАННЫХ LHM — сокет/+12V не под наблюдением, видеокарты — через nvidia-smi'; Save-Incident 'sensors' 'LHM не отвечает'; Send-Msg 'FUJION guard: LibreHardwareMonitor не отвечает — сокет и +12V без контроля.' }
+      $miss++; if (-not $firstFail) { $firstFail = Get-Date }
+      if (-not $state.Stale -and -not $grace -and ((Get-Date) - $firstFail).TotalSeconds -ge $T.StaleSec) { $state.Stale = $true; Write-Log 'НЕТ ДАННЫХ LHM — сокет/+12V не под наблюдением, видеокарты — через nvidia-smi'; Save-Incident 'sensors' 'LHM не отвечает'; Send-Msg 'FUJION guard: LibreHardwareMonitor не отвечает — сокет и +12V без контроля.' }
       if ($nv.Count) { Evaluate @{ Socket=@(); Tctl=@(); Gpu=@(); V12=@() } $nv }
     }
     [Threading.Thread]::Sleep($IntervalMs); continue
