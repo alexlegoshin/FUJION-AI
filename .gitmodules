@@ -1,0 +1,6 @@
+[submodule "agents/claude-code"]
+	path = agents/claude-code
+	url = https://github.com/alexlegoshin/claude-code-fork.git
+[submodule "skills/common"]
+	path = skills/common
+	url = https://github.com/alexlegoshin/skills-fork.git
