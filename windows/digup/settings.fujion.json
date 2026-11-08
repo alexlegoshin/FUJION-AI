@@ -1,0 +1,36 @@
+{
+    "folders":  [
+                    "F:\\Documents",
+                    "F:\\Pictures",
+                    "F:\\Videos",
+                    "F:\\Music",
+                    "F:\\Desktop",
+                    "G:\\Downloads"
+                ],
+    "skipped":  [
+
+                ],
+    "skipTypes":  [
+
+                  ],
+    "hotkey":  "",
+    "setUp":  true,
+    "centerPanel":  false,
+    "indexHoursOn":  false,
+    "indexHours":  {
+                       "start":  60,
+                       "end":  420
+                   },
+    "codeFolders":  [
+                        "F:\\Documents\\Programming"
+                    ],
+    "codeSkipped":  [
+                        "F:\\Documents\\Programming\\FUJION-AI\\agents",
+                        "F:\\Documents\\Programming\\fujion-ai-staging"
+                    ],
+    "codeEditor":  "",
+    "deleteCodeIndex":  false,
+    "trayClick":  "panel",
+    "updateChecksOff":  true,
+    "processorOnly":  false
+}
