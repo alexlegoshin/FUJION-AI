@@ -6,8 +6,11 @@
 её обходят — защищает от обычного `rm -rf` в командах агента."""
 import os, shutil, sys, time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config"))
+import paths  # noqa: E402  folder layout — config/paths.env
+
 PROJECT = os.environ.get("FUJION_PROJECT", "")
-ROOTS = [r for r in [PROJECT, "/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"] if r]
+ROOTS = [r for r in [PROJECT] + paths.RW_ROOTS if r]
 REAL = ["/tmp/", os.path.expanduser("~/.local/share/"), os.path.expanduser("~/.cache/"), os.path.expanduser("~/.local/state/"),
         os.path.expanduser("~/.kimi-code/"), os.path.expanduser("~/.hermes/"), os.path.expanduser("~/.claude/"), os.path.expanduser("~/.prime/"),
         os.path.expanduser("~/workspaces/agent-cfg/")]

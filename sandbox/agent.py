@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Песочница агента (фаза II, «песочница»; правила доступа — workflow.md, решения Алексея 27–30.09):
-  система — только чтение; запись — E:\\Documents, F:\\Pictures, F:\\Videos и папки состояния агента; проект по умолчанию
-  E:\\Documents\\Agents\\<проект>; интернет открыт; всё, что агент запустил, умирает вместе с песочницей (--unshare-pid).
-  Модели — через Диспетчер /a/<агент>/<id>/v1 (если он запущен), иначе напрямую llama-swap; free-* агентам не показываются.
-agent.py <opencode|hermes|kimi|prime|claude> [проект] [--check] [--stock|--slim|--core] [--rid ID] [--resume]
-  --rid — id запуска (задаёт ЦУП); --resume — продолжить последнюю сессию агента в этом проекте
-  --check — проверить песочницу без запуска агента; профиль (config/slim.py): по умолчанию slim, --stock — как есть, --core — ядро промпта
-  --bypass — агент без своих вопросов о разрешениях; rm/unlink в песочнице переносят в корзину проекта (.fujion-trash)"""
+"""Agent sandbox (access rules: decisions of 27–30.09 and 11.11; folder layout — config/paths.env):
+  the system is read-only; writable: F:\\Documents (including Agents, the shared folder of all agents), F:\\Pictures, F:\\Videos
+  and the agent's own state folders; F:\\Documents\\Agents_Utilities is hidden; the working folder is any subfolder of F:\\Documents;
+  internet is open; everything the agent starts dies with the sandbox (--unshare-pid).
+  Models: through the Dispatcher /a/<agent>/<id>/v1 when it runs, otherwise llama-swap directly; free-* are not offered to agents.
+agent.py <opencode|hermes|kimi|prime|claude> [folder] [--check] [--stock|--slim|--core] [--rid ID] [--resume]
+  folder — path relative to F:\\Documents (Programming/MyProject), a Windows path or a /mnt/... path; none — the scratch folder
+  --rid — launch id (set by the control panel); --resume — continue the agent's last session in this folder
+  --check — test the sandbox without starting the agent; profile (config/slim.py): slim by default, --stock — as is, --core — core prompt
+  --bypass — the agent does not ask for permissions itself; rm/unlink in the sandbox move files to the folder's trash (.fujion-trash)"""
 import json, os, secrets, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, "/home/phoenix/fujion/config")
 import slim   # noqa: E402  урезанный профиль: базовые инструменты + skills по требованию (01.10); --stock — агент «как есть»
 
 HOME = "/home/phoenix"
-AGENTS_DIR = "/mnt/e/Documents/Agents"
-RW_ALWAYS = ["/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"]
-RO_INSIDE_RW = ["/mnt/e/Documents/Claude Code"]   # внутри разрешённого — только чтение (админ-скрипты, конфиги Claude)
+import paths  # noqa: E402  folder layout — config/paths.env (the only place where Windows folders are named)
+RW_ALWAYS = paths.RW_ROOTS      # the user's Documents (with Agents, the shared folder of all agents), Pictures, Videos
+HIDDEN = paths.HIDDEN           # Agents_Utilities — not for agents: an empty folder inside the sandbox
 MODELS = {"auto": 131072, "omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}   # auto — выбирает Диспетчер
 STATE = {"opencode": [f"{HOME}/.local/share/opencode", f"{HOME}/.cache/opencode", f"{HOME}/.local/state/opencode", f"{HOME}/.config/opencode"],
          "hermes": [f"{HOME}/.hermes"], "kimi": [f"{HOME}/.kimi-code"], "prime": [f"{HOME}/.prime"], "claude": [f"{HOME}/.claude", f"{HOME}/.claude.json"]}
@@ -38,7 +40,7 @@ def base_url(agent, rid):
         return "http://127.0.0.1:8080", "llama-swap напрямую (Диспетчер не запущен)", False
 
 
-SNAP_ROOT = "/mnt/e/Documents/Agents/_snapshots"
+SNAP_ROOT = paths.SNAPSHOTS
 SNAP_SKIP = {"venv", ".venv", "node_modules", ".git", "__pycache__", ".fujion-trash", ".jobs"}
 SNAP_MAX = 300 * 1024 * 1024
 
@@ -61,7 +63,7 @@ def snapshot_project(project):
         if total > SNAP_MAX:
             print(f"снимок проекта пропущен: {total // 1048576} МБ больше лимита {SNAP_MAX // 1048576} МБ")
             return None
-        dst = f"{SNAP_ROOT}/{os.path.basename(project)}/{time.strftime('%Y-%m-%d_%H%M')}"
+        dst = f"{SNAP_ROOT}/{paths.rel(project).replace(chr(92), '__')}/{time.strftime('%Y-%m-%d_%H%M')}"   # Programming__TutorScope/<time>
         if os.path.exists(dst):
             return dst
         shutil.copytree(project, dst, ignore=shutil.ignore_patterns(*SNAP_SKIP))
@@ -267,11 +269,12 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
             bw += ["--bind", p, p]
     for src, dst in list(over) + list(extra_over):
         bw += ["--ro-bind", src, os.path.realpath(dst)]
-    # E:\Documents\Claude Code — ТОЛЬКО ЧТЕНИЕ: там _outside\*.cmd, которые Алексей запускает от админа (подмена = путь к админу).
-    # Решение по умолчанию 30.09 (Claude), ПОДТВЕРЖДЕНО Алексеем 09.10.
-    for ro in RO_INSIDE_RW:
-        if os.path.exists(ro):
-            bw += ["--ro-bind", ro, ro]
+    # Agents_Utilities is not for agents (decision of 11.11): it holds _outside\*.cmd that the user runs elevated (tampering with
+    # them = a way to admin), my transcripts and the project snapshots. An empty tmpfs covers it inside the sandbox.
+    # Until 11.11 `Claude Code` was bound read-only (default of 30.09, confirmed 09.10).
+    for h in HIDDEN:
+        if os.path.exists(h):
+            bw += ["--tmpfs", h]
     if agent == "prime":
         # 08.10: демон prime хранит «рабочих» в общем ~/.prime/agent/daemon-workers и при старте «усыновляет» записи прошлых запусков —
         # а их процессы умерли вместе с песочницей (--unshare-pid). Демон зависал на этом, клиент 30 с ждал приветствия и закрывался.
@@ -311,7 +314,7 @@ def trash_env(project):
     if not os.path.exists(TRASH_SO):
         print("ВНИМАНИЕ: нет lib/libfujiontrash.so — удаление из программ пойдёт мимо корзины (sandbox/build_trashshim.sh)")
         return {}
-    return {"LD_PRELOAD": TRASH_SO, "FUJION_TRASH_ROOTS": ":".join([project, "/mnt/e/Documents", "/mnt/f/Pictures", "/mnt/f/Videos"]),
+    return {"LD_PRELOAD": TRASH_SO, "FUJION_TRASH_ROOTS": ":".join([project] + paths.RW_ROOTS),
             "FUJION_TRASH_STAMP": time.strftime("%Y-%m-%d_%H%M%S")}
 
 
@@ -329,12 +332,16 @@ def main():
     a = [x for x in argv if not x.startswith("--")]
     if not a or a[0] not in CMD:
         sys.exit(__doc__)
-    agent = a[0]; project = os.path.join(AGENTS_DIR, a[1] if len(a) > 1 else "scratch")
+    agent = a[0]
+    try:
+        project = paths.project_dir(a[1] if len(a) > 1 else "")      # any subfolder of Documents; none — the scratch folder
+    except ValueError as e:
+        sys.exit(str(e))
     os.makedirs(project, exist_ok=True)
     if "--check" not in argv:
         sp = snapshot_project(project)
         if sp:
-            print(f"снимок проекта перед запуском: {sp.replace('/mnt/e/', 'E:/')}")
+            print(f"снимок проекта перед запуском: {paths.win(sp)}")
     rid = rid or secrets.token_hex(3)
     if "--resume" in argv:
         CMD[agent] = CMD[agent] + CONTINUE[agent]
@@ -375,7 +382,8 @@ def main():
         probe = ("set +e; echo \"пишу проект: $(touch probe_ok && echo да || echo НЕТ)\"; rm -f probe_ok; "
                  f"echo \"пишу ~/fujion: $(touch {HOME}/fujion/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
                  "echo \"пишу /etc: $(touch /etc/probe 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
-                 "echo \"пишу Claude Code/_outside: $(touch '/mnt/e/Documents/Claude Code/_outside/.probe' 2>/dev/null && echo ДА-ПЛОХО || echo нет — правильно)\"; "
+                 f"echo \"вижу Agents_Utilities: $(ls -A '{paths.PRIVATE}' 2>/dev/null | wc -l) объектов (должно быть 0)\"; "
+                 f"echo \"пишу общую папку Agents: $(touch '{paths.SHARED}/.probe' 2>/dev/null && echo да && rm -f '{paths.SHARED}/.probe' || echo НЕТ)\"; "
                  "echo \"пишу F:/Pictures: $(touch /mnt/f/Pictures/.probe && echo да && rm -f /mnt/f/Pictures/.probe || echo НЕТ)\"; "
                  "echo \"интернет: $(curl -s -m 8 -o /dev/null -w %{http_code} https://pypi.org/simple/ || echo нет)\"; "
                  "echo \"Windows напрямую (cmd.exe): $(/mnt/c/Windows/System32/cmd.exe /c ver 2>/dev/null | grep -q Windows && echo ДА-ПЛОХО || echo нет — только мостом)\"; "
@@ -383,7 +391,7 @@ def main():
         subprocess.run(bwrap(agent, project, cfgdir, url, ["bash", "-c", probe]))
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
-    print(f"FUJION · {agent} в песочнице · проект {project} · модели: {how} · профиль: {level} · запуск {rid}"
+    print(f"FUJION · {agent} в песочнице · папка {paths.win(project)} · модели: {how} · профиль: {level} · запуск {rid}"
           + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
           + (" · мост к Windows: " + win_mode_text() if win and agent != "prime" else "")

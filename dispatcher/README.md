@@ -1,6 +1,6 @@
 # Диспетчер ЦУП FUJION
 
-ТЗ — `docs/dispatcher-spec.md` (источник: `E:\Documents\Claude Code\ТЗ_Диспетчер.md`). Порядок этапов: B1 → B2 → B4 → B5 → B6 → B3.
+ТЗ — `docs/dispatcher-spec.md` (источник: `F:\Documents\Agents_Utilities\Claude Code\ТЗ_Диспетчер.md`). Порядок этапов: B1 → B2 → B4 → B5 → B6 → B3.
 
 ## B1 (30.09.2026) — сделано
 

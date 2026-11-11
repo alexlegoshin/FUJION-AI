@@ -13,8 +13,10 @@ sys.path.insert(0, "/home/phoenix/fujion/config")
 import slim  # noqa: E402
 
 LEVELS = ("core", "slim", "full")
-CWD_PATTERNS = [r"Working directory: ?`?([^\s`<]+)", r"Current working directory: ?`?([^\s`<]+)",
-                r"current working directory is `([^`]+)`", r"Primary working directory: ?([^\s<]+)", r"<cwd>([^<]+)</cwd>"]
+# 12.11: the path runs to the end of the line — a working folder may contain spaces ("Agent Tests", "My Games"); the old patterns stopped
+# at the first space, the core prompt then named a folder that does not exist and the agent wrote its files there
+CWD_PATTERNS = [r"Working directory: ?`?([^\n`<]+)", r"Current working directory: ?`?([^\n`<]+)",
+                r"current working directory is `([^`]+)`", r"Primary working directory: ?([^\n<]+)", r"<cwd>([^<]+)</cwd>"]
 _CORE, _RULE = {}, {}
 
 

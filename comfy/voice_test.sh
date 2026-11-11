@@ -1,7 +1,7 @@
 #!/bin/bash
 # N5 голос: Piper (4 русских голоса) озвучивает фразу -> whisper.cpp (large-v3-turbo q8, CUDA) распознаёт -> доля ошибок в словах (WER).
 . /etc/profile.d/cuda.sh; export CUDA_VISIBLE_DEVICES=0
-O=/mnt/e/Documents/Agents/_tests/voice; mkdir -p $O
+O=/mnt/f/Documents/_tests/voice; mkdir -p $O
 P=~/engines/piper/.venv/bin/python; W=~/engines/whisper.cpp/build/bin/whisper-cli; M=/mnt/models/audio
 TEXT="Проверка связи. Локальный стек ФУДЖИОН работает на старом компьютере, и это очень радует."
 echo "фраза: $TEXT"

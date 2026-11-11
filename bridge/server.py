@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import sys; sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "config"))
+import paths  # noqa: E402  folder layout — config/paths.env
 import policy  # noqa: E402  (bypass: разбор команды allow / ask / deny)
 DB = os.environ.get("BRIDGE_DB", os.path.join(HERE, "bridge.db"))
 # режимы Диспетчера (ЦУП → Управление), читаются на каждый запрос, перезапуск моста не нужен (07.10, решение Алексея):
@@ -102,7 +104,7 @@ def cwd_error(cwd):
     if not cwd:
         return None
     if not os.path.isabs(cwd):
-        return f"cwd должен быть абсолютным (/mnt/e/... или E:\\...), получено: {cwd}"
+        return f"cwd должен быть абсолютным (/mnt/f/... или F:\\...), получено: {cwd}"
     if not os.path.isdir(cwd):
         return f"папки нет: {cwd} (WSL-вид пути; диски — /mnt/c, /mnt/e, /mnt/f)"
     return None
@@ -304,7 +306,7 @@ def start_job(jid, command, cwd, shell="cmd"):
         busy = port_busy(command)
         if busy:
             return 1, busy
-    logdir = os.path.join(cwd or "/mnt/e/Documents/Agents/scratch", ".jobs")
+    logdir = os.path.join(cwd or paths.SCRATCH, ".jobs")
     os.makedirs(logdir, exist_ok=True)
     log = os.path.join(logdir, f"{jid}.log")
     if FAKE:

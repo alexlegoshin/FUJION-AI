@@ -122,6 +122,9 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 /* поля форм: подпись одной строкой над полем, все поля и кнопка — по нижней линии (01.10 вечер: поля «плавали») */
 .launch{display:grid;grid-template-columns:minmax(120px,.8fr) minmax(160px,1.6fr) auto;gap:10px;align-items:end}
 .launch details{grid-column:1/-1}
+.launch .tree{grid-column:1/-1;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--bg2)}
+.tree .crumbs{font-family:var(--mono);font-size:.8rem} .tree .crumbs a{color:var(--accent);text-decoration:none}
+.tree .dirs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;max-height:220px;overflow:auto} .tree .dirs button{font-size:.8rem;padding:4px 10px}
 .launch .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px;align-items:end}
 details.more>summary{cursor:pointer;color:var(--muted);font-size:.82rem;list-style:none;padding:2px 0} details.more>summary::-webkit-details-marker{display:none}
 details.more>summary::before{content:"▸ ";color:var(--faint)} details.more[open]>summary::before{content:"▾ "}
@@ -239,7 +242,7 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
           <div class="row">
             <select id="c-mdl" title="Модель: авто — лестница Диспетчера, остальные — напрямую"><option value="auto">авто (лестница)</option></select>
             <label class="chk" title="Модель рассуждает перед ответом (дольше)"><input type="checkbox" id="c-think"> думает</label>
-            <label class="chk" title="Модель видит папку E:\Documents\Agents\Offline: список, чтение, поиск (только чтение)"><input type="checkbox" id="c-files" checked> файлы Offline</label>
+            <label class="chk" title="Модель видит папку F:\Documents\Agents_Utilities\Offline: список, чтение, поиск (только чтение)"><input type="checkbox" id="c-files" checked> файлы Offline</label>
             <span class="grow"></span>
             <button class="ghost" id="c-mic" title="Голосовой ввод: нажми — говори — нажми ещё раз">Голос</button>
             <select id="c-tts" title="Озвучка ответов"><option value="off">озвучка: выкл</option><option value="after">озвучка: после ответа</option><option value="live">озвучка: по ходу</option></select>
@@ -259,8 +262,10 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
         <h2>Запустить агента</h2>
         <div class="card launch">
           <label class="field"><span>агент</span><select id="a-agent"><option>claude</option><option>opencode</option><option>hermes</option><option>kimi</option><option>prime</option></select></label>
-          <label class="field" title="папка в E:\Documents\Agents (нет — создастся)"><span>проект</span><input id="a-proj" placeholder="папка в E:\Documents\Agents"></label>
+          <label class="field" title="рабочая папка агента — любая подпапка F:\Documents (нет — создастся); пусто — папка для проб"><span>папка</span>
+            <div class="row" style="flex-wrap:nowrap;gap:6px"><input id="a-proj" class="grow" placeholder="Programming\MyProject"><button id="a-pick" type="button" title="выбрать в дереве F:\Documents">Выбрать…</button></div></label>
           <button id="a-start">Запустить в окне терминала</button>
+          <div id="a-tree" class="tree" hidden></div>
           <details class="more" id="a-more"><summary>Параметры запуска: форма агента, модель, «первый шаг генералистом»</summary>
             <div class="opts"><label class="field"><span>форма агента</span><select id="a-prof">
             <option value="auto">нет — лестница</option><option value="core">core</option>
@@ -645,7 +650,7 @@ async function send(){
   if(!myC.titled && myC.msgs.filter(m => m.role === "user").length === 1){ myC.titled = true; const cid = myC.id;
     post(`/api/chats/${cid}/autotitle`, {model}).then(r => { if(r && r.ok && !r.skipped) chatsList(); }); }
 }
-// ---- файлы: перетащил в чат -> папка Offline (E:\Documents\Agents\Offline), модель читает их оттуда
+// ---- файлы: перетащил в чат -> папка Offline (F:\Documents\Agents_Utilities\Offline), модель читает их оттуда
 const chatBox = document.querySelector("#v-chat .chat");
 ["dragenter", "dragover"].forEach(t => chatBox.addEventListener(t, e => { if([...(e.dataTransfer.types || [])].includes("Files")){ e.preventDefault(); $("c-drop").classList.add("drag"); } }));
 ["dragleave", "drop"].forEach(t => chatBox.addEventListener(t, e => { if(t === "drop" || !chatBox.contains(e.relatedTarget)) $("c-drop").classList.remove("drag"); }));
@@ -738,8 +743,38 @@ function launchPin(){        // модель и/или форма на фикс�
   return p;
 }
 $("a-start").onclick = async () => {
-  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim() || "scratch", profile: $("a-prof").value, pin: launchPin()});
-  toast(r && r.ok ? `${r.agent} запускается в окне терминала (проект ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
+  const r = await post("/api/agent/start", {agent: $("a-agent").value, project: $("a-proj").value.trim(), profile: $("a-prof").value, pin: launchPin()});
+  toast(r && r.ok ? `${r.agent} запускается в окне терминала (папка ${r.project})` : (r && r.error) || "не вышло"); setTimeout(launches, 1500);
+};
+/* working-folder picker (11.11): any subfolder of F:\Documents or a new one; the value is a path relative to Documents */
+let treePath = "";
+async function tree(path){
+  const d = await j("/api/fs/dirs?path=" + encodeURIComponent(path || ""));
+  if(!d || d.error){ if(path) return tree(""); toast((d && d.error) || "папки не прочитать"); return; }
+  treePath = d.path;
+  const parts = d.path ? d.path.split("/") : [];
+  const crumbs = ['<a href="#" data-p="">Documents</a>'].concat(parts.map((p, i) => `<a href="#" data-p="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`)).join(" › ");
+  const back = p => p.split("/").join("\\");
+  $("a-tree").innerHTML = `<div class="row"><span class="crumbs">${crumbs}</span><span class="grow"></span>
+      <button id="t-use" ${d.path ? "" : "disabled"}>Выбрать эту папку</button><button id="t-close" class="ghost">Закрыть</button></div>
+    <div class="dirs">${d.dirs.map(n => `<button data-d="${esc(n)}">${esc(n)}</button>`).join("") || '<span class="faint">подпапок нет</span>'}</div>
+    <div class="row"><input id="t-new" class="grow" placeholder="новая папка здесь — по-английски, с большой буквы"><button id="t-mk">Создать и выбрать</button></div>
+    ${d.recent && d.recent.length ? `<div class="row" style="margin-top:8px"><span class="faint" style="font-size:.78rem">недавние:</span>${d.recent.map(p => `<button class="ghost" data-r="${esc(p)}">${esc(back(p))}</button>`).join("")}</div>` : ""}`;
+  const pick = p => { $("a-proj").value = back(p); $("a-tree").hidden = true; };
+  $("a-tree").querySelectorAll("[data-p]").forEach(a => a.onclick = e => { e.preventDefault(); tree(a.dataset.p); });
+  $("a-tree").querySelectorAll("[data-d]").forEach(b => b.onclick = () => tree((treePath ? treePath + "/" : "") + b.dataset.d));
+  $("a-tree").querySelectorAll("[data-r]").forEach(b => b.onclick = () => pick(b.dataset.r));
+  $("t-use").onclick = () => pick(treePath);
+  $("t-close").onclick = () => { $("a-tree").hidden = true; };
+  $("t-mk").onclick = async () => {
+    const r = await post("/api/fs/mkdir", {path: treePath, name: $("t-new").value.trim()});
+    if(r && r.ok) pick(r.path); else toast((r && r.error) || "не создать");
+  };
+}
+$("a-pick").onclick = e => {
+  e.preventDefault();
+  const t = $("a-tree"); t.hidden = !t.hidden;
+  if(!t.hidden) tree($("a-proj").value.trim().split("\\").join("/").split("/").slice(0, -1).join("/"));
 };
 /* ответ консультанта по сессии: в очереди / думает / ждёт доставки агенту / доставлен / не отправлен (02.10) */
 function consultPill(x){
@@ -749,7 +784,7 @@ function consultPill(x){
   if(c.status === "running") return `<span class="pill p-warn">консультант думает №${c.id}</span>`;
   if(c.status === "failed") return `<span class="pill p-bad">консультант: сбой №${c.id}</span>`;
   if(c.status !== "done") return "";
-  if(c.delivery === "pending") return `<span class="pill p-ok" title="Агент получит ответ заметкой в системный промпт со следующим сообщением человека. Копия — в E:\\Documents\\Monster">ответ №${c.id} ждёт отправки агенту</span>${rep}<button class="ghost" data-skip="${c.id}">Не отправлять</button>`;
+  if(c.delivery === "pending") return `<span class="pill p-ok" title="Агент получит ответ заметкой в системный промпт со следующим сообщением человека. Копия — в F:\\Documents\\Agents_Utilities\\Monster">ответ №${c.id} ждёт отправки агенту</span>${rep}<button class="ghost" data-skip="${c.id}">Не отправлять</button>`;
   if(c.delivery === "delivered") return `<span class="pill" title="ответ был добавлен в системный промпт хода агента">ответ №${c.id} доставлен агенту</span>${rep}`;
   if(c.delivery === "skipped") return `<span class="pill">ответ №${c.id} не отправлен</span>${rep}`;
   return `<button class="ghost" data-rep="${c.id}">Ответ консультанта №${c.id}</button>`;
@@ -757,7 +792,7 @@ function consultPill(x){
 document.addEventListener("click", async e => {
   const sk = e.target.closest("[data-skip]"); if(!sk) return;
   const r = await post("/api/d/consult/skip", {id: +sk.dataset.skip});
-  toast(r && r.ok ? "Ответ не будет отправлен агенту (остаётся в ЦУП и в E:\\Documents\\Monster)" : (r && r.error) || "не вышло"); launches();
+  toast(r && r.ok ? "Ответ не будет отправлен агенту (остаётся в ЦУП и в F:\\Documents\\Agents_Utilities\\Monster)" : (r && r.error) || "не вышло"); launches();
 });
 document.addEventListener("toggle", e => {          // «Ещё» не должно схлопываться при обновлении списка
   const d = e.target; if(d.matches && d.matches("details.more[data-rid]")){ d.open ? UI.open.add(d.dataset.rid) : UI.open.delete(d.dataset.rid); }
@@ -853,7 +888,7 @@ async function stepsDrawer(rid){
       : `<div class="faint" style="font-size:.82rem">шаг закрыт · оценка: ${s.user_score ? esc(s.user_label) : "NaN"} · твоя сложность: ${s.user_complexity ?? "NaN"}</div>`}</div>`).join("");
 }
 /* вопрос консультанту (02.10): досье по сессии готовит ЗАГРУЖЕННАЯ модель (цель, что не получается и почему, подозрения, что пробовали);
-   человек правит — это вход монстру вместе с папкой проекта и перепиской. Ответ вернётся в сессию и ляжет в E:\Documents\Monster */
+   человек правит — это вход монстру вместе с папкой проекта и перепиской. Ответ вернётся в сессию и ляжет в F:\Documents\Agents_Utilities\Monster */
 async function askDraft(rid){
   $("drawer").hidden = false; $("d-title").textContent = "Вопрос ночному консультанту";
   const ctl = new AbortController(); let skipped = false;
@@ -871,7 +906,7 @@ async function askDraft(rid){
     <label class="row" style="font-size:.86rem"><input type="checkbox" id="k-tr" ${d.has_transcript ? "checked" : "disabled"}>
       ${d.has_transcript ? "приложить переписку сессии (монстр читает её сам, инструментом)" : "переписки нет — агент ещё не обращался к моделям через Диспетчер"}</label>
     ${d.context && !d.dossier ? `<details open><summary class="muted" style="font-size:.84rem">что увидит консультант</summary><pre class="tm" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem">${esc(d.context)}</pre></details>` : ""}
-    <div class="faint" style="font-size:.8rem">Ответ вернётся этой сессии: агент получит его заметкой со следующим сообщением человека (можно отменить в карточке сессии). Копия ляжет в E:\\Documents\\Monster.</div>
+    <div class="faint" style="font-size:.8rem">Ответ вернётся этой сессии: агент получит его заметкой со следующим сообщением человека (можно отменить в карточке сессии). Копия ляжет в F:\\Documents\\Agents_Utilities\\Monster.</div>
     <div class="row"><button id="k-send">В очередь</button></div>`;
   $("k-send").onclick = async () => {
     const r = await post(`/api/agent/consult/${rid}`, {question: $("k-q").value.trim(), transcript: $("k-tr").checked, dossier: !!d.dossier});
@@ -897,7 +932,7 @@ async function transcript(rid){
 $("d-close").onclick = () => $("drawer").hidden = true;
 $("drawer").onclick = e => { if(e.target.id === "drawer") $("drawer").hidden = true; };
 /* ---------- УБОРКА (02.10) ---------- */
-const CL = {cats: [], sel: new Set(), busy: false, vhdx: "Место внутри WSL освободится сразу, а файл ext4.vhdx на диске C: уменьшится только после «сжатия» — админ-шаг E:\\Documents\\Claude Code\\_outside\\FUJION_wsl_compact.cmd (закроет WSL)."};
+const CL = {cats: [], sel: new Set(), busy: false, vhdx: "Место внутри WSL освободится сразу, а файл ext4.vhdx на диске C: уменьшится только после «сжатия» — админ-шаг F:\\Documents\\Agents_Utilities\\Claude Code\\_outside\\FUJION_wsl_compact.cmd (закроет WSL)."};
 const fmtB = b => b == null ? "" : b >= 1073741824 ? (b / 1073741824).toFixed(1) + " ГБ" : b >= 1048576 ? Math.round(b / 1048576) + " МБ" : b >= 1024 ? Math.round(b / 1024) + " КБ" : b + " Б";
 const CL_GROUPS = ["Чаты и сессии", "Агенты", "Диспетчер", "Логи и временное", "Кэши установщиков", "Медиа", "Память"];
 async function clScan(){

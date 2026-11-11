@@ -2,7 +2,7 @@
  * в bypass пусть делает что хочет»). LD_PRELOAD-перехват unlink / unlinkat / remove: ловит Python (os.remove, shutil.rmtree), Node,
  * git и любые программы на glibc — то, мимо чего шла обёртка rm (trash_rm.py). Живой случай: prime удалил файл os.remove-ом насовсем.
  *
- * Файл под корнем (FUJION_TRASH_ROOTS — проект, E:\Documents, F:\Pictures, F:\Videos; первый подходящий) переносится в
+ * Файл под корнем (FUJION_TRASH_ROOTS — проект, F:\Documents, F:\Pictures, F:\Videos; первый подходящий) переносится в
  * <корень>/.fujion-trash/<время запуска>/<путь от корня>. Мимо корзины (удаляется как обычно): режим bypass (читается на лету из
  * settings.json Диспетчера — переключение в ЦУП действует сразу), вне корней, служебное (.git, node_modules, кэши, .venv, .jobs),
  * временные имена (*.tmp, *.swp, *~, *.lock, *.pid, *.part), пустые файлы, ссылки. Внутри .fujion-trash удалять нельзя (её чистит

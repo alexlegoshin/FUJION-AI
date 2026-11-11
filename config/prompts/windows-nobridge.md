@@ -1,5 +1,4 @@
 # Windows host — NOT reachable from this session
 The user's development tools live on WINDOWS (Python in C:\anaconda3, Node.js, Git, compilers, LaTeX, Blender…), but THIS session has NO access to Windows: there are no Windows bridge tools here, and cmd.exe, powershell.exe and C:\… programs cannot be started from this Linux shell (it is a sandbox). Commands like win_cmd, job_start, cmd /C, `C:\…\python.exe` do not exist here — do not try them.
 When the user asks you to run something on Windows (a Windows command, the Windows Python, a Windows-side server, tests in Windows), say plainly in one sentence that this session cannot reach Windows, and give the exact command for the user to run there themselves. Never invent its output.
-Project files are the same on both sides: /mnt/e/Documents/... here is E:\Documents\... in Windows. Reading, searching and editing files from this shell is fine; Linux tools here are only for that, not a substitute for the Windows environment.
-Do not install packages or change the Linux (WSL) environment unless the user asks: it is shared infrastructure.
+Linux tools here are only for reading, searching and editing files, not a substitute for the Windows environment.

@@ -1761,7 +1761,7 @@ async def admin_consult_brief(request: Request):
 
 @app.post("/admin/consult/skip")
 async def admin_consult_skip(request: Request):
-    """не отправлять ответ консультанта агенту (он остаётся в ЦУП и в E:\\Documents\\Monster)"""
+    """не отправлять ответ консультанта агенту (он остаётся в ЦУП и в F:\\Documents\\Agents_Utilities\\Monster)"""
     cid = int((await request.json()).get("id") or 0)
     c = CONS.get(cid)
     if not c or c.get("delivery") != "pending":

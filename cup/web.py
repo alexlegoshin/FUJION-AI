@@ -164,9 +164,11 @@ async def disp(path: str, request: Request):
 
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dispatcher"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config"))
+import paths  # noqa: E402  folder layout — config/paths.env
 from consult import Jail  # noqa: E402  (тот же «тюремный» доступ к папке, что у консультанта: только список/чтение/поиск)
 
-OFFLINE_WIN = "/mnt/e/Documents/Agents/Offline"            # сюда кладутся файлы из чата (перетаскивание)
+OFFLINE_WIN = paths.OFFLINE            # files dropped into the chat land here
 OFFLINE_RO = "/mnt/offline" if os.path.ismount("/mnt/offline") else OFFLINE_WIN   # модели читают отсюда (только чтение)
 CHAT_TOOLS = [
     {"type": "function", "function": {"name": "list_dir", "description": "List files in the user's Offline folder (relative path).",
@@ -486,7 +488,7 @@ async def voice_stt(request: Request):
 
 @app.post("/api/offline/upload")
 async def chat_upload(request: Request, name: str):
-    """перетащенный в чат файл -> папка Offline (E:\\Documents\\Agents\\Offline); существующий не затираем — имя с номером"""
+    """перетащенный в чат файл -> папка Offline (paths.OFFLINE); существующий не затираем — имя с номером"""
     base = os.path.basename(name).strip() or "file"
     if base.startswith("."):
         base = "_" + base
@@ -503,7 +505,7 @@ async def chat_upload(request: Request, name: str):
                 f.close(); os.remove(dst)                    # наш недописанный кусок, не файл пользователя
                 return JSONResponse({"error": "больше 300 МБ — положи в папку вручную"}, status_code=413)
             f.write(chunk)
-    return {"ok": True, "name": os.path.basename(dst), "kb": size // 1024, "folder": "E:\\Documents\\Agents\\Offline"}
+    return {"ok": True, "name": os.path.basename(dst), "kb": size // 1024, "folder": paths.win(paths.OFFLINE)}
 
 
 import re  # noqa: E402
@@ -539,7 +541,7 @@ def place_windows(rid):
             WINPLACE = subprocess.run(["wslpath", "-w", os.path.join(os.path.dirname(os.path.abspath(__file__)), "winplace.ps1")],
                                       capture_output=True, text=True, timeout=5).stdout.strip()
         subprocess.Popen([cup.PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", WINPLACE, "-Rid", rid,
-                          "-Icon", "E:\\Documents\\Claude Code\\_outside\\icons\\fujion_agent.ico"],   # иконка окна агента вместо пингвина WSL
+                          "-Icon", paths.win(paths.ICON_AGENT)],   # иконка окна агента вместо пингвина WSL
                          cwd="/mnt/c/Windows", stdout=open("/tmp/cup_winplace.log", "a"), stderr=subprocess.STDOUT)
     except Exception:
         pass
@@ -566,9 +568,15 @@ async def agent_start(request: Request):
     """{agent, project, profile?, pin?} — новый запуск: запись в реестр, фиксация (если задана), окно терминала.
     pin.once (02.10) — фиксация только на первый шаг («первый шаг генералистом»): в реестр не пишется, «Продолжить» её не повторит"""
     j = await request.json()
-    a, p, prof = j.get("agent"), (j.get("project") or "scratch").strip(), j.get("profile") or "auto"
-    if a not in AGENT_NAMES or prof not in PROFILES_OK or not re.fullmatch(r"[\w.\- ]{1,60}", p):
-        return JSONResponse({"error": "агент из списка, проект — имя папки (буквы, цифры, . _ -)"}, status_code=400)
+    a, prof = j.get("agent"), j.get("profile") or "auto"
+    if a not in AGENT_NAMES or prof not in PROFILES_OK:
+        return JSONResponse({"error": "агент и форма — из списка"}, status_code=400)
+    try:        # 11.11: the working folder is any subfolder of Documents (or a new one); kept relative to it: Programming/TutorScope
+        full = paths.project_dir(j.get("project") or "")
+        os.makedirs(full, exist_ok=True)
+        p = os.path.relpath(full, paths.DOCS)
+    except (ValueError, OSError) as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     rid = registry.new_id("r")
     pm = await current_perms()
     registry.add_launch(rid, a, p, prof, None if (j.get("pin") or {}).get("once") else j.get("pin"), perms=pm)
@@ -724,7 +732,65 @@ async def steps_csv():
 
 
 def project_path(p):
-    return p if p.startswith("/") else f"/mnt/e/Documents/Agents/{p}"
+    """launch record -> absolute working folder (records keep it relative to Documents: Programming/TutorScope)"""
+    try:
+        return paths.project_dir(p)
+    except ValueError:
+        return p
+
+
+FS_SKIP = {"System Volume Information", "node_modules", "__pycache__"}
+
+
+def fs_base(path):
+    """'' -> Documents itself; otherwise a subfolder of it (never the private folder)"""
+    return paths.project_dir(path, allow_root=True) if (path or "").strip() else paths.DOCS
+
+
+@app.get("/api/fs/dirs")
+async def fs_dirs(path: str = ""):
+    """working-folder picker (11.11): subfolders of Documents/<path>. Hidden (.x, $x), service and private folders are not listed."""
+    try:
+        d = fs_base(path)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if not os.path.isdir(d):
+        return JSONResponse({"error": "папки нет: " + paths.win(d)}, status_code=404)
+    names = []
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                full = os.path.join(d, e.name)
+                if e.name.startswith((".", "$")) or e.name in FS_SKIP or any(paths.inside(full, h) for h in paths.HIDDEN):
+                    continue
+                try:
+                    if e.is_dir():
+                        names.append(e.name)
+                except OSError:
+                    pass
+    except OSError as e:
+        return JSONResponse({"error": f"папку не прочитать: {e}"}, status_code=500)
+    recent = list(dict.fromkeys(x["project"] for x in registry.launches(60) if x.get("project")))[:8]
+    return {"path": "" if d == paths.DOCS else os.path.relpath(d, paths.DOCS), "win": paths.win(d),
+            "dirs": sorted(names, key=str.lower), "recent": recent}
+
+
+@app.post("/api/fs/mkdir")
+async def fs_mkdir(request: Request):
+    """{path, name} — new working folder inside Documents/<path>"""
+    j = await request.json()
+    name = (j.get("name") or "").strip()
+    if not name or name.startswith((".", "$")) or "/" in name or "\\" in name or len(name) > 60:
+        return JSONResponse({"error": "имя папки: 1–60 знаков, без / и \\, не с точки"}, status_code=400)
+    try:
+        d = paths.project_dir(os.path.join(fs_base(j.get("path")), name))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError as e:
+        return JSONResponse({"error": f"не создать: {e}"}, status_code=500)
+    return {"ok": True, "path": os.path.relpath(d, paths.DOCS), "win": paths.win(d)}
 
 
 @app.get("/api/agent/consult/{rid}")

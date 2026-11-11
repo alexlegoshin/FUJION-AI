@@ -5,7 +5,14 @@ dispatcher/consults/<id>.md и в ЦУП; агент или человек чи�
 
 Очередь — таблица consults (sqlite журнала). Запуск: ночное окно (consult.night) + тишина у агентов (idle_min) + Windows не
 просит память; или вручную из ЦУП (/admin/consult/run). Уступка Windows посреди работы — вопрос возвращается в очередь."""
-import asyncio, datetime as dt, json, os, re, sqlite3, threading, time
+import asyncio, datetime as dt, json, os, re, sqlite3, sys, threading, time
+
+try:        # folder layout — config/paths.env; the copy of every answer goes to MONSTER
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config"))
+    import paths as _paths
+    MIRROR_DIR = _paths.MONSTER
+except Exception:
+    MIRROR_DIR = None
 
 TOOLS = [
     {"type": "function", "function": {"name": "list_dir", "description": "List files and folders of a project directory (relative path).",
@@ -28,7 +35,7 @@ SYSTEM = ("Ты — ночной консультант. Тебе передаю
 COLS = ["id", "ts", "session", "project", "question", "status", "started", "finished", "steps", "report", "note", "attempts",
         # 01.10: для таблицы шагов (agent_steps, kind='consult'): шаг сессии, по которому вопрос, и телеметрия монстра
         "parent_step", "calls", "tokens_in", "tokens_out", "model_s",
-        # 02.10: возврат ответа в сессию (delivery: pending → delivered | skipped), зеркало в E:\Documents\Monster, текст ответа
+        # 02.10: возврат ответа в сессию (delivery: pending → delivered | skipped), зеркало в MONSTER из config/paths.env, текст ответа
         "addrs", "answer", "delivery", "delivered_step", "delivered_ts", "mirror"]
 OUT_CAP = 8000
 FINAL = ("Просмотры файлов закончились — инструментов больше нет, не пытайся их вызывать. Напиши итог сейчас по тому, что уже видел: "
@@ -262,8 +269,8 @@ class Consults:
         return None
 
     def mirror(self, c, text):
-        """копия ответа в Windows-папку (E:\Documents\Monster) — 02.10, Алексей; путь в WSL, ошибка не мешает консультации"""
-        d = os.environ.get("DISPATCHER_MIRROR_DIR") or self.cfg.get("mirror_dir", "/mnt/e/Documents/Monster")   # env — для тестов
+        """копия ответа в Windows-папку (MONSTER из config/paths.env) — 02.10, Алексей; путь в WSL, ошибка не мешает консультации"""
+        d = os.environ.get("DISPATCHER_MIRROR_DIR") or self.cfg.get("mirror_dir") or MIRROR_DIR   # env — для тестов
         try:
             os.makedirs(d, exist_ok=True)
             proj = re.sub(r"[^\w.\-]+", "_", os.path.basename((c.get("project") or "").rstrip("/")) or "проект")

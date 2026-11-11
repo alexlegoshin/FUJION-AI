@@ -17,6 +17,16 @@ else
   stage "[2/5] llama-swap" "[2/5] llama-swap — запускаю раздачу моделей"
   systemctl is-active -q llama-swap || sudo -n systemctl start llama-swap; systemctl is-active llama-swap
 fi
+# 11.11: the main instruction of local agents is the shared file AGENTS.md in the agents' common folder (they may edit it).
+# The snapshot is refreshed only on a fresh start of the Dispatcher: the launcher and the Dispatcher must see the same text
+# (config/slim.py → shared_notes). Every distinct version is kept in SNAPSHOTS/AGENTS.
+. ~/fujion/config/paths.env
+if ! systemctl is-active -q dispatcher; then
+  [ -s "$SHARED/AGENTS.md" ] || { mkdir -p "$SHARED" && cp ~/fujion/config/prompts/AGENTS.default.md "$SHARED/AGENTS.md"; }
+  cp "$SHARED/AGENTS.md" ~/fujion/config/prompts/.agents-snapshot.md
+  h=$(sha1sum "$SHARED/AGENTS.md" | cut -c1-8); mkdir -p "$SNAPSHOTS/AGENTS"
+  [ -e "$SNAPSHOTS/AGENTS/AGENTS_$h.md" ] || cp "$SHARED/AGENTS.md" "$SNAPSHOTS/AGENTS/AGENTS_$h.md"
+fi
 stage "[3/5] Диспетчер" "[3/5] Диспетчер — запускаю службу"
 # 01.10: запускается всегда; политика — dispatcher.yaml → policy.name (рабочая — fujion)
 systemctl is-active -q dispatcher || sudo -n systemctl start dispatcher; systemctl is-active dispatcher

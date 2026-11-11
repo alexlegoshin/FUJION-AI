@@ -23,3 +23,5 @@ dispatcher/settings.json
 bridge/bridge.jobs.json
 bridge/bridge.hello.json
 sandbox/lib/
+# snapshot of the shared AGENTS.md taken at stack start
+config/prompts/.agents-snapshot.md

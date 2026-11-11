@@ -115,7 +115,7 @@ consult:
   swap_off_cmd: sudo -n /usr/local/sbin/fujion-swap off   # подкачка WSL (на G:) на время консультации выключена
   swap_on_cmd: sudo -n /usr/local/sbin/fujion-swap on
   queue_timeout_s: 3600
-  mirror_dir: /mnt/e/Documents/Monster   # 02.10: копия каждого ответа — в Windows (E:\Documents\Monster)
+  # mirror_dir: a copy of every answer on the Windows side — by default MONSTER from config/paths.env
 
 # Оценка задачи как совет (ТЗ §5, B3): только новый ход, только если загружен профиль с ≥ 2 слотами (второй слот),
 # в фоне, в журнал (таблица advice). На маршрут пока НЕ влияет — сначала замерить предсказательную силу (AUC) по журналу.

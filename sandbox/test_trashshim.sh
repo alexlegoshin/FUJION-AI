@@ -1,10 +1,10 @@
 #!/bin/bash
-# тест LD_PRELOAD-корзины на настоящем E: (drvfs). Запуск: bash test_trashshim.sh. Папка теста — E:\Documents\Agents\_trashtest (уберётся в Корзину Windows руками)
+# тест LD_PRELOAD-корзины на настоящем F: (drvfs). Запуск: bash test_trashshim.sh. Папка теста — F:\Documents\_trashtest (уберётся в Корзину Windows руками)
 set -u
 cd "$(dirname "$0")" && bash build_trashshim.sh >/dev/null
-R=/mnt/e/Documents/Agents/_trashtest; rm -rf "$R"; mkdir -p "$R/sub" "$R/.git" && cd "$R"
+R=/mnt/f/Documents/_trashtest; rm -rf "$R"; mkdir -p "$R/sub" "$R/.git" && cd "$R"
 S=$(mktemp); echo '{"mode": "auto", "perms": "light", "v": 2}' > "$S"
-export LD_PRELOAD=/home/phoenix/fujion/sandbox/lib/libfujiontrash.so FUJION_TRASH_ROOTS="$R:/mnt/e/Documents" FUJION_TRASH_STAMP=T1 FUJION_SETTINGS="$S"
+export LD_PRELOAD=/home/phoenix/fujion/sandbox/lib/libfujiontrash.so FUJION_TRASH_ROOTS="$R:/mnt/f/Documents" FUJION_TRASH_STAMP=T1 FUJION_SETTINGS="$S"
 ok=0; bad=0; chk() { if eval "$2"; then echo "  ✓ $1"; ok=$((ok+1)); else echo "  ✗ $1"; bad=$((bad+1)); fi; }
 echo данные > a.txt; python3 -c "import os; os.remove('a.txt')"
 chk "python os.remove → корзина" "[ ! -e a.txt ] && [ -f .fujion-trash/T1/a.txt ]"
@@ -33,4 +33,5 @@ if [ -n "$B" ]; then echo b > bun.txt; "$B" -e "require('fs').unlinkSync('bun.tx
 N=$(command -v node || true)
 if [ -n "$N" ]; then echo n > node.txt; node -e "require('fs').unlinkSync('node.txt')"; chk "node fs.unlinkSync → корзина" "[ -f .fujion-trash/T1/node.txt ]"; else echo "  · node не найден — не проверял"; fi
 unset LD_PRELOAD; rm -f "$S"
+cd /; rm -rf "$R"      # the test folder lives in the user's Documents — do not leave it behind
 echo "итог: ✓ $ok  ✗ $bad"

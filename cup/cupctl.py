@@ -352,6 +352,24 @@ def c_agents_list(a):
     out(L, show)
 
 
+def c_agents_dirs(a):
+    """«Выбрать…» (a-pick): подпапки Documents/<путь> — рабочей папкой агента может быть любая из них"""
+    r = j("/api/fs/dirs?path=" + urllib.parse.quote(a.path or ""))
+    if not r or r.get("error"):
+        return print(err(r))
+    print(r["win"])
+    for n in r["dirs"]:
+        print("  " + n)
+    if r.get("recent"):
+        print("недавние: " + ", ".join(r["recent"]))
+
+
+def c_agents_mkdir(a):
+    """«Создать и выбрать» (t-mk): новая папка внутри Documents/<путь>"""
+    r = post("/api/fs/mkdir", {"path": a.path, "name": a.name})
+    toast(f"создана {r['win']} — для запуска: --project \"{r['path']}\"" if r and r.get("ok") else err(r))
+
+
 def c_agents_start(a):
     """«Запустить в окне терминала» (a-start) + «Параметры запуска»: профиль, фиксация модели/формы, «потом лестница» (разовая)"""
     p = {}
@@ -362,8 +380,8 @@ def c_agents_start(a):
         p["agent"] = a.form
     if p and a.once:
         p["once"] = True
-    r = post("/api/agent/start", {"agent": a.agent, "project": a.project or "scratch", "profile": a.profile, "pin": p or None})
-    toast(f"{r['agent']} запускается в окне терминала (проект {r['project']})" if r and r.get("ok") else err(r))
+    r = post("/api/agent/start", {"agent": a.agent, "project": a.project or "", "profile": a.profile, "pin": p or None})
+    toast(f"{r['agent']} запускается в окне терминала (папка {r['project']})" if r and r.get("ok") else err(r))
 
 
 def c_agents_resume(a):
@@ -555,7 +573,7 @@ def c_consult_edit(a):
 
 def c_consult_skip(a):
     r = post("/api/d/consult/skip", {"id": a.id})
-    toast("Ответ не будет отправлен агенту (остаётся в ЦУП и в E:\\Documents\\Monster)" if r and r.get("ok") else err(r))
+    toast("Ответ не будет отправлен агенту (остаётся в ЦУП и в F:\\Documents\\Agents_Utilities\\Monster)" if r and r.get("ok") else err(r))
 
 
 # ================================================================ МЕДИА
@@ -804,6 +822,7 @@ BUTTONS = [
     ("Чат — «Голос» (распознавание)", "chat stt <wav>"), ("Чат — ▶ озвучить", "chat tts \"текст\" --voice irina --out a.wav"),
     ("Агенты — карточки запусков", "agents list"),
     ("Агенты — «Запустить в окне терминала» + «Параметры запуска»", "agents start --agent opencode --project X [--profile auto|core|slim|stock] [--pin gen[:think]] [--form core|slim|full] [--once]"),
+    ("Агенты — «Выбрать…» (дерево F:\\Documents) / «Создать и выбрать»", "agents dirs [путь] · agents mkdir <путь> <имя>"),
     ("Агенты — «Продолжить»", "agents resume <rid>"), ("Агенты — «Транскрипт»", "agents transcript <rid> [--last N]"),
     ("Окно агента — печатать с клавиатуры + Enter", "agents say <rid> \"текст\" [--file f] [--no-enter]"),
     ("Окно агента — клавиши (Esc, Ctrl+C, стрелки)", "agents key <rid> Escape|C-c|Up …"),
@@ -924,6 +943,8 @@ def main():
 
     g = sp.add_parser("agents", help="вкладка «Агенты»").add_subparsers(dest="act", required=True)
     add(g, "list", c_agents_list)
+    p = add(g, "dirs", c_agents_dirs); p.add_argument("path", nargs="?", default="")
+    p = add(g, "mkdir", c_agents_mkdir); p.add_argument("path"); p.add_argument("name")
     p = add(g, "start", c_agents_start); p.add_argument("--agent", required=True, choices=["claude", "opencode", "hermes", "kimi", "prime"])
     p.add_argument("--project"); p.add_argument("--profile", default="auto", choices=["auto", "core", "slim", "stock"]); p.add_argument("--pin", help="модель[:think]")
     p.add_argument("--form", choices=["core", "slim", "full"]); p.add_argument("--once", action="store_true", help="«потом лестница» — только первый шаг")

@@ -1,7 +1,7 @@
 ﻿# Калибровка LHM (сырые каналы IT8721F) по HWiNFO (откалиброванные) под нагрузкой + аварийная остановка OCCT.
-param([string]$HwCsv, [string]$Out = 'E:\Documents\Claude Code\pc-tests\calib_lhm_hwinfo.csv', [int]$Minutes = 40)
+param([string]$HwCsv, [string]$Out = 'F:\Documents\Agents_Utilities\Claude Code\pc-tests\calib_lhm_hwinfo.csv', [int]$Minutes = 40)
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$status = 'E:\Documents\Claude Code\pc-tests\calib_status.txt'
+$status = 'F:\Documents\Agents_Utilities\Claude Code\pc-tests\calib_status.txt'
 function Num($s) { $v = 0.0; if ([double]::TryParse(("$s" -replace '"','' -replace ',','.' -replace '[^\d\.\-]',''), [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { $v } else { $null } }
 function Say($m) { $l = '{0:HH:mm:ss}  {1}' -f (Get-Date), $m; Add-Content -LiteralPath $status -Value $l -Encoding UTF8 }
 [IO.File]::WriteAllText($status, '', (New-Object Text.UTF8Encoding $true))

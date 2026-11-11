@@ -24,12 +24,12 @@ TOOLS = [
      "(Python 3.13, many packages). Do NOT install software (scoop/winget/pip install) to work around a missing tool — ask the human instead. "
      "To serve a static site for the human use job_start.",
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"], "description": "default cmd"},
-                                                       "cwd": {"type": "string", "description": "Absolute folder, either /mnt/e/Documents/Agents/proj or E:\\Documents\\Agents\\proj"}}, "required": ["command"]}},
+                                                       "cwd": {"type": "string", "description": "Absolute folder, either /mnt/f/Documents/<project> or F:\\Documents\\<project>"}}, "required": ["command"]}},
     {"name": "job_start", "description": "Start a long-running Windows command in the background (simulation, build, local web server). Needs human approval. Output goes to <cwd>/.jobs/<id>.log; "
      "the reply says whether the process is still alive after ~6 s and whether its port listens (a busy port is refused at once — pick another, e.g. 8100-8199). cmd by default, shell=powershell for PowerShell; use C:\\anaconda3\\python.exe (not bare `python`). "
      "Example web server: command `C:\\anaconda3\\python.exe -m http.server 8000`, cwd = the site folder.",
      "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["cmd", "powershell"]},
-                                                       "cwd": {"type": "string", "description": "Absolute folder, /mnt/e/... or E:\\..."}}, "required": ["command"]}},
+                                                       "cwd": {"type": "string", "description": "Absolute folder, /mnt/f/... or F:\\..."}}, "required": ["command"]}},
     {"name": "wait_decision", "description": "Wait for the human decision on a win_cmd / job_start / job_stop request that is still waiting for approval "
      "(the earlier reply said so and gave request_id). Returns the command result, a refusal, or 'still waiting' — then call it again. No approval needed.",
      "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},

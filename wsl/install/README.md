@@ -16,4 +16,4 @@
 | 15–16 | ComfyUI, голос | phoenix |
 | 17 | корзина песочницы агентов: LD_PRELOAD-ловушка удаления (`sandbox/trashshim.c` → `sandbox/lib/libfujiontrash.so`), проверка `sandbox/test_trashshim.sh` | phoenix |
 
-Windows-часть (задачи, сторож, диск D:) — `E:\Documents\Claude Code\_outside\*.cmd`.
+Windows-часть (задачи, сторож, диск D:) — `F:\Documents\Agents_Utilities\Claude Code\_outside\*.cmd`.

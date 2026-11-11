@@ -46,18 +46,32 @@ def windows(bridge=True, agent=None):
     (prime по заметке про мост искал win_cmd в shell — 12 попыток вместо честного ответа).
     prime: MCP у него не инструменты, а Python-модуль `mcp` (await mcp.call_tool("bridge", …)) — свой заголовок + общие правила"""
     rd = lambda n: open(f"{PROMPTS}/{n}", encoding="utf-8").read().strip() if os.path.exists(f"{PROMPTS}/{n}") else ""
-    if agent == "prime":
-        return (rd("windows-prime.md") + "\n\n" + rd("windows.md")).strip()
-    return rd("windows.md" if bridge else "windows-nobridge.md")
+    note = (rd("windows-prime.md") + "\n\n" + rd("windows.md")).strip() if agent == "prime" else rd("windows.md" if bridge else "windows-nobridge.md")
+    return (note + "\n\n" + shared_notes()).strip()
+
+
+AGENTS_MAX = 8000        # characters: the shared file is editable by every agent — it must not eat the context
+
+
+def shared_notes():
+    """11.11: the main instruction of local agents — F:\\Documents\\Agents\\AGENTS.md (shared folder, agents may edit it).
+    cup/start.sh takes a snapshot of it when the stack starts (config/prompts/.agents-snapshot.md), so the launcher and the Dispatcher
+    see the same text during one session (the Dispatcher swaps the Windows note by exact match); no snapshot — the template from the repo"""
+    for f in (f"{PROMPTS}/.agents-snapshot.md", f"{PROMPTS}/AGENTS.default.md"):
+        if os.path.exists(f):
+            t = open(f, encoding="utf-8-sig").read().replace("\r\n", "\n").strip()
+            if t:
+                return t if len(t) <= AGENTS_MAX else t[:AGENTS_MAX] + "\n[the shared notes are longer than the limit — the rest is in the file]"
+    return ""
 
 
 def rule(agent):
     """правило skills + (07.10, Алексей) заметка «разработка — в Windows через мост, WSL не трогать» (config/prompts/windows.md).
     Идёт и в slim (добавкой к родному промпту), и в core (в составе ядра), и в формы Диспетчера (shape.py)"""
     r = open(os.path.join(SKILLS, f"RULE-{SKILL_DIR.get(agent, agent)}.md"), encoding="utf-8").read()
-    w = f"{PROMPTS}/windows.md"
-    if os.path.exists(w):
-        r = r.rstrip() + "\n\n" + open(w, encoding="utf-8").read().strip() + "\n"
+    w = windows(True)
+    if w:
+        r = r.rstrip() + "\n\n" + w + "\n"
     return r
 
 

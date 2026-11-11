@@ -6,7 +6,7 @@ r"""cup — ЦУП FUJION в командной строке (фаза II, ша�
   cup bench [набор]     ход стенда: сколько сделано, решено, последние прогоны, когда закончится
   cup log [N]           журнал Диспетчера (последние N запросов)
   cup chat [gemma]      чат без сети с моделью без цензуры
-  cup agent <агент> [проект] [--check]   агент в песочнице (opencode|hermes|kimi|prime|claude), проект — E:\Documents\Agents\<проект>"""
+  cup agent <агент> [проект] [--check]   агент в песочнице (opencode|hermes|kimi|prime|claude), папка — любая подпапка F:\Documents (Programming/MyProject)"""
 import datetime, json, os, re, sqlite3, subprocess, sys, time, urllib.request
 
 HOME = os.path.expanduser("~")

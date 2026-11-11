@@ -23,6 +23,15 @@ class Shape(unittest.TestCase):
     def names(self, b):
         return [t["function"]["name"] for t in b["tools"]]
 
+    def test_cwd_with_spaces(self):
+        """12.11: a working folder with spaces (F:\\Documents\\Programming\\Agent Tests\\X) must reach the core prompt whole"""
+        for s, want in (("<env>\n  Working directory: /mnt/f/Documents/Programming/Agent Tests/Stage0\n  Is directory a git repo: no\n</env>",
+                         "/mnt/f/Documents/Programming/Agent Tests/Stage0"),
+                        ("Primary working directory: /mnt/f/Documents/My Games/x \nPlatform: linux", "/mnt/f/Documents/My Games/x"),
+                        ("The current working directory is `/mnt/f/a b/c`.", "/mnt/f/a b/c"), ("<cwd>/mnt/f/a b</cwd>", "/mnt/f/a b"),
+                        ("Working directory: /p/x\n</env>", "/p/x")):
+            self.assertEqual(SH.find_cwd(s), want)
+
     def test_core(self):
         b = SH.shape(self.BODY, "opencode", False, "core", keep=("escalate",))
         self.assertEqual(self.names(b), ["bash", "read", "edit"])
@@ -55,7 +64,7 @@ class Shape(unittest.TestCase):
         (prime 12 раз искал win_cmd в shell). Во всех формах и когда заметка попала в промпт при запуске"""
         for level in ("core", "slim", "full"):
             s = SH.shape(self.BODY, "opencode", False, level)["messages"][0]["content"]
-            self.assertIn("NO access to Windows", s, level); self.assertNotIn("CONDA ON WINDOWS", s, level)
+            self.assertIn("NO access to Windows", s, level); self.assertNotIn("Prefer running builds", s, level)
             s = SH.shape(dict(self.BODY, tools=self.BODY["tools"] + self.BRIDGE), "opencode", False, level)["messages"][0]["content"]
             self.assertIn("CONDA ON WINDOWS", s, level); self.assertNotIn("NO access to Windows", s, level)
         w = SH.windows_note(True)
@@ -120,7 +129,7 @@ class LadderSystem(unittest.TestCase):
         self.assertTrue(any("пропущена" in x for x in es.state("s")["tried"]))
 
 
-MIRROR = tempfile.mkdtemp(prefix="mirror_")        # тесты не пишут в настоящую E:\Documents\Monster
+MIRROR = tempfile.mkdtemp(prefix="mirror_")        # тесты не пишут в настоящую F:\Documents\Agents_Utilities\Monster
 
 
 def start(policy="fujion", **env):
