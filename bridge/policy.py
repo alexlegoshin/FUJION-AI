@@ -99,6 +99,26 @@ def _shared_env_install(c):
     return None
 
 
+CONDA_OWN = re.compile(r"^(?:https?://repo\.anaconda\.com/pkgs/(?:main|msys2|r)/?|defaults|pkgs/main)$", I)
+CONDA_VERB = r"\b(?:conda|mamba|micromamba)(?:\.exe|\.bat)?\s+(?:create|install|update|upgrade|search|download|env\s+(?:create|update)|config)\b"
+
+
+def _foreign_channel(c):
+    """12.11 (правки 05.11, п. 8, lab_atom 28.10): `conda create … -c conda-forge` повис на metadata — 93 опроса подряд; мост пропустил.
+    Канал, кроме нашего зеркала repo.anaconda.com/pkgs/main, — внешний источник пакетов: решает человек. -> причина или None"""
+    if not re.search(CONDA_VERB, c, I):
+        return None
+    head = re.split(r"\s(?:run|exec)\s", c, maxsplit=1)[0]            # после `conda run … python -c "…"` флаг -c — уже не канал
+    chans = [m.group(1).strip("\"'") for m in re.finditer(r"(?:^|\s)(?:-c|--channel)[\s=]+(\S+)", head, I)]
+    bad = [x for x in chans if not CONDA_OWN.match(x)]
+    if bad:
+        return "conda: канал " + ", ".join(bad)
+    m = re.search(r"conda-forge|bioconda|anaconda\.org|--add\s+channels|--set\s+channel_priority", head, I)
+    if m:
+        return f"conda: внешний канал / настройка каналов ({m.group(0)})"
+    return None
+
+
 def _no_paths(c):
     """07.10: «ask»-правила смотрят на команды, а не на пути: имя папки (…\\scoop\\…, …\\rm\\…, …\\move\\…) — не команда.
     Пути (в кавычках и без, с \\ или /) заменяются заглушкой; ключи вида /y /s /mir остаются."""
@@ -116,6 +136,9 @@ def classify(command, kind="win_cmd", cwd_win=None):
             return "deny", why
     if re.search(AGREE, c, I):
         return "ask", "принятие соглашения / лицензии от имени человека"
+    why = _foreign_channel(c)
+    if why:
+        return "ask", f"чужой источник пакетов — {why} (в проекте — только зеркало repo.anaconda.com/pkgs/main)"
     why = _shared_env_install(c)              # по сырой строке: тут путь (…\envs\…) и решает
     if why:
         return "ask", f"установка в общее окружение — {why}"

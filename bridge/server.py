@@ -36,7 +36,21 @@ app = FastAPI(title="FUJION bridge", docs_url=None, redoc_url=None)
 LOCK = threading.Lock()
 ITEMS = {}                 # id -> запрос
 SESSION_OK = set()         # (агент, сессия) с разрешением «на сессию» для win_cmd
-JOBS = {}                  # id задачи -> {pid, log, command}
+JOBS = {}                  # id задачи -> {pid, log, command, exit, seen, changed, same}
+TASKS = set()              # фоновые исполнения (ссылки, чтобы их не собрал сборщик мусора)
+LOOPS = {}                 # (агент, сессия) -> {job, n, since}: опрашивает задачу, а журнал стоит (лампа «петля» в ЦУП)
+# 12.11 (правки 05.11, п. 4): win_cmd, который, скорее всего, идёт долго (установка пакетов, тесты, сборка, git clone), мост сам запускает
+# фоном как задачу: ждёт до FAST_WAIT с и либо отдаёт вывод и КОД ВЫХОДА, либо честно говорит «идёт дальше как job_…»
+FAST_WAIT = float(os.environ.get("BRIDGE_FAST_WAIT", 50))
+LONG_RX = re.compile(
+    r"\b(?:pip3?|uv|conda|mamba|micromamba|npm|pnpm|yarn|winget|choco|scoop)(?:\.exe|\.cmd|\.bat|\.ps1)?\s+(?:install|i|ci|add|create|update|upgrade|sync|build|download|search)\b"
+    r"|-m\s+pip\s+(?:install|download)\b|\bpytest\b|-m\s+(?:pytest|unittest)\b|\bnpm(?:\.cmd)?\s+(?:run\s+(?:build|test)|test)\b"
+    r"|\b(?:msbuild|nmake|make|ninja|gradle|mvn|cargo\s+build|dotnet\s+(?:build|test|publish)|cmake\s+--build|pyinstaller)\b"
+    r"|\bgit(?:\.exe)?\s+(?:clone|pull|fetch|lfs)\b|\bnpx\b", re.I)
+
+
+def is_long(command):
+    return bool(LONG_RX.search(command or ""))
 # 07.10: реестр задач — в файл рядом с журналом: после перезапуска моста агент не терял свои серверы (job_status/job_stop отвечали
 # «нет задачи», а процесс в Windows оставался сиротой). Задачам старше 3 суток в реестре не место
 JOBS_PATH = os.path.splitext(DB)[0] + ".jobs.json"
@@ -158,8 +172,9 @@ def batch_for_vars(command):
     return command
 
 
-def make_script(sid, command, shell="cmd", log=None):
-    """файл-скрипт с командой агента -> (путь в WSL, путь в Windows). log — вывод в файл (для задач)"""
+def make_script(sid, command, shell="cmd", log=None, exitf=None):
+    """файл-скрипт с командой агента -> (путь в WSL, путь в Windows). log — вывод в файл (для задач); exitf — туда пишется код выхода
+    (по нему видно, что задача ЗАКОНЧИЛАСЬ и чем: без него «процесса нет» значило и «успех», и «упала», и «убили»)"""
     os.makedirs(SCRIPT_DIR, exist_ok=True)
     for f in os.listdir(SCRIPT_DIR):                        # свои старые скрипты (> 2 суток) — убираем
         p = os.path.join(SCRIPT_DIR, f)
@@ -177,7 +192,10 @@ def make_script(sid, command, shell="cmd", log=None):
         name = f"{sid}.ps1"
         body = "[Console]::OutputEncoding = [Text.Encoding]::Default\r\n"
         if log:
-            body += f"& {{\r\n{command}\r\n}} *> '{log.replace(chr(39), chr(39) * 2)}'\r\n"
+            body += ("$Error.Clear()\r\n" if exitf else "") + f"& {{\r\n{command}\r\n}} *> '{log.replace(chr(39), chr(39) * 2)}'\r\n"
+            if exitf:      # неконечная ошибка cmdlet'а ($?-то остаётся «истиной») — тоже неудача; код программы важнее
+                body += (f"$ec = if ($LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($Error.Count) {{ 1 }} else {{ 0 }}\r\n"
+                         f"Set-Content -Path '{exitf.replace(chr(39), chr(39) * 2)}' -Value $ec\r\nexit $ec\r\n")
         else:
             body += command + "\r\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\r\n"
         data = b"\xef\xbb\xbf" + body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
@@ -185,7 +203,9 @@ def make_script(sid, command, shell="cmd", log=None):
         name = f"{sid}.cmd"
         command = batch_for_vars(command)
         if log:
-            body = f'@echo off\r\ncall :main > "{log}" 2>&1\r\nexit /b %errorlevel%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
+            # «>"файл" echo …», а не «echo %EC%>файл»: «1>» cmd читает как номер потока и ничего не пишет
+            ex = f'>"{exitf}" echo %EC%\r\n' if exitf else ""
+            body = f'@echo off\r\ncall :main > "{log}" 2>&1\r\nset EC=%errorlevel%\r\n{ex}exit /b %EC%\r\n:main\r\nchcp 65001 >nul\r\n{command}\r\n'
         else:
             body = f"@echo off\r\nchcp 65001 >nul\r\n{command}\r\n"
         data = body.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
@@ -206,7 +226,8 @@ def run_cmd(command, cwd, shell="cmd", sid=None):
         out = _decode(r.stdout + r.stderr)
         return r.returncode, out[-OUT_MAX:]
     except subprocess.TimeoutExpired:
-        return -1, f"таймаут {CMD_TIMEOUT} с — для долгого используй job_start"
+        return -1, (f"таймаут {CMD_TIMEOUT} с: команда ОБОРВАНА (программы, которые она успела запустить, могли остаться работать). "
+                    "Долгое запускай через job_start — он идёт фоном без предела")
     finally:
         try:
             os.remove(sp)
@@ -301,21 +322,49 @@ def port_busy(command):
     return None
 
 
-def start_job(jid, command, cwd, shell="cmd"):
-    if not FAKE:
-        busy = port_busy(command)
-        if busy:
-            return 1, busy
+def exit_path(log):
+    return os.path.splitext(log)[0] + ".exit"
+
+
+def read_exit(j):
+    """код выхода задачи (пишет сам скрипт задачи в конце) или None — ещё идёт / убита / упала без записи"""
+    try:
+        return int(open(j.get("exit") or exit_path(j["log"]), "rb").read().decode("ascii", "ignore").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def read_log(j):
+    try:
+        raw = open(j["log"], "rb").read()
+        return _decode(raw) if raw.strip() else ""
+    except OSError:
+        return ""
+
+
+def launch_job(jid, command, cwd, shell="cmd", who=None):
+    """запустить команду фоном -> (pid, None, log) или (None, текст ошибки, None). Журнал <cwd>/.jobs/<id>.log, код выхода — <id>.exit.
+    who = {"agent", "session", "finish": bool} — кто просил (для лампы «петля») и должен ли ФАЛЬШИВЫЙ исполнитель сразу «закончить»"""
+    who = who or {}
     logdir = os.path.join(cwd or paths.SCRATCH, ".jobs")
     os.makedirs(logdir, exist_ok=True)
     log = os.path.join(logdir, f"{jid}.log")
+    meta = {"log": log, "exit": exit_path(log), "command": command, "ts": time.time(), "seen": 0, "agent": who.get("agent"), "session": who.get("session")}
+    for f in (meta["log"], meta["exit"]):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
     if FAKE:
-        JOBS[jid] = {"pid": 424242, "log": log, "command": command, "fake_alive": True, "ts": time.time()}
+        done = bool(who.get("finish")) and "slowfake" not in command
+        JOBS[jid] = dict(meta, pid=424242, fake_alive=not done)
         save_jobs()
         open(log, "w").write(f"[FAKE] {command}\n")
-        return 0, f"задача {jid} запущена (FAKE), журнал {log}"
+        if done:
+            open(meta["exit"], "w").write("0\n")
+        return 424242, None, log
     q = lambda s: "'" + s.replace("'", "''") + "'"                     # строка PowerShell в одинарных кавычках
-    _, sw = make_script(jid, command, shell, log=winpath(log))        # команда — файлом (см. make_script: кавычки в аргументах ломались)
+    _, sw = make_script(jid, command, shell, log=winpath(log), exitf=winpath(meta["exit"]))   # команда — файлом (кавычки в аргументах ломались)
     if shell == "powershell":
         exe, args = "powershell.exe", f"-NoProfile -ExecutionPolicy Bypass -File {sw}"
     else:
@@ -326,9 +375,22 @@ def start_job(jid, command, cwd, shell="cmd"):
     try:
         pid = int(out.strip().splitlines()[-1])
     except Exception:
-        return 1, f"не запустилось: {err[-500:]}"
-    JOBS[jid] = {"pid": pid, "log": log, "command": command, "ts": time.time()}
+        return None, f"не запустилось: {err[-500:]}", None
+    JOBS[jid] = dict(meta, pid=pid)
     save_jobs()
+    return pid, None, log
+
+
+def start_job(jid, command, cwd, shell="cmd", who=None):
+    if not FAKE:
+        busy = port_busy(command)
+        if busy:
+            return 1, busy
+    pid, err, log = launch_job(jid, command, cwd, shell, who)
+    if pid is None:
+        return 1, err
+    if FAKE:
+        return 0, f"задача {jid} запущена (FAKE), журнал {log}"
     # 02.10: раньше «запущена, PID …» писалось всегда, хоть процесс умер за долю секунды (python-заглушка Store, битый cwd) — агент не знал
     # 07.10: смотрим дольше (до ~6 с): сервер (uvicorn) падает на bind/импорте через 3–4 с — после прежней проверки в 2 с
     ports = ports_in(command)
@@ -360,6 +422,8 @@ def start_job(jid, command, cwd, shell="cmd"):
 def job_alive(j):
     if FAKE:
         return j.get("fake_alive", False)
+    if read_exit(j) is not None:                      # скрипт задачи дописал код выхода — закончена (и дешевле, чем звать PowerShell)
+        return False
     r = subprocess.run([f"{WIN}/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", f"[bool](Get-Process -Id {j['pid']} -ErrorAction SilentlyContinue)"],
                        capture_output=True, timeout=20)
     return r.stdout.decode("cp866", "replace").strip() == "True"
@@ -375,12 +439,34 @@ def stop_job(jid):
     return r.returncode, (r.stdout + r.stderr).decode("cp866", "replace")[-2000:]
 
 
+def run_long(it):
+    """долгая команда (LONG_RX) — фоновой задачей: ждём до FAST_WAIT с; закончилась — вывод и код выхода, как у обычной команды;
+    идёт дальше — честно говорим, что она НЕ оборвана, и даём job_status (раньше: таймаут 120 с, процесс убивался, а потомки оставались сиротами)"""
+    jid = "job_" + it["id"]
+    it["job"] = jid
+    pid, err, log = launch_job(jid, it["command"], it["cwd"], it.get("shell", "cmd"), {"agent": it["agent"], "session": it["session"], "finish": True})
+    if pid is None:
+        return 1, err
+    t_end = time.time() + FAST_WAIT
+    while time.time() < t_end:
+        ec = read_exit(JOBS[jid])
+        if ec is not None:
+            txt = read_log(JOBS[jid])
+            JOBS[jid]["seen"] = len(txt)
+            return ec, txt[-OUT_MAX:]
+        time.sleep(1)
+    return 0, (f"⏳ Команда идёт дольше {FAST_WAIT:.0f} с — она НЕ оборвана, работает фоном как задача {jid} (журнал {log}). "
+               f"Следи: job_status job={jid} — он ждёт новых строк и покажет код выхода, когда команда закончится. Не запускай её второй раз.")
+
+
 def execute(it):
     k = it["kind"]
     if k == "win_cmd":
+        if is_long(it["command"]):
+            return run_long(it)
         return run_cmd(it["command"], it["cwd"], it.get("shell", "cmd"), it["id"])
     if k == "job_start":
-        return start_job(it["job"], it["command"], it["cwd"], it.get("shell", "cmd"))
+        return start_job(it["job"], it["command"], it["cwd"], it.get("shell", "cmd"), {"agent": it["agent"], "session": it["session"]})
     if k == "job_stop":
         return stop_job(it["command"])
     return 1, f"неизвестный вид {k}"
@@ -408,17 +494,30 @@ async def request_(request: Request):
     it["risk"], it["risk_why"] = policy.classify(it["command"], kind, await asyncio.to_thread(winpath, it["cwd"]) if it["cwd"] else None)
     it["perms"] = perms()
     ITEMS[it["id"]] = it
+    # 12.11 (правки 05.11, п. 4): раньше здесь стоял `await decide_` — запрос отвечал только ПОСЛЕ выполнения команды, а клиент MCP агента
+    # ждал ответа на POST всего 30 с: команда дольше 30 с → «мост недоступен: timed out», хотя она шла дальше (7 случаев в 4 сессиях).
+    # Теперь решение принимается сразу, а исполнение — фоновой задачей: ответ мгновенный, с номером и состоянием (running / pending / denied)
     if it["perms"] == "bypass":                    # полный доступ: без проверок; что сказали бы правила — в журнал
-        await decide_(it, "allow", f"bypass: полный доступ ({it['risk']}: {it['risk_why']})")
+        spawn_decide(it, "allow", f"bypass: полный доступ ({it['risk']}: {it['risk_why']})")
     elif it["perms"] == "light" and it["risk"] == "deny":
         await decide_(it, "deny", f"лайт-контроль: {it['risk_why']}",
                       f"Запрещено правилами FUJION ({it['risk_why']}): реестр, система, безопасность и т. п. агентам недоступны "
                       "в режиме лайт-контроля. Если это действительно нужно — опиши человеку, что и зачем, он сделает сам.")
     elif it["perms"] == "light" and it["risk"] == "allow":
-        await decide_(it, "allow", "лайт-контроль: обычная команда")
+        spawn_decide(it, "allow", "лайт-контроль: обычная команда")
     elif kind == "win_cmd" and (it["agent"], it["session"]) in SESSION_OK and it["risk"] != "deny":
-        await decide_(it, "allow", "разрешено на сессию")
+        spawn_decide(it, "allow", "разрешено на сессию")
     return {"id": it["id"], "state": it["state"]}
+
+
+def spawn_decide(it, decision, by, msg=None):
+    """решение принято сейчас, исполнение — фоном; состояние «выполняется» видно сразу"""
+    it["decision"], it["decided_by"] = decision, by
+    if decision in ("allow", "allow_session"):
+        it["state"] = "running"
+    t = asyncio.create_task(decide_(it, decision, by, msg))
+    TASKS.add(t)
+    t.add_done_callback(TASKS.discard)
 
 
 async def decide_(it, decision, by, msg=None):
@@ -452,7 +551,7 @@ async def decide(iid: str, request: Request):
     # 07.10: причина отказа — агенту (раньше он получал голое «запретил» и пробовал то же самое иначе)
     note = str(j.get("note") or "").strip()[:500]
     msg = f"Человек запретил эту команду: {note}" if d == "deny" and note else None
-    asyncio.create_task(decide_(it, d, "человек (ЦУП)", msg))
+    spawn_decide(it, d, "человек (ЦУП)", msg)
     return {"ok": True}
 
 
@@ -532,19 +631,55 @@ async def history(n: int = 30):
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
+LOOP_POLLS = int(os.environ.get("BRIDGE_LOOP_POLLS", 4))        # опросов подряд без новых строк …
+LOOP_IDLE = float(os.environ.get("BRIDGE_LOOP_IDLE", 90))       # … при журнале, не менявшемся столько секунд, — «петля»
+
+
 @app.get("/job/{jid}")
-async def job_status(jid: str, tail: int = 40):
+async def job_status(jid: str, tail: int = 40, wait: float = 0, full: int = 0, agent: str = "", session: str = ""):
+    """12.11 (правки 05.11, пп. 4, 8): раньше — каждый раз последние 40 строк целиком и сразу, без ожидания: lab_atom, 93 опроса, 49 одинаковых
+    подряд (conda create завис на metadata). Теперь: wait — подождать (до 25 с) НОВЫХ строк или конца задачи; отдаются только новые строки
+    (full=1 — последние tail); есть код выхода; журнал стоит, а задачу опрашивают снова и снова — «петля» (предупреждение агенту + лампа в ЦУП)"""
     j = JOBS.get(jid)
     if not j:
         return JSONResponse({"error": f"нет задачи {jid}"}, status_code=404)
-    alive = await asyncio.to_thread(job_alive, j)
-    try:
-        raw = open(j["log"], "rb").read()
-        txt = _decode(raw)                            # utf-8 (chcp 65001) / utf-16 (PowerShell *>) / cp866 (старые программы)
-        lines = txt.splitlines()[-tail:]
-    except OSError:
-        lines = []
-    return {"job": jid, "pid": j["pid"], "running": alive, "command": j["command"], "log_tail": "\n".join(lines)}
+    t_end = time.time() + min(max(wait, 0.0), 25.0)
+    while True:
+        txt = await asyncio.to_thread(read_log, j)       # utf-8 (chcp 65001) / utf-16 (PowerShell *>) / cp866 (старые программы)
+        ec = read_exit(j)
+        seen = j.get("seen", 0) if j.get("seen", 0) <= len(txt) else 0
+        if full or txt[seen:].strip() or ec is not None or time.time() >= t_end:
+            break
+        await asyncio.sleep(1)
+    now = time.time()
+    if len(txt) != j.get("log_len"):
+        j["log_len"], j["changed"] = len(txt), now
+    fresh = txt[seen:]
+    alive = False if ec is not None else await asyncio.to_thread(job_alive, j)
+    j["seen"] = len(txt)
+    key = (agent or j.get("agent") or "?", session or j.get("session") or "?")
+    idle = round(now - j.get("changed", j.get("ts", now)))
+    note = None
+    if fresh.strip() or not alive or full:
+        j["same"] = 0 if fresh.strip() or not alive else j.get("same", 0)
+        LOOPS.pop(key, None)
+    else:
+        j["same"] = j.get("same", 0) + 1
+        if j["same"] >= LOOP_POLLS and idle >= LOOP_IDLE:
+            LOOPS[key] = {"job": jid, "n": j["same"], "since": j.get("changed", now)}
+            note = (f"⚠ ПЕТЛЯ: {j['same']} опросов подряд без единой новой строки, журнал не меняется {idle // 60} мин {idle % 60} с, процесс жив. "
+                    "Ждать дальше бессмысленно. Останови задачу (job_stop), найди причину (сеть, канал пакетов, программа ждёт ввода) и сделай иначе — "
+                    "или опиши ситуацию человеку и спроси, что делать. Не опрашивай эту задачу снова.")
+    save_jobs()
+    body = "\n".join(txt.splitlines()[-tail:]) if full else fresh[-8000:]
+    return {"job": jid, "pid": j["pid"], "running": alive, "exit_code": ec, "command": j["command"], "log_tail": body.strip("\n"),
+            "new": bool(fresh.strip()), "idle_s": idle, "polls_without_news": j.get("same", 0), "note": note}
+
+
+@app.get("/loops")
+async def loops():
+    """кто сейчас «ходит по кругу» (опрашивает зависшую задачу): лампа «петля» в карточке запуска ЦУП"""
+    return [{"agent": a, "session": s, **v} for (a, s), v in LOOPS.items()]
 
 
 if __name__ == "__main__":

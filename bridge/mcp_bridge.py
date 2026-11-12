@@ -2,7 +2,7 @@
 """MCP-сервер (stdio) моста к Windows для агентов в песочнице. Инструменты: win_cmd, job_start, job_status, job_stop.
 Каждый win_cmd / job_start / job_stop ждёт решения человека в ЦУП (до 10 мин; один вызов — до 25 с, дальше wait_decision). Агент и сессия — из FUJION_AGENT / FUJION_SESSION.
 Служба моста — http://127.0.0.1:7010 (bridge/server.py)."""
-import json, os, sys, urllib.parse, urllib.request
+import json, os, sys, urllib.error, urllib.parse, urllib.request
 
 BR = os.environ.get("FUJION_BRIDGE", "http://127.0.0.1:7010")
 AGENT, SESSION = os.environ.get("FUJION_AGENT", "?"), os.environ.get("FUJION_SESSION", "?")
@@ -19,7 +19,8 @@ TOOLS = [
     {"name": "win_cmd", "description": "Run ONE Windows command on the host (not in Linux): cmd.exe by default, PowerShell with shell=powershell (cmdlets like Get-ChildItem / Start-Process "
      "work ONLY there). Quotes are fine either way. A human may need to approve it in the FUJION control panel first (can take minutes): "
      "if the reply says the command is WAITING for the human, it is NOT refused — call wait_decision with the given request_id until you get the result; "
-     "you get its output and exit code, or a refusal. Max 2 minutes — for long runs use job_start. cmd syntax: chain with && , not ';'. "
+     "you get its output and exit code, or a refusal. Long commands (package installs, tests, builds, git clone) are moved to the background automatically: "
+     "if one runs over ~50 s the reply names the job — follow it with job_status, do not run it again. Plain commands are cut at 2 minutes — for long servers use job_start. cmd syntax: chain with && , not ';'. "
      "Facts about this PC: bare `python`/`python3` on the Windows PATH is NOT reliable (Store stub or whatever the user installed) — the real interpreter is C:\\anaconda3\\python.exe "
      "(Python 3.13, many packages). Do NOT install software (scoop/winget/pip install) to work around a missing tool — ask the human instead. "
      "To serve a static site for the human use job_start.",
@@ -33,8 +34,11 @@ TOOLS = [
     {"name": "wait_decision", "description": "Wait for the human decision on a win_cmd / job_start / job_stop request that is still waiting for approval "
      "(the earlier reply said so and gave request_id). Returns the command result, a refusal, or 'still waiting' — then call it again. No approval needed.",
      "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
-    {"name": "job_status", "description": "Is the background job still running, and the last lines of its log. No approval needed.",
-     "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
+    {"name": "job_status", "description": "State of a background job (running / finished with exit code / stopped) and the NEW log lines since your last call. "
+     "By default it waits up to 20 s for new output or for the job to end, so do NOT call it in a tight loop: each call already waits. "
+     "If nothing changes for minutes the reply says so — then stop polling, job_stop the job and try another way or ask the human. full=true shows the last lines instead of only new ones. No approval needed.",
+     "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}, "wait": {"type": "integer", "description": "seconds to wait for news, 0-25, default 20"},
+                                                       "full": {"type": "boolean"}}, "required": ["job"]}},
     {"name": "job_stop", "description": "Stop a background job. Needs human approval.",
      "inputSchema": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}},
 ]
@@ -64,7 +68,36 @@ def ask(kind, command, cwd=None, shell="cmd"):
     return result(r["id"])
 
 
+def job_text(s):
+    """ответ job_status для агента: состояние одной строкой + новые строки журнала (а не сырой JSON — 40 одинаковых строк на каждый опрос)"""
+    if s["exit_code"] is not None:
+        st = f"ЗАВЕРШЕНА, код выхода {s['exit_code']}"
+    elif s["running"]:
+        st = f"работает (PID {s['pid']})" + (f", журнал не менялся {s['idle_s']} с" if not s["new"] else "")
+    else:
+        st = "процесса нет, кода выхода нет — задачу остановили или она упала"
+    out = f"задача {s['job']}: {st}"
+    if s["log_tail"]:
+        out += "\nновые строки журнала:\n" + s["log_tail"]
+    elif s["running"]:
+        out += "\n(новых строк нет)"
+    if s.get("note"):
+        out += "\n" + s["note"]
+    return out, bool(s.get("note"))
+
+
+def args_dict(a):
+    """prime (и иногда другие) отдаёт аргументы инструмента СТРОКОЙ — раньше `a["command"]` падало «string indices must be integers»"""
+    if isinstance(a, str):
+        try:
+            a = json.loads(a)
+        except ValueError:
+            return {"command": a, "job": a.strip(), "request_id": a.strip()}
+    return a if isinstance(a, dict) else {}
+
+
 def call(name, a):
+    a = args_dict(a)
     try:
         if name == "win_cmd":
             return ask("win_cmd", a["command"], a.get("cwd") or os.getcwd(), a.get("shell") or "cmd")
@@ -75,11 +108,24 @@ def call(name, a):
         if name == "wait_decision":
             return result(str(a.get("request_id") or "").strip())
         if name == "job_status":
-            s = http("GET", f"/job/{urllib.parse.quote(a['job'])}")
-            return json.dumps(s, ensure_ascii=False, indent=1), False
+            wait = max(0, min(25, int(a.get("wait", 20) or 0)))
+            q = urllib.parse.urlencode({"wait": wait, "full": 1 if a.get("full") else 0, "agent": AGENT, "session": SESSION})
+            return job_text(http("GET", f"/job/{urllib.parse.quote(str(a['job']))}?{q}", timeout=wait + 30))
         return f"нет инструмента {name}", True
+    except urllib.error.HTTPError as e:                  # мост ОТВЕТИЛ — «нет такой задачи/запроса»: это не «недоступен»
+        try:
+            msg = json.load(e).get("error") or str(e)
+        except Exception:
+            msg = str(e)
+        return f"мост ответил ошибкой: {msg}", True
+    except (ConnectionError, urllib.error.URLError) as e:
+        if isinstance(getattr(e, "reason", None), TimeoutError):
+            return f"мост не ответил вовремя ({e}). Это не отказ: запрос мог дойти — посмотри job_status / повтори позже, но не запускай то же самое второй раз вслепую.", True
+        return f"мост недоступен: служба не отвечает на {BR} ({e}). Скажи человеку — службу моста нужно поднять.", True
+    except TimeoutError as e:
+        return f"мост не ответил вовремя ({e}). Это не отказ: запрос мог дойти — не повторяй то же самое вслепую.", True
     except Exception as e:
-        return f"мост недоступен или ошибка: {e}", True
+        return f"ошибка при обращении к мосту: {type(e).__name__}: {e}", True
 
 
 def main():

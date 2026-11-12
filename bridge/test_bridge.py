@@ -75,7 +75,8 @@ class Bridge(unittest.TestCase):
         r = self.req("win_cmd", "echo 1", session="ss"); self.decide_soon("allow_session")
         httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20)
         r2 = self.req("win_cmd", "echo 2", session="ss")
-        self.assertEqual(r2["state"], "done")                  # вторая — без человека
+        self.assertEqual(r2["state"], "running")               # вторая — без человека (с 12.11 ответ мгновенный: исполнение фоном)
+        self.assertEqual(httpx.get(U + f"/wait/{r2['id']}?timeout=10", timeout=20).json()["state"], "done")
         r3 = self.req("win_cmd", "echo 3", session="other")
         self.assertEqual(r3["state"], "pending")               # другая сессия — снова спрашивать
         self.decide_soon("deny", 0.1); httpx.get(U + f"/wait/{r3['id']}?timeout=10", timeout=20)
@@ -95,7 +96,7 @@ class Bridge(unittest.TestCase):
         try:
             for c in ("reg add HKCU\\Software\\X /v a /d 1", "del /q old.txt", "dir"):
                 r = self.req("win_cmd", c, session="fb")
-                self.assertEqual(r["state"], "done", c)
+                self.assertEqual(httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()["state"], "done", c)
             self.assertIn("полный доступ", httpx.get(U + "/history?n=1").json()[0]["decided_by"])
         finally:
             json.dump({"perms": "normal"}, open(self.settings, "w"))
@@ -104,7 +105,8 @@ class Bridge(unittest.TestCase):
         json.dump({"perms": "light", "v": 2}, open(self.settings, "w"))
         try:
             r = self.req("win_cmd", "where python", session="bp")
-            self.assertEqual(r["state"], "done")                                     # обычное — без человека
+            self.assertEqual(r["state"], "running")                                  # обычное — без человека, исполнение фоном
+            self.assertEqual(httpx.get(U + f"/wait/{r['id']}?timeout=10", timeout=20).json()["state"], "done")
             r = self.req("win_cmd", "reg add HKCU\\Software\\X /v a /d 1", session="bp")
             w = httpx.get(U + f"/wait/{r['id']}?timeout=5", timeout=10).json()
             self.assertEqual(w["state"], "denied"); self.assertIn("реестр", w["output"])  # реестр — отказ сразу
