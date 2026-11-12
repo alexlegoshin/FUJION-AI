@@ -120,6 +120,7 @@ TEST = os.environ.get("DISPATCHER_TEST") == "1"
 import escalation as E          # noqa: E402  (B5)
 import done_check as DC         # noqa: E402  (H4, 01.10)
 import shape as SH              # noqa: E402  (форма агента core ↔ полный, 01.10)
+import loops as LP              # noqa: E402  (повторы вызовов: сворачивание и «петля», 12.11)
 
 
 def load_policy(cfg):
@@ -1016,10 +1017,43 @@ def save_reply(rec):
         pass
 
 
+def gen_phase_kind(obj):
+    """что модель делает по куску потока: "думает" (рассуждение) | "пишет ответ" (текст, вызов инструмента) | None. OpenAI — delta.reasoning_content /
+    content / tool_calls; Anthropic — content_block_start/delta: thinking | text | tool_use"""
+    ch = (obj.get("choices") or [None])[0]
+    if ch:
+        d = ch.get("delta") or {}
+        if d.get("reasoning_content") or d.get("reasoning"):
+            return "думает"
+        if d.get("content") or d.get("tool_calls"):
+            return "пишет ответ"
+        return None
+    t = obj.get("type")
+    if t in ("content_block_start", "content_block_delta"):
+        b = obj.get("content_block") or obj.get("delta") or {}
+        k = b.get("type") or ""
+        if k.startswith("thinking"):
+            return "думает"
+        if k in ("text", "text_delta", "tool_use", "input_json_delta"):
+            return "пишет ответ"
+    return None
+
+
+def gen_phase_absorb(obj, rec):
+    """12.11 (правки 05.11, п. 2): карточка ЦУП различает «читает контекст» / «думает» / «пишет ответ»: фазу генерации берём из самого потока"""
+    k = gen_phase_kind(obj)
+    if k and rec.get("_live") and LIVE.get(rec.get("session"), {}).get("rq") == rec["_live"]:
+        LIVE[rec["session"]]["gen_phase"] = k
+
+
 def absorb(obj, rec):
     """цифры из ответа llama-server: timings (OpenAI) или usage (оба пути) + текст ответа для транскрипта"""
     try:
         reply_absorb(obj, rec)
+    except Exception:
+        pass
+    try:
+        gen_phase_absorb(obj, rec)
     except Exception:
         pass
     t = obj.get("timings") or {}
@@ -1041,6 +1075,12 @@ async def admin_state():
             "consult_running": CONS.running,
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
             "current": GUARD.current, "last": JOURNAL.tail(5)}
+
+
+@app.get("/admin/loops")
+async def admin_loops():
+    """сессии, которые сейчас повторяют один и тот же вызов с тем же результатом (лампа «петля» в ЦУП)"""
+    return {"loops": LP.active()}
 
 
 @app.post("/admin/_forget_seen")
@@ -1216,8 +1256,21 @@ async def add_live(out, snap):
             sl = slots[0]
             tot, done = sl.get("n_prompt_tokens") or 0, sl.get("n_prompt_tokens_processed") or 0
             dec = sum((t.get("n_decoded") or 0) for t in sl.get("next_token") or [])
-            v.update(prompt_total=tot, prompt_done=done, decoded=dec, cached=sl.get("n_prompt_tokens_cache") or 0)
-            v["phase"] = "пишет ответ" if dec or (tot and done >= tot) else "читает контекст"
+            # 12.11 (правки 05.11, п. 2): llama-server считает n_prompt_tokens_processed только по ДОЧИТЫВАЕМОМУ — часть контекста берётся из
+            # кэша слота (n_prompt_tokens_cache). Делили «дочитано» на весь контекст, и при кэше прогресс не доходил до 100 %, а «пишет ответ»
+            # включался поздно. Теперь: нужно дочитать = всего − из кэша; прогресс — от этого числа
+            cache = min(sl.get("n_prompt_tokens_cache") or 0, tot)
+            need = max(tot - cache, 0)
+            v.update(prompt_total=tot, prompt_cached=cache, prompt_need=need, prompt_done=min(done, need), decoded=dec, cached=cache)
+            if dec or v.get("gen_phase"):
+                v["phase"] = v.get("gen_phase") or "пишет ответ"           # «думает» / «пишет ответ» — по тому, что идёт в потоке (см. absorb)
+            elif need and done >= need:
+                v["phase"] = "ждёт первый токен"
+            else:
+                v["phase"] = "читает контекст"
+        elif v.get("phase") == "запрос" and v.get("gen_phase"):
+            v["phase"] = v["gen_phase"]                      # слот не опознан (несколько запросов к модели) — но поток уже идёт, и мы видим какой
+        v.pop("gen_phase", None)
         x["now"] = v
 
 
@@ -1960,6 +2013,13 @@ async def proxy(full: str, request: Request):
     img_note = None
     if client == "agent" and agent != "cup" and body.get("tools") and CFG["route"].get("trim_images", True):
         body, img_note = trim_images(body, SESS.adapter(agent).get("continue_markers", []), int(CFG["route"].get("max_images", 6)))
+    rep_info = None
+    if client == "agent" and agent != "cup" and body.get("tools") and CFG["route"].get("collapse_repeats", True):
+        # 12.11 (правки 05.11, пп. 1.6–1.7): одинаковые подряд вызовы+результаты сворачиваются, длинная серия — подсказка агенту и лампа «петля»
+        body, rep_info = LP.process(body, SESS.adapter(agent).get("continue_markers", []), int(CFG["route"].get("loop_n", LP.LOOP_N)))
+        if rep_info["collapsed"] or rep_info["loop"]:
+            img_note = "; ".join(x for x in (img_note, f"повторов свёрнуто: {rep_info['collapsed']}" if rep_info["collapsed"] else None,
+                                             f"ПЕТЛЯ: {rep_info['loop']['tool']} ×{rep_info['loop']['n']}" if rep_info["loop"] else None) if x)
     est = est_tokens(body)
     u = last_user(body, SESS.adapter(agent).get("continue_markers", []))
     rec = dict(ts=time.time(), client=client, agent=agent, sid=sid, path=up_path, model_req=body.get("model"), stream=int(bool(body.get("stream"))),
@@ -1969,6 +2029,8 @@ async def proxy(full: str, request: Request):
     # /admin/alias, что это та же сессия — иначе для Диспетчера новая: шаги снова с первого, лестница и память провала сброшены
     sid_key = ALIAS.get(f"{agent}:{sid}", "").split(":", 1)[-1] if sid and f"{agent}:{sid}" in ALIAS else sid
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid_key))
+    if rep_info is not None and not rec.get("service"):
+        LP.register(rec.get("session"), rep_info)
     if client == "agent" and agent != "cup":
         est = shaped_est(body, agent, rec.get("session"), est)      # 07.10: что модель реально увидит в форме этой ступени
         rec["est_tokens"] = est

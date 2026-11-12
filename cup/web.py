@@ -658,6 +658,22 @@ async def agent_launches():
             x["bridge_hello"] = hello.get(f"{x['agent']}:{x['rid']}")
     except Exception:
         pass
+    try:        # 12.11 (правки 05.11, п. 8): лампа «петля» — агент опрашивает задачу моста, а её журнал не меняется (мост: /loops)
+        loops = {(l["agent"], l["session"]): {"what": l["job"], "n": l["n"], "how": "опрашивает задачу, а её журнал не меняется"}
+                 for l in (await HC.get(f"{BRIDGE}/loops", timeout=3)).json()}
+        for x in L:
+            x["loop"] = loops.get((x["agent"], x["rid"]))
+    except Exception:
+        for x in L:
+            x["loop"] = None
+    try:        # то же в Диспетчере: тот же вызов с тем же результатом N раз подряд (сессия Диспетчера — по живой записи карточки)
+        dl = {l["session"]: l for l in (await HC.get(f"{DISP}/admin/loops", timeout=3)).json().get("loops", [])}
+        for x in L:
+            l = dl.get((x["live"] or {}).get("session"))
+            if l and not x.get("loop"):
+                x["loop"] = {"what": l["tool"], "n": l["n"], "how": "повторяет вызов с тем же результатом"}
+    except Exception:
+        pass
     try:        # 02.10: последняя консультация по сессии (ответ ждёт / доставлен в шаг N / не отправлять)
         cons = (await HC.get(f"{DISP}/admin/consults?n=60", timeout=5)).json().get("items", [])
     except Exception:

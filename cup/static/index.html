@@ -824,12 +824,13 @@ async function launches(){
     // 07.10: идущий сейчас запрос (Диспетчер /admin/ladder → now): фаза, модель, прогресс слота, сколько длится
     const w = v && v.now, kk = t => t >= 1000 ? (t / 1000).toFixed(1) + "K" : String(t), mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     const nowHtml = w ? `<div class="prev" title="запрос агента к модели, идёт прямо сейчас">● сейчас${w.sub ? " (подагент)" : ""}: ${esc(w.model || "модель выбирается")} — ${esc(w.phase)}${
-        w.phase === "читает контекст" && w.prompt_total ? ` ${kk(w.prompt_done)} из ${kk(w.prompt_total)} (${Math.round(100 * w.prompt_done / w.prompt_total)} %)` : ""}${
-        w.phase === "пишет ответ" ? ` · ${w.decoded || 0} ток.` : ""} · ${mmss(w.age_s || 0)}</div>` : "";
+        w.prompt_total && ["читает контекст", "ждёт первый токен"].includes(w.phase) ? ` — контекст ${kk(w.prompt_total)}${w.prompt_cached ? `: ${kk(w.prompt_cached)} из кэша, ` : ": "}дочитано ${kk(w.prompt_done)} из ${kk(w.prompt_need ?? w.prompt_total)}${w.prompt_need ? ` (${Math.round(100 * w.prompt_done / w.prompt_need)} %)` : ""}` : ""}${
+        ["пишет ответ", "думает"].includes(w.phase) ? ` · ${w.decoded || 0} ток.` : ""} · ${mmss(w.age_s || 0)}</div>` : "";
+    const loopLamp = (x.loop) ? `<span class="pill p-warn" title="агент ${esc(x.loop.how)}: «${esc(x.loop.what)}», ${x.loop.n} раз подряд — зациклился; ему уже подсказали остановиться">петля</span>` : "";
     // 07.10: получил ли агент инструменты моста к Windows (MCP подключился); у prime моста нет by design
     const brP = x.agent === "prime" ? "" : x.bridge_hello ? '<span class="pill p-ok" title="агент получил инструменты моста к Windows">мост ✓</span>'
       : (Date.now() / 1000 - x.created > 90 && v && v.seen && Date.now() / 1000 - v.seen < 600) ? '<span class="pill p-warn" title="MCP-сервер моста не отдал агенту инструменты: Windows-команды агенту недоступны (проверь пакет mcp / конфиг агента)">мост не подключён</span>' : "";
-    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}${brP}
+    return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}${brP}${loopLamp}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${w ? " · работает сейчас" : v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
       ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}${nowHtml}
       ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}

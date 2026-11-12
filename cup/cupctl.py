@@ -329,14 +329,19 @@ def c_agents_list(a):
                      else f"ступень {v.get('rung')}/{len(lad) - 1}: {rung_label(lad[v['rung']] if lad and v.get('rung') is not None and v['rung'] < len(lad) else None)}")
             n = len(x.get("chain") or [])
             br = "" if x["agent"] == "prime" else " [мост ✓]" if x.get("bridge_hello") else " [мост не подключён]" if time.time() - (x.get("created") or 0) > 90 and time.time() - (v.get("seen") or 0) < 600 else ""
-            print(f"\n■ {x['agent']} · {x['project']}  [{state}]{' [' + PERM_NAME[x['perms']] + ']' if x.get('perms') in PERM_NAME else ''}{br}")
+            lp = x.get("loop")
+            lamp = f" [ПЕТЛЯ: {lp['what']} ×{lp['n']}]" if lp else ""
+            print(f"\n■ {x['agent']} · {x['project']}  [{state}]{' [' + PERM_NAME[x['perms']] + ']' if x.get('perms') in PERM_NAME else ''}{br}{lamp}")
             print(f"  {x['rid']} · начат {ago(x.get('created_first') or x['created'])}{(' · продолжений %d, последнее %s' % (n - 1, ago(x['created']))) if n > 1 else ''}"
                   f"{' · активен ' + ago(v['seen']) if v.get('seen') else ''}  сессия {v.get('session') or '—'}")
             w = v.get("now")                        # 07.10: строка «● сейчас: …» карточки
             if w:
                 kk = lambda t: f"{t / 1000:.1f}K" if t >= 1000 else str(t)
-                prog = (f" {kk(w['prompt_done'])} из {kk(w['prompt_total'])} ({round(100 * w['prompt_done'] / w['prompt_total'])} %)"
-                        if w.get("phase") == "читает контекст" and w.get("prompt_total") else f" · {w.get('decoded') or 0} ток." if w.get("phase") == "пишет ответ" else "")
+                need = w.get("prompt_need") if w.get("prompt_need") is not None else w.get("prompt_total")
+                prog = (f" — контекст {kk(w['prompt_total'])}{': ' + kk(w['prompt_cached']) + ' из кэша, ' if w.get('prompt_cached') else ': '}"
+                        f"дочитано {kk(w['prompt_done'])} из {kk(need)}{' (%d %%)' % round(100 * w['prompt_done'] / need) if need else ''}"
+                        if w.get("phase") in ("читает контекст", "ждёт первый токен") and w.get("prompt_total")
+                        else f" · {w.get('decoded') or 0} ток." if w.get("phase") in ("пишет ответ", "думает") else "")
                 print(f"  ● сейчас{' (подагент)' if w.get('sub') else ''}: {w.get('model') or 'модель выбирается'} — {w.get('phase')}{prog} · {w.get('age_s', 0) // 60}:{w.get('age_s', 0) % 60:02d}")
             if not pin and v.get("tried"):
                 print(f"  пробовали: {'; '.join(v['tried'][-2:])}")
