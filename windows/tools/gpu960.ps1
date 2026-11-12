@@ -6,7 +6,7 @@
 # gpu960.ps1 <exe> [аргументы программы...]       (из ярлыков — через run_hidden.vbs, без мелькания консоли)
 param([Parameter(Mandatory)][string]$Exe, [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
 $Gpu = 'GTX 960'
-$log = 'E:\Documents\Claude Code\_outside\logs\gpu960.log'
+$log = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\gpu960.log'
 function Log($m) { try { Add-Content -Path $log -Value ("{0:yyyy-MM-dd HH:mm:ss}  {1}" -f (Get-Date), $m) } catch {} }
 
 function Get-GpuLuid([string]$name) {

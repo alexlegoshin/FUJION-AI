@@ -1,9 +1,9 @@
 ﻿param([switch]$DryRun)
 # Шаг 20: ярлыки ЦУП в «Пуск» → папка FUJION (английские названия, правило «Пуска»). Запуск — FUJION_startmenu_cup.cmd (админ).
 $ErrorActionPreference = 'Stop'
-$Log = 'E:\Documents\Claude Code\_outside\logs\20_startmenu_fujion_cup.log'
+$Log = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\20_startmenu_fujion_cup.log'
 $Dir = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\FUJION'
-$Out = 'E:\Documents\Claude Code\_outside'
+$Out = 'F:\Documents\Agents_Utilities\Claude Code\_outside'
 function Write-Step($t) { $l = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $t"; Write-Host $l; if (-not $DryRun) { Add-Content -Path $Log -Value $l -Encoding UTF8 } }
 $Items = @(
   @{ Name = 'FUJION Control Center'; Target = "$Out\FUJION_ЦУП.cmd";          Icon = "$env:SystemRoot\System32\imageres.dll,-1023"; Win = 7; Desc = 'ЦУП FUJION: поднять стек в WSL и открыть пульт' },

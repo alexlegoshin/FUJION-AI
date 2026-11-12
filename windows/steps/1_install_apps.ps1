@@ -1,6 +1,6 @@
 ﻿# Шаг 1. Установка программ из проверенных установщиков (SHA256 сверены с манифестами winget 26.09.2026).
 # Всё — «для всех пользователей», тихо. Лог: ..\logs\1_install_apps.log
-$dir = 'E:\Documents\Claude Code\_outside\installers'
+$dir = 'F:\Documents\Agents_Utilities\Claude Code\_outside\installers'
 $L = New-Object System.Collections.Generic.List[string]
 $hash = @{
   'dopamine.exe'  = '560956E1A04597FEDDCB90908A341227D536177866B35A432F15EC30BECCA009'
@@ -33,5 +33,5 @@ foreach ($p in $plan) {
 # где встали
 $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
 Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object DisplayName -match 'Dopamine|Pinta|Zettlr|Tad|DB Browser|TablePlus|F3D' | ForEach-Object { $L.Add("  стоит: $($_.DisplayName) $($_.DisplayVersion) | $($_.InstallLocation)") }
-New-Item -ItemType Directory -Force 'E:\Documents\Claude Code\_outside\logs' | Out-Null
-[IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\1_install_apps.log', $L, (New-Object Text.UTF8Encoding $true))
+New-Item -ItemType Directory -Force 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs' | Out-Null
+[IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\1_install_apps.log', $L, (New-Object Text.UTF8Encoding $true))

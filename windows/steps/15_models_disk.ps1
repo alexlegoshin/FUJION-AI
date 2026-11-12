@@ -3,7 +3,7 @@ param([switch]$DryRun)
 $L = New-Object System.Collections.Generic.List[string]
 function Add-Log([string]$m) { $L.Add($m); Write-Host "   $m" }
 $v = 'D:\WSL\models.vhdx'; $maxMB = 194560; $bytes = [int64]$maxMB * 1MB; $F = 'C:\ProgramData\FUJION'
-$logf = "E:\Documents\Claude Code\_outside\logs\15_models_disk$(if ($DryRun) {'_dryrun'}).log"
+$logf = "F:\Documents\Agents_Utilities\Claude Code\_outside\logs\15_models_disk$(if ($DryRun) {'_dryrun'}).log"
 function Save-Log { [IO.File]::WriteAllLines($logf, $L, (New-Object Text.UTF8Encoding $true)) }
 
 # 1. vhdx
@@ -37,8 +37,8 @@ if ($fresh) {
 # 3. скрипт подключения и задача (повышенные права, без UAC; при входе + по запросу)
 Add-Log "mount_models.ps1 -> $F; задача \FUJION\Mount models (Alexey, highest, при входе +30 с)"
 if (-not $DryRun) {
-  Copy-Item 'E:\Documents\Claude Code\_outside\tools\mount_models.ps1' "$F\mount_models.ps1" -Force
-  if (-not (Test-Path "$F\run_hidden.vbs")) { Copy-Item 'E:\Documents\Claude Code\_outside\tools\run_hidden.vbs' "$F\run_hidden.vbs" }
+  Copy-Item 'F:\Documents\Agents_Utilities\Claude Code\_outside\tools\mount_models.ps1' "$F\mount_models.ps1" -Force
+  if (-not (Test-Path "$F\run_hidden.vbs")) { Copy-Item 'F:\Documents\Agents_Utilities\Claude Code\_outside\tools\run_hidden.vbs' "$F\run_hidden.vbs" }
   $user = "$env:COMPUTERNAME\Alexey Legoshin"
   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo `"$F\run_hidden.vbs`" `"$F\mount_models.ps1`""
   $t = New-ScheduledTaskTrigger -AtLogOn -User $user; $t.Delay = 'PT30S'

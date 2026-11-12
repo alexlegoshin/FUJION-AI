@@ -1,6 +1,6 @@
 chcp 65001 >nul
 @echo off
-rem Чат с моделью без цензуры: без интернета, без команд, только закрытая папка E:\Documents\Agents\Offline (чтение).
+rem Чат с моделью без цензуры: без интернета, без команд, только закрытая папка F:\Documents\Agents_Utilities\Offline (чтение).
 rem Модель: free-qwen (по умолчанию) или free-gemma — FUJION_offline_chat.cmd gemma
 rem Первая загрузка модели ~4 мин. Выход — /q
 set M=free-qwen

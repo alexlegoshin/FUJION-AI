@@ -8,7 +8,7 @@ if %errorlevel% neq 0 (
   exit /b
 )
 echo  [1/1] Подкачка: C: -^> G: (по выбору системы) + файл дампа 6 ГБ на C:. Применится после ПЕРЕЗАГРУЗКИ.
-powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\Claude Code\_outside\steps\18_pagefile_seagate.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Documents\Agents_Utilities\Claude Code\_outside\steps\18_pagefile_seagate.ps1"
 echo.
 echo  Перезагрузись, когда закончатся загрузки моделей и стенд.
 pause

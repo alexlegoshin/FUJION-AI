@@ -3,7 +3,7 @@
 param([switch]$DryRun)
 $A = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs'
 $U = 'C:\Users\Alexey Legoshin\AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
-$ARC = 'E:\Documents\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_delta'
+$ARC = 'F:\Documents\Agents_Utilities\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_delta'
 $L = New-Object System.Collections.Generic.List[string]
 function Add-Log([string]$m) { $L.Add($m); Write-Host "   $m" }
 function Move-Shortcut([string]$src, [string]$dstDir, [string]$name = '') {
@@ -28,4 +28,4 @@ foreach ($d in "$U\Steam", "$U\Rockstar Games") {
   if ((Test-Path $d) -and -not (Get-ChildItem $d -Recurse -File -ErrorAction SilentlyContinue)) { Add-Log "пустая папка -> архив: $($d.Replace($U,'USER'))"; if (-not $DryRun) { Move-Item $d "$ARC\empty_$(Split-Path $d -Leaf)" -Force } }
 }
 if (-not $DryRun) { & "$env:SystemRoot\System32\ie4uinit.exe" -show }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\17_startmenu_delta$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\17_startmenu_delta$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

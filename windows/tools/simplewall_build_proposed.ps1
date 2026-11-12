@@ -1,7 +1,7 @@
 ﻿# Готовит ПРЕДЛАГАЕМЫЙ профиль simplewall (живой profile.xml НЕ трогает): копия + правки из аудита 02.10.
 # Результат: _outside\simplewall\profile_proposed.xml и список изменений. Применяет Алексей: simplewall → Файл → Импорт.
 $live = "$env:USERPROFILE\AppData\Roaming\Henry++\simplewall\profile.xml"
-$outDir = 'E:\Documents\Claude Code\_outside\simplewall'; New-Item -ItemType Directory $outDir -Force | Out-Null
+$outDir = 'F:\Documents\Agents_Utilities\Claude Code\_outside\simplewall'; New-Item -ItemType Directory $outDir -Force | Out-Null
 $stamp = Get-Date -Format yyyy-MM-dd_HHmm
 Copy-Item $live "$outDir\profile_живой_до_правок_$stamp.xml" -Force          # снимок текущего — для отката
 $doc = New-Object Xml.XmlDocument; $doc.PreserveWhitespace = $true; $doc.Load($live)

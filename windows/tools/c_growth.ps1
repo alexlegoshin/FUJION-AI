@@ -31,7 +31,7 @@ function Get-SizeGB([string]$p) {
   if (-not $i.PSIsContainer) { return [math]::Round($i.Length / 1GB, 2) }
   [math]::Round(((Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1GB, 2)
 }
-$csv = 'E:\Documents\Claude Code\_outside\logs\c_growth.csv'
+$csv = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\c_growth.csv'
 $prev = @{}
 if (Test-Path $csv) {
   $rows = Import-Csv $csv -Delimiter ';' -Encoding UTF8

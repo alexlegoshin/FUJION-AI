@@ -8,6 +8,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 echo  [1/1] Диск моделей D:\WSL\models.vhdx (до 190 ГБ, ext4) + задача подключения без UAC ...
-powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\Claude Code\_outside\steps\15_models_disk.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Documents\Agents_Utilities\Claude Code\_outside\steps\15_models_disk.ps1"
 echo.
 pause

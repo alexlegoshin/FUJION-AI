@@ -7,7 +7,7 @@ $act = "//B //Nologo `"$v`" `"$F\downloads_cleanup.ps1`" -Days 14"
 Add-Log "run_hidden.vbs -> $v"
 Add-Log "задача \FUJION\Downloads cleanup: wscript.exe $act"
 if (-not $DryRun) {
-  Copy-Item 'E:\Documents\Claude Code\_outside\tools\run_hidden.vbs' $v -Force
+  Copy-Item 'F:\Documents\Agents_Utilities\Claude Code\_outside\tools\run_hidden.vbs' $v -Force
   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $act
   Set-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Downloads cleanup' -Action $a | Out-Null
   $t = Get-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Downloads cleanup'
@@ -19,4 +19,4 @@ if (-not $DryRun) {
   Add-Log ("пробный запуск: {0}, код {1}" -f $i.LastRunTime, $i.LastTaskResult)
   Get-Content 'C:\Users\Alexey Legoshin\AppData\Local\FUJION\downloads_cleanup.log' -Tail 2 -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Add-Log "  лог: $_" }
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\13_hidden_cleanup$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\13_hidden_cleanup$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

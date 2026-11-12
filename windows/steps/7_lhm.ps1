@@ -2,7 +2,7 @@
 # настройки LHM (веб-сервер только на 127.0.0.1:8085 — источник данных для сторожа; старт свёрнутым в трей),
 # автозапуск при входе с повышенными правами (задача \FUJION\LibreHardwareMonitor).
 $L = New-Object System.Collections.Generic.List[string]
-$setup = 'E:\Documents\Claude Code\_outside\installers\PawnIO_setup.exe'
+$setup = 'F:\Documents\Agents_Utilities\Claude Code\_outside\installers\PawnIO_setup.exe'
 $s = Get-AuthenticodeSignature $setup
 if (Get-Service PawnIO -ErrorAction SilentlyContinue) { $L.Add('PawnIO уже стоит') }
 elseif ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*CN=namazso.eu*') {
@@ -36,4 +36,4 @@ $L.Add("задача автозапуска: код $LASTEXITCODE")
 & schtasks.exe /run /tn '\FUJION\LibreHardwareMonitor' | Out-Null
 [Threading.Thread]::Sleep(8000)
 try { $j = Invoke-RestMethod -Uri 'http://127.0.0.1:8085/data.json' -TimeoutSec 10; $L.Add("веб-сервер LHM отвечает: " + ($j.Children.Children.Text -join ' | ')) } catch { $L.Add("!! веб-сервер LHM не ответил: $($_.Exception.Message)") }
-[IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\7_lhm.log', $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\7_lhm.log', $L, (New-Object Text.UTF8Encoding $true))

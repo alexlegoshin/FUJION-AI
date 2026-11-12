@@ -5,7 +5,7 @@
 param([switch]$DryRun)
 $L = New-Object System.Collections.Generic.List[string]
 function Add-Log([string]$m) { $L.Add($m); Write-Host "   $m" }
-$T = 'E:\Documents\Claude Code\_outside\tools'
+$T = 'F:\Documents\Agents_Utilities\Claude Code\_outside\tools'
 $pairs = @(@("$T\wsl_compact_boot.ps1", 'C:\ProgramData\FUJION\wsl_compact_boot.ps1'), @("$T\mount_models.ps1", 'C:\ProgramData\FUJION\mount_models.ps1'))
 $bad = 0
 foreach ($pp in $pairs) { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($pp[0], [ref]$null, [ref]$e); if ($e.Count) { $bad++; Add-Log "СИНТАКСИС $($pp[0]): ошибок $($e.Count)" } }
@@ -30,4 +30,4 @@ elseif ($DryRun) {
     Add-Log "[4/4] пробный запуск: код $((Get-ScheduledTaskInfo -TaskPath '\FUJION\' -TaskName 'WSL compact').LastTaskResult)"
     if (Test-Path 'C:\ProgramData\FUJION\wsl_compact.log') { Get-Content 'C:\ProgramData\FUJION\wsl_compact.log' -Tail 3 -Encoding UTF8 | ForEach-Object { Add-Log "      $_" } }
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\23_wsl_compact_boot$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\23_wsl_compact_boot$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

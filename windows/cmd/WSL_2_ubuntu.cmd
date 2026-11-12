@@ -2,9 +2,9 @@
 chcp 65001 >nul
 title FUJION: WSL part 2 - Ubuntu 24.04 in C:\WSL
 rem Без прав администратора. Запускать ПОСЛЕ FUJION_admin.cmd и перезагрузки.
-set "ROOTFS=E:\Documents\Claude Code\_outside\installers\wsl\ubuntu-24.04-wsl.rootfs.tar.gz"
+set "ROOTFS=F:\Documents\Agents_Utilities\Claude Code\_outside\installers\wsl\ubuntu-24.04-wsl.rootfs.tar.gz"
 set "DEST=C:\WSL\Ubuntu-24.04"
-set "LOG=E:\Documents\Claude Code\_outside\logs\wsl_2_ubuntu.log"
+set "LOG=F:\Documents\Agents_Utilities\Claude Code\_outside\logs\wsl_2_ubuntu.log"
 wsl --version
 if errorlevel 1 (
   echo WSL ещё не установлен или не было перезагрузки. Сначала FUJION_admin.cmd и перезагрузка.

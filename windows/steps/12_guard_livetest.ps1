@@ -10,7 +10,7 @@ $distro = 'Ubuntu-24.04'
 New-Item -ItemType Directory -Force $TD | Out-Null
 
 # сценарий: 2 строки нормы, потом сокет 82 °C без остывания (HWiNFO-формат, колонка «ЦП [°C]»)
-$lines = [IO.File]::ReadAllLines('E:\Documents\Claude Code\_outside\guard\tests\1_norma.csv', [Text.Encoding]::UTF8)
+$lines = [IO.File]::ReadAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\guard\tests\1_norma.csv', [Text.Encoding]::UTF8)
 $hdr = $lines[0]; $idx = [array]::IndexOf(($hdr -replace '^\uFEFF','' -split ','), '"ЦП [°C]"')
 $row = $lines[1] -split ','
 $out = New-Object System.Collections.Generic.List[string]; $out.Add($hdr)
@@ -20,8 +20,8 @@ $csv = "$TD\live_socket82.csv"
 Add-Log "сценарий: $csv (колонка сокета $idx, 2×55 + 16×82 °C, шаг 1.5 с)"
 
 if ($DryRun) {
-  & powershell -NoProfile -ExecutionPolicy Bypass -File 'E:\Documents\Claude Code\_outside\guard\guard.ps1' -Replay $csv -ReplayDelayMs 0 -LogPath "$TD\dryrun.log" | ForEach-Object { Add-Log "  $_" }
-  [IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\12_guard_livetest_dryrun.log', $L, (New-Object Text.UTF8Encoding $true)); return
+  & powershell -NoProfile -ExecutionPolicy Bypass -File 'F:\Documents\Agents_Utilities\Claude Code\_outside\guard\guard.ps1' -Replay $csv -ReplayDelayMs 0 -LogPath "$TD\dryrun.log" | ForEach-Object { Add-Log "  $_" }
+  [IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\12_guard_livetest_dryrun.log', $L, (New-Object Text.UTF8Encoding $true)); return
 }
 
 # подставной стресс-тест
@@ -67,4 +67,4 @@ $post | ForEach-Object { Add-Log "WSL после: $_" }
 Add-Log ('архив сбоев теста: ' + ((Get-ChildItem "$TD\incidents" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' [' + ((Get-ChildItem $_.FullName | ForEach-Object Name) -join ', ') + ']' }) -join '; '))
 Add-Log '--- журнал теста (от SYSTEM):'
 Get-Content $tl -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { Add-Log "  $_" }
-[IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\12_guard_livetest.log', $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\12_guard_livetest.log', $L, (New-Object Text.UTF8Encoding $true))

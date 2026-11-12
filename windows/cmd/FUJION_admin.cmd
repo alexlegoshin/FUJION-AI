@@ -8,7 +8,7 @@ if %errorlevel% neq 0 (
   powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
   exit /b
 )
-set "O=E:\Documents\Claude Code\_outside"
+set "O=F:\Documents\Agents_Utilities\Claude Code\_outside"
 set "S=%O%\steps"
 set "RUN=powershell -NoProfile -ExecutionPolicy Bypass -File"
 if not exist "%O%\logs" mkdir "%O%\logs"

@@ -23,7 +23,7 @@ Write-Host ("  было записей: {0}, добавляю в начало: {
 foreach ($d in $addF) { Write-Host "  + (начало) $d" }
 foreach ($d in $addB) { Write-Host "  + (конец)  $d" }
 if ($DryRun -or ($addF.Count + $addB.Count) -eq 0) { Write-Host '  (ничего не записано)'; return }
-$bk = 'E:\Documents\Claude Code\_outside\backups'
+$bk = 'F:\Documents\Agents_Utilities\Claude Code\_outside\backups'
 New-Item -ItemType Directory -Force $bk | Out-Null
 $bf = Join-Path $bk ('path_user_' + (Get-Date -Format 'yyyy-MM-dd_HHmmss') + '.txt')
 [IO.File]::WriteAllText($bf, $raw, (New-Object Text.UTF8Encoding $false))

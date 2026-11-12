@@ -9,10 +9,10 @@
 #     row), then restarts explorer. One waiter at a time (mutex); gives up if explorer was restarted meanwhile
 #     or after 12 h. ADM kills scripts after 15 s, hence the detached process (WMI Win32_Process.Create).
 # Params: -DryRun = only report the decision, -Force = treat as "needed" (test), -Wait = waiter mode (internal).
-# Log: E:\Documents\Claude Code\_outside\logs\adm_keep_accent.log
+# Log: F:\Documents\Agents_Utilities\Claude Code\_outside\logs\adm_keep_accent.log
 param([switch]$DryRun, [switch]$Force, [switch]$Wait)
 $self = $MyInvocation.MyCommand.Path
-$log = 'E:\Documents\Claude Code\_outside\logs\adm_keep_accent.log'
+$log = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\adm_keep_accent.log'
 function Log($m) { try { Add-Content -Path $log -Value ("{0:yyyy-MM-dd HH:mm:ss}  {1}{2}" -f (Get-Date), $(if ($Wait) { '[waiter] ' } else { '' }), $m) } catch {} }
 
 Add-Type -TypeDefinition @'

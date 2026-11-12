@@ -6,13 +6,13 @@ $F = 'C:\ProgramData\FUJION'; $SM = 'C:\ProgramData\Microsoft\Windows\Start Menu
 Add-Log 'сторож: новый guard.ps1 (старый -> guard.ps1.v2), перезапуск задачи'
 if (-not $DryRun) {
   Copy-Item "$F\guard.ps1" "$F\guard.ps1.v2" -Force
-  Copy-Item 'E:\Documents\Claude Code\_outside\guard\guard.ps1' "$F\guard.ps1" -Force
+  Copy-Item 'F:\Documents\Agents_Utilities\Claude Code\_outside\guard\guard.ps1' "$F\guard.ps1" -Force
   Stop-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard'; [Threading.Thread]::Sleep(2000)
   Start-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard'; [Threading.Thread]::Sleep(6000)
   Add-Log ('сторож: ' + (Get-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard').State)
   Get-Content "$F\guard.log" -Tail 2 -Encoding UTF8 | ForEach-Object { Add-Log "  $_" }
 }
-$inst = 'E:\Documents\Claude Code\_outside\installers\OBS-Studio-32.2.2-Windows-x64-Installer.exe'
+$inst = 'F:\Documents\Agents_Utilities\Claude Code\_outside\installers\OBS-Studio-32.2.2-Windows-x64-Installer.exe'
 $ok = (Get-FileHash $inst).Hash -eq 'C3A0B880ADBE64DC4BCB68F93016916AB5B55AE43FD227115287BF80257D92DC'
 Add-Log ("OBS: SHA256 " + $(if ($ok) {'совпал'} else {'НЕ СОВПАЛ — не ставлю'}))
 if ($ok -and -not $DryRun) {
@@ -23,8 +23,8 @@ if ($ok -and -not $DryRun) {
     New-Item -ItemType Directory -Force "$SM\Media" | Out-Null
     $lnk = Get-ChildItem $d -Filter '*.lnk' | Where-Object { $_.Name -notmatch '(?i)uninstall|удал' } | Select-Object -First 1
     if ($lnk) { Move-Item $lnk.FullName "$SM\Media\OBS Studio.lnk" -Force; Add-Log 'ярлык -> Пуск\Media\OBS Studio' }
-    $arc = 'E:\Documents\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_obs'
+    $arc = 'F:\Documents\Agents_Utilities\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_obs'
     New-Item -ItemType Directory -Force $arc | Out-Null; Move-Item $d $arc -Force; Add-Log "остальное из папки OBS -> $arc"
   }
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\16_guard_obs$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\16_guard_obs$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

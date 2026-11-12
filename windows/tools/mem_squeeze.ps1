@@ -2,7 +2,7 @@
 # В отличие от mem_hog.ps1 добирает память, когда она освобождается (сброс кэша WSL, выгрузка модели), и отдаёт, если свободно < MinGB.
 # mem_squeeze.ps1 -TargetGB 0.8 -Seconds 240 [-MaxGB 20] [-MinGB 0.4] [-Log путь]
 param([double]$TargetGB = 0.8, [int]$Seconds = 240, [double]$MaxGB = 20, [double]$MinGB = 0.4, [double]$StepGB = 0.25,
-      [string]$Log = "E:\Documents\Claude Code\_outside\logs\mem_squeeze.log")
+      [string]$Log = "F:\Documents\Agents_Utilities\Claude Code\_outside\logs\mem_squeeze.log")
 $blocks = New-Object System.Collections.Generic.List[byte[]]
 $free = { (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB }
 $gdisk = (Get-Counter -ListSet PhysicalDisk).PathsWithInstances | ? { $_ -like '*G:)\Avg. Disk sec/Transfer' } | select -First 1

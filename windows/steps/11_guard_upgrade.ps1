@@ -9,10 +9,10 @@ $F   = 'C:\ProgramData\FUJION'
 $src = 'C:\Users\Alexey Legoshin\scoop\apps\librehardwaremonitor\current'
 $lhm = "$F\lhm"
 $SM  = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Hardware'
-$ARC = 'E:\Documents\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_lhm'
+$ARC = 'F:\Documents\Agents_Utilities\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_lhm'
 
 # (а) guard.ps1 — старый в архив рядом
-$new = 'E:\Documents\Claude Code\_outside\guard\guard.ps1'
+$new = 'F:\Documents\Agents_Utilities\Claude Code\_outside\guard\guard.ps1'
 Add-Log "guard.ps1: $F\guard.ps1 -> guard.ps1.v1 (архив), новый из _outside\guard"
 if (-not $DryRun) {
   if (-not (Test-Path "$F\guard.ps1.v1")) { Copy-Item "$F\guard.ps1" "$F\guard.ps1.v1" }
@@ -62,5 +62,5 @@ if (-not $DryRun) {
   Add-Log ('Guard: ' + (Get-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard').State)
   Get-Content "$F\guard.log" -Tail 3 -Encoding UTF8 | ForEach-Object { Add-Log "  $_" }
 }
-New-Item -ItemType Directory -Force 'E:\Documents\Claude Code\_outside\logs' | Out-Null
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\11_guard_upgrade$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+New-Item -ItemType Directory -Force 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs' | Out-Null
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\11_guard_upgrade$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

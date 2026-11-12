@@ -17,7 +17,7 @@ if (-not (Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue)) { Sta
 
 # (б) сторож
 $dst = 'C:\ProgramData\FUJION\guard.ps1'
-Copy-Item 'E:\Documents\Claude Code\_outside\guard\guard.ps1' $dst -Force
+Copy-Item 'F:\Documents\Agents_Utilities\Claude Code\_outside\guard\guard.ps1' $dst -Force
 $a2 = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dst`""
 $t2 = New-ScheduledTaskTrigger -AtStartup
 $p2 = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
@@ -27,4 +27,4 @@ Start-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard'
 [Threading.Thread]::Sleep(12000)
 $L.Add("сторож: задача " + (Get-ScheduledTask -TaskPath '\FUJION\' -TaskName 'Guard').State)
 $L.Add('--- guard.log:'); Get-Content 'C:\ProgramData\FUJION\guard.log' -Tail 4 -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $L.Add("  $_") }
-[IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\9_guard.log', $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\9_guard.log', $L, (New-Object Text.UTF8Encoding $true))

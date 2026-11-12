@@ -81,7 +81,7 @@ foreach ($app in $map.Keys) {
   $L.Add(("{0,-11} {1} | свои ProgID программы: {2}, созданы FUJION.*: {3}" -f $app, $exe, $own, $our))
 }
 $xml.Add('</DefaultAssociations>')
-$out = if ($DryRun) { 'E:\Documents\Claude Code\_outside\logs\default_apps_preview.xml' } else { 'C:\ProgramData\FUJION\default_apps.xml' }
+$out = if ($DryRun) { 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\default_apps_preview.xml' } else { 'C:\ProgramData\FUJION\default_apps.xml' }
 New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
 [IO.File]::WriteAllLines($out, $xml, (New-Object Text.UTF8Encoding $false))
 if (-not $DryRun) {
@@ -90,5 +90,5 @@ if (-not $DryRun) {
   $L.Add("политика включена: $out (применится при следующем входе в систему)")
 }
 $L.Add("ассоциаций в XML: $($xml.Count - 3)")
-New-Item -ItemType Directory -Force 'E:\Documents\Claude Code\_outside\logs' | Out-Null
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\2_default_apps$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+New-Item -ItemType Directory -Force 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs' | Out-Null
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\2_default_apps$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

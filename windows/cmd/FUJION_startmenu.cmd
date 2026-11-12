@@ -8,6 +8,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 echo  [1/1] Пуск: OBS и Flowframes в Media, WSL в Development, игры в Games ...
-powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\Claude Code\_outside\steps\17_startmenu_delta.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Documents\Agents_Utilities\Claude Code\_outside\steps\17_startmenu_delta.ps1"
 echo.
 pause

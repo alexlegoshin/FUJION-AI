@@ -4,9 +4,9 @@
 param([switch]$DryRun, [switch]$Rollback)
 $ErrorActionPreference = 'Stop'
 $we   = 'G:\SteamLibrary\steamapps\common\wallpaper_engine'
-$src  = 'E:\Documents\Claude Code\_outside\installers\dxvk-3.1.1\dxvk-3.1.1\x64'
+$src  = 'F:\Documents\Agents_Utilities\Claude Code\_outside\installers\dxvk-3.1.1\dxvk-3.1.1\x64'
 $svc  = 'Wallpaper Engine Service'
-$log  = 'E:\Documents\Claude Code\_outside\logs\15_wallpaper_dxvk.log'
+$log  = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\15_wallpaper_dxvk.log'
 $hash = @{ 'd3d11.dll' = '0a203b6255c893430f0a8461c618962df04e62aa41538d5a875b21868317cf9f'; 'dxgi.dll' = 'e3c1178eb7f0dd59f91bcfcc257549e5b9cfdb5e8508719293de7f8704f53160' }
 $conf = "# FUJION 02.10: Wallpaper Engine рисует на GTX 960 (TITAN X скрыта от программы).
 # Откат: FUJION_wallpaper_gpu960.cmd rollback

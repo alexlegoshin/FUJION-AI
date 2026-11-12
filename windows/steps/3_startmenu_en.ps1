@@ -2,7 +2,7 @@
 param([switch]$DryRun)
 $A  = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs'
 $U  = 'C:\Users\Alexey Legoshin\AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
-$BK = 'E:\Documents\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_en'
+$BK = 'F:\Documents\Agents_Utilities\Claude Code\_startmenu_backup\' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '_en'
 $RM = "$BK\removed"
 $L  = New-Object System.Collections.Generic.List[string]
 $sysDirs = '^(Accessibility|Accessories|Administrative Tools|System Tools|Windows PowerShell|Maintenance|StartUp|Startup|Steam)$'
@@ -92,5 +92,5 @@ if (-not $DryRun) {
   $L.Add(''); $L.Add('=== RESULT (ALL Programs):'); Get-ChildItem $A -Recurse -Force -Include *.lnk,*.url | Where-Object { ($_.FullName.Substring($A.Length).TrimStart('\') -split '\\')[0] -notmatch '^(Accessibility|Accessories|Administrative Tools|System Tools|Windows PowerShell)$' } | ForEach-Object { $L.Add('  ' + $_.FullName.Substring($A.Length)) }
   $L.Add('=== RESULT (USER Programs, non-system):'); Get-ChildItem $U -Recurse -Force -Include *.lnk,*.url | Where-Object { ($_.FullName.Substring($U.Length).TrimStart('\') -split '\\')[0] -notmatch '^(Accessibility|Accessories|System Tools|Windows PowerShell)$' } | ForEach-Object { $L.Add('  ' + $_.FullName.Substring($U.Length)) }
 }
-New-Item -ItemType Directory -Force 'E:\Documents\Claude Code\_outside\logs' | Out-Null
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\3_startmenu_en$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+New-Item -ItemType Directory -Force 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs' | Out-Null
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\3_startmenu_en$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

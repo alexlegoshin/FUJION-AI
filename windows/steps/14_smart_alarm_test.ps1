@@ -12,7 +12,7 @@ function Invoke-Watch() {
 }
 $j = Get-Content $st -Raw -Encoding UTF8 | ConvertFrom-Json
 Add-Log "эталон Seagate a5 сейчас: $($j.$sn.a5) -> ставлю 1870"
-if ($DryRun) { [IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\14_smart_alarm_test_dryrun.log', $L, (New-Object Text.UTF8Encoding $true)); return }
+if ($DryRun) { [IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\14_smart_alarm_test_dryrun.log', $L, (New-Object Text.UTF8Encoding $true)); return }
 New-Item -ItemType Directory -Force "$F\test" | Out-Null
 Copy-Item $st "$F\test\diskwatch_state.before_test.json" -Force
 $j.$sn.a5 = 1870
@@ -28,4 +28,4 @@ Invoke-Watch
 Get-Content "$F\diskwatch.log" -Encoding UTF8 | Select-Object -Skip $n1 | ForEach-Object { Add-Log "  лог: $_" }
 $a5 = (Get-Content $st -Raw -Encoding UTF8 | ConvertFrom-Json).$sn.a5
 Add-Log ("эталон Seagate a5 после: $a5 " + $(if ($a5 -eq 1880) { '— вернулся, OK' } else { '— НЕ 1880, проверить' }))
-[IO.File]::WriteAllLines('E:\Documents\Claude Code\_outside\logs\14_smart_alarm_test.log', $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines('F:\Documents\Agents_Utilities\Claude Code\_outside\logs\14_smart_alarm_test.log', $L, (New-Object Text.UTF8Encoding $true))

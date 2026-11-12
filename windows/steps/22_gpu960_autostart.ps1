@@ -5,7 +5,7 @@
 param([switch]$DryRun)
 $L = New-Object System.Collections.Generic.List[string]
 function Add-Log([string]$m) { $L.Add($m); Write-Host "   $m" }
-$src = 'E:\Documents\Claude Code\_outside\steps\14_gpu960_shortcuts.ps1'
+$src = 'F:\Documents\Agents_Utilities\Claude Code\_outside\steps\14_gpu960_shortcuts.ps1'
 $dst = 'C:\ProgramData\FUJION\gpu960_shortcuts.ps1'
 $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$e)
 if ($e.Count) { Add-Log "СИНТАКСИС шага 14: ошибок $($e.Count) — ничего не делаю" }
@@ -28,4 +28,4 @@ elseif ($DryRun) {
     Add-Log "[3/3] пробный запуск: код $($info.LastTaskResult)"
     if (Test-Path 'C:\ProgramData\FUJION\gpu960_shortcuts.log') { Get-Content 'C:\ProgramData\FUJION\gpu960_shortcuts.log' -Tail 7 -Encoding UTF8 | ForEach-Object { Add-Log "      $_" } }
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\22_gpu960_autostart$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\22_gpu960_autostart$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

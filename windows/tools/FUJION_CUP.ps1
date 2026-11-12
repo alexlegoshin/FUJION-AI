@@ -5,7 +5,7 @@
 # Повторный запуск при открытом ЦУП — просто показать окно. Журнал — _outside\logs\cup_session.log
 $ErrorActionPreference = 'Continue'
 $ProfileDir = 'E:\Programs\FUJION\cup-chrome'
-$Log = 'E:\Documents\Claude Code\_outside\logs\cup_session.log'
+$Log = 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\cup_session.log'
 function Write-Log([string]$m) { Add-Content -Path $Log -Value ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $m) -Encoding UTF8 }
 function Get-CupChrome { @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*cup-chrome*' }) }
 # 08.10: стадии для заставки загрузки (tools\splash\FujionSplash.exe, её запускает FUJION_CUP.vbs первой); «__close__» — убрать заставку.

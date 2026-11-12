@@ -7,7 +7,7 @@ if %errorlevel% neq 0 (
   powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
   exit /b
 )
-set "S=E:\Documents\Claude Code\_outside\steps"
+set "S=F:\Documents\Agents_Utilities\Claude Code\_outside\steps"
 echo  [1/2] Автоочистка Downloads: запуск без мелькания окна + пробный прогон ...
 echo        (если сейчас НИЧЕГО не мелькнуло - готово)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%S%\13_hidden_cleanup.ps1"

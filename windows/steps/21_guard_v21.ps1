@@ -3,7 +3,7 @@ param([switch]$DryRun)
 $L = New-Object System.Collections.Generic.List[string]
 function Add-Log([string]$m) { $L.Add($m); Write-Host "   $m" }
 $F = 'C:\ProgramData\FUJION'
-$src = 'E:\Documents\Claude Code\_outside\guard\guard.ps1'
+$src = 'F:\Documents\Agents_Utilities\Claude Code\_outside\guard\guard.ps1'
 $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$e)
 if ($e.Count) { Add-Log "СИНТАКСИС: ошибок $($e.Count) - не ставлю"; }
 else {
@@ -17,4 +17,4 @@ else {
     Get-Content "$F\guard.log" -Tail 3 -Encoding UTF8 | ForEach-Object { Add-Log "  $_" }
   }
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\21_guard_v21$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\21_guard_v21$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

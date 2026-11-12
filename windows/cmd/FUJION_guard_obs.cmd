@@ -8,6 +8,6 @@ if %errorlevel% neq 0 (
   exit /b
 )
 echo  [1/1] Сторож: тревога только после 45 с молчания датчиков. OBS Studio 32.2.2 -^> E:\Programs\obs-studio ...
-powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\Claude Code\_outside\steps\16_guard_obs.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Documents\Agents_Utilities\Claude Code\_outside\steps\16_guard_obs.ps1"
 echo.
 pause

@@ -24,4 +24,4 @@ if (-not $DryRun) {
   Set-ItemProperty $cc -Name DumpFileSize -Value 6144 -Type DWord
   $n = Get-ItemProperty $cc; Add-Log ("дамп стал: тип {0}, {1}, {2} МБ" -f $n.CrashDumpEnabled, $n.DedicatedDumpFile, $n.DumpFileSize)
 }
-[IO.File]::WriteAllLines("E:\Documents\Claude Code\_outside\logs\18_pagefile_seagate$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllLines("F:\Documents\Agents_Utilities\Claude Code\_outside\logs\18_pagefile_seagate$(if ($DryRun) {'_dryrun'}).log", $L, (New-Object Text.UTF8Encoding $true))

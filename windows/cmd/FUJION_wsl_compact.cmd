@@ -3,7 +3,7 @@ chcp 65001 >nul
 net session >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs" & exit /b)
 title FUJION - сжатие диска WSL
 set "VHD=C:\WSL\Ubuntu-24.04\ext4.vhdx"
-set "LOG=E:\Documents\Claude Code\_outside\logs\wsl_compact.log"
+set "LOG=F:\Documents\Agents_Utilities\Claude Code\_outside\logs\wsl_compact.log"
 echo.
 echo   Сожмёт файл %VHD% — вернёт на диск C: место, освобождённое «Уборкой» в ЦУП.
 echo   WSL и ЦУП будут ОСТАНОВЛЕНЫ, окна агентов закроются. Несохранённого в WSL быть не должно.
