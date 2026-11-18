@@ -1,0 +1,1 @@
+{"test": "layerdiffuse_debug_mask", "ok": false, "sec": 198.2, "vram_peak_mib": 0, "files": ["/mnt/f/Pictures/FUJION-tests/fujion_ldbg_vae_00001_.png", "/mnt/f/Pictures/FUJION-tests/fujion_ldbg_fg_00001_.png", "/mnt/f/Pictures/FUJION-tests/fujion_ldbg_mask_00001_.png"], "error": "прозрачности нет (0.0 % прозрачных пикселей)", "transparent_pct": 0.0}

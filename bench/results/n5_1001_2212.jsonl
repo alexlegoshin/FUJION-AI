@@ -1,0 +1,2 @@
+{"test": "layerdiffuse_conv_rgba", "ok": false, "sec": 343.6, "vram_peak_mib": 0, "files": ["/mnt/f/Pictures/FUJION-tests/fujion_layerconv_00001_.png"], "error": "прозрачности нет (0.0 % прозрачных пикселей)", "transparent_pct": 0.0}
+{"test": "qwen_image_768", "ok": false, "sec": 75.1, "vram_peak_mib": 0, "files": [], "error": "Given normalized_shape=[4096], expected input with shape [*4096], but got input of size[2, 512, 12288]\n"}
