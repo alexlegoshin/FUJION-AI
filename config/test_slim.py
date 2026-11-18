@@ -16,17 +16,18 @@ class Profiles(unittest.TestCase):
                 p = slim.profile(a, os.path.join(self.d, a + lvl), lvl)
                 self.assertIn("args", p, (a, lvl))
 
-    def test_rule_lists_skill_names_and_paths(self):
+    def test_rule_has_no_skill_list(self):
+        """12.11: списка skills в промпте нет — skills включает человек в ЦУП (dispatcher/skills.py)"""
         r = slim.rule("hermes")
-        self.assertIn("Available skills:", r)
-        self.assertIn("/home/phoenix/fujion/skills/common/skills", r)
-        self.assertIn("pdf", r)
+        self.assertNotIn("Available skills:", r)
+        self.assertNotIn("/home/phoenix/fujion/skills", r)
+        self.assertIn("Windows", r)
 
     def test_core_replaces_prompt(self):
         c = slim.profile("claude", self.d, "core")["args"]
         self.assertIn("--system-prompt", c)
         self.assertIn("Work loop", c[c.index("--system-prompt") + 1])
-        self.assertIn("Available skills:", c[c.index("--system-prompt") + 1])
+        self.assertNotIn("Available skills:", c[c.index("--system-prompt") + 1])
         s = slim.profile("claude", self.d, "slim")["args"]
         self.assertIn("--append-system-prompt", s)
         self.assertNotIn("--system-prompt", s)

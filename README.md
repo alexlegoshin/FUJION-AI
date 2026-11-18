@@ -106,4 +106,6 @@ Agent licences sit in their folders unchanged. A licence for FUJION's own code w
 
 ## Status
 
+The manual-operation rework currently has a backend checkpoint; its CUP controls and live acceptance are still pending. See the [development plan](docs/development-plan.md) for completed work and the remaining stages.
+
 A working prototype in daily use. The history of decisions and of all live runs is in [`docs/history/`](docs/history/) (Russian). Mechanics that are being retired are described in [`docs/RETIRED.md`](docs/RETIRED.md) — the code stays in history (tag `snapshot-2026-11-05`).

@@ -1,0 +1,113 @@
+"""Ручной режим (правки 05.11, п. 5; 12.11): лестницы нет, модель / «думает» / форма / skills — выбор человека, иначе «по умолчанию»
+из настроек. Фальшивый upstream. Запуск: .venv/bin/python -m unittest tests.test_manual -v (из dispatcher/)"""
+import json, os, unittest
+
+import httpx
+
+import tests.test_b1 as T1
+
+TOOLS = [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}]
+U = T1.U
+DEF = {"model": "omni-q4", "think": False, "agent": "core", "skills": []}
+
+
+def post(sid, text="привет", model="auto"):
+    return httpx.post(f"{U}/a/opencode/{sid}/v1/chat/completions",
+                      json={"model": model, "tools": json.loads(json.dumps(TOOLS)), "messages": [{"role": "user", "content": text}]}, timeout=60)
+
+
+def last_body():
+    return httpx.get(f"http://127.0.0.1:{T1.FP}/_last").json()
+
+
+def fam(model):
+    """одинарный и двойной профиль — одни веса (пара ×2 переключается автоматически, когда рядом работает другой агент)"""
+    return model[:-2] if model.endswith("x2") else model
+
+
+def set_defaults(**kw):
+    r = httpx.post(U + "/admin/settings", json={"defaults": dict(DEF, **kw)})
+    return r
+
+
+class Manual(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["DISPATCHER_POLICY"] = "manual"
+        T1.B1.start()
+        set_defaults()
+
+    @classmethod
+    def tearDownClass(cls):
+        set_defaults()
+        httpx.post(U + "/admin/settings", json={"pair_x2": True})
+        for p in T1.B1.procs:
+            p.terminate(); p.wait()
+        T1.B1.procs = []
+        os.environ["DISPATCHER_POLICY"] = "legacy"            # как в tests/run.sh: остальные модули — на прежней политике
+
+    def test_default_model_without_ladder_or_false_note(self):
+        post("m1")
+        b = last_body()
+        self.assertEqual(fam(b["model"]), "omni-q4")
+        self.assertNotIn("kwargs_think", b)
+        self.assertNotIn("Предыдущая попытка", json.dumps(b, ensure_ascii=False))       # выбор человека — не «неудача» (был баг: заметка шла всем с фиксацией)
+        self.assertNotIn("escalate", [t["function"]["name"] for t in b["tools"]])        # самоотчёта нет
+        self.assertFalse((b.get("chat_template_kwargs") or {}).get("enable_thinking"))
+
+    def test_change_defaults_to_q6_thinking(self):
+        self.assertEqual(set_defaults(model="omni-q6", think=True).status_code, 200)
+        try:
+            post("m2")
+            b = last_body()
+            self.assertEqual(fam(b["model"]), "omni-q6")
+            self.assertTrue(b["chat_template_kwargs"]["enable_thinking"])
+        finally:
+            set_defaults()
+
+    def test_session_choice_beats_default(self):
+        self.assertEqual(set_defaults(model="omni-q6").status_code, 200)
+        try:
+            self.assertEqual(httpx.post(U + "/admin/pin", json={"session": "opencode:m3", "model": "omni-q4", "think": True}).status_code, 200)
+            post("m3")
+            b = last_body()
+            self.assertEqual(fam(b["model"]), "omni-q4"); self.assertTrue(b["chat_template_kwargs"]["enable_thinking"])
+            post("m3b")                                           # другая сессия — по умолчанию
+            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+        finally:
+            httpx.post(U + "/admin/pin", json={"session": "opencode:m3", "clear": True})
+            set_defaults()
+
+    def test_skill_text_goes_into_the_prompt(self):
+        cat = httpx.get(U + "/admin/skills").json()["skills"]
+        pdf = next(s for s in cat if s["id"].endswith("/pdf"))
+        self.assertGreater(pdf["tokens"], 100)
+        self.assertEqual(set_defaults(skills=["no/such/skill"]).status_code, 400)           # несуществующий skill не принимается
+        self.assertEqual(set_defaults(skills=[pdf["id"]]).status_code, 200)
+        try:
+            post("m4")
+            sysmsg = json.dumps(last_body()["messages"][0], ensure_ascii=False)
+            self.assertIn("## Skill:", sysmsg)
+        finally:
+            set_defaults()
+        post("m5")
+        self.assertNotIn("## Skill:", json.dumps(last_body()["messages"], ensure_ascii=False))     # выключены — в промпте их нет
+
+    def test_bad_choices_are_rejected(self):
+        self.assertEqual(set_defaults(model="no-such-model").status_code, 400)
+        self.assertEqual(set_defaults(agent="turbo").status_code, 400)
+        self.assertEqual(httpx.post(U + "/admin/settings", json={"defaults": {"model": "free-qwen"}}).status_code, 400)   # модели без цензуры — не агентам
+
+    def test_pair_switch_is_stored(self):
+        self.assertFalse(httpx.post(U + "/admin/settings", json={"pair_x2": False}).json()["pair_x2"])
+        self.assertTrue(httpx.get(U + "/admin/settings").json()["pair_x2"] is False)
+        httpx.post(U + "/admin/settings", json={"pair_x2": True})
+
+    def test_catalog_has_prices(self):
+        cat = httpx.get(U + "/admin/skills").json()
+        self.assertTrue(len(cat["skills"]) > 20)
+        self.assertTrue(all(s["tokens"] > 0 and s["id"] and s["group"] for s in cat["skills"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

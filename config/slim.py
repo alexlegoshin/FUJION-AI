@@ -68,11 +68,9 @@ def shared_notes():
 def rule(agent):
     """правило skills + (07.10, Алексей) заметка «разработка — в Windows через мост, WSL не трогать» (config/prompts/windows.md).
     Идёт и в slim (добавкой к родному промпту), и в core (в составе ядра), и в формы Диспетчера (shape.py)"""
-    r = open(os.path.join(SKILLS, f"RULE-{SKILL_DIR.get(agent, agent)}.md"), encoding="utf-8").read()
-    w = windows(True)
-    if w:
-        r = r.rstrip() + "\n\n" + w + "\n"
-    return r
+    # 12.11 (правки 05.11, п. 11): списка skills в промпте больше нет (правило стояло у 28 сессий из 31, файлы skills/ не открыл никто) —
+    # skills включает человек в ЦУП, их текст кладёт в системный промпт Диспетчер (dispatcher/skills.py). Остаётся заметка про Windows
+    return windows(True).rstrip() + "\n"
 
 
 def core(agent):

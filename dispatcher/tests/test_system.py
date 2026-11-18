@@ -37,13 +37,15 @@ class Shape(unittest.TestCase):
         self.assertEqual(self.names(b), ["bash", "read", "edit"])
         s = b["messages"][0]["content"]
         self.assertIn("Work loop", s); self.assertNotIn("You are opencode", s); self.assertIn("Working directory: /p/x", s)
-        self.assertIn("Available skills:", s)
+        self.assertNotIn("Available skills:", s)
+        self.assertNotIn("## Skill:", s)
 
     def test_slim_keeps_native_prompt(self):
         b = SH.shape(self.BODY, "opencode", False, "slim")
         self.assertEqual(self.names(b), ["bash", "read", "edit"])
         self.assertTrue(b["messages"][0]["content"].startswith("You are opencode"))
-        self.assertIn("Available skills:", b["messages"][0]["content"])
+        self.assertNotIn("Available skills:", b["messages"][0]["content"])
+        self.assertNotIn("## Skill:", b["messages"][0]["content"])
 
     BRIDGE = [{"type": "function", "function": {"name": "bridge_win_cmd", "parameters": {}}}]
 

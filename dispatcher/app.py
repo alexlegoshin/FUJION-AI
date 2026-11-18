@@ -121,6 +121,7 @@ import escalation as E          # noqa: E402  (B5)
 import done_check as DC         # noqa: E402  (H4, 01.10)
 import shape as SH              # noqa: E402  (форма агента core ↔ полный, 01.10)
 import loops as LP              # noqa: E402  (повторы вызовов: сворачивание и «петля», 12.11)
+import skills as SK             # noqa: E402  (skills по выбору человека, 12.11)
 
 
 def load_policy(cfg):
@@ -129,7 +130,7 @@ def load_policy(cfg):
     pc = cfg.get("policy") or {}
     name = os.environ.get("DISPATCHER_POLICY") or pc.get("name") or "legacy"
     base = dict(passive=False, escalation=True, ladder="full", scope="turn", give_up=(cfg.get("escalation") or {}).get("mode", "earned"),
-                done_check="off", done_max_rejects=2, guard=True, route_scope="request")
+                done_check="off", done_max_rejects=2, guard=True, route_scope="request", manual=False)
     if name != "legacy":
         if name not in (pc.get("presets") or {}):
             raise SystemExit(f"политика «{name}» не описана в policy.presets")
@@ -201,7 +202,19 @@ def active_pin(session, addr=None, parent=None):
     now = time.time()
     for k in [k for k, v in PINS.items() if v.get("until") and v["until"] < now]:
         PINS.pop(k, None)
-    return PINS.get(session) or (PINS.get(parent) if parent else None) or (PINS.get(addr) if addr else None) or PINS.get("global")
+    return (PINS.get(session) or (PINS.get(parent) if parent else None) or (PINS.get(addr) if addr else None) or PINS.get("global")
+            or default_pin())
+
+
+def default_pin():
+    """12.11 (ручной режим, правки 05.11, п. 5): лестницы нет — у каждой сессии агента модель / «думает» / форма агента / skills те, что выбрал
+    человек (запуск, карточка), а где не выбрано — «по умолчанию» из настроек (ЦУП → Управление). scope "default" — не явная фиксация:
+    картинки по-прежнему уходят на модель с зрением, пара ×2 остаётся автоматической"""
+    d = SETTINGS.get("defaults") or {}
+    if not POL.get("manual") or not d.get("model"):
+        return None
+    return {"model": d["model"], "think": bool(d.get("think")), "agent": d.get("agent") or None, "skills": list(d.get("skills") or []),
+            "scope": "default", "once": False, "until": None}
 
 
 # ---------------------------------------------------------------- режимы (01.10, ЦУП → Управление): общий файл с мостом к Windows
@@ -210,7 +223,9 @@ def active_pin(session, addr=None, parent=None):
 #          по правилам (bridge/policy.py), агенты без своих вопросов, удаление в песочнице — в корзину проекта;
 #          bypass (07.10, решение Алексея, под его ответственность) — полный доступ: мост выполняет всё без проверок, агенты без вопросов
 SETTINGS_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "settings.json")
-SETTINGS = {"mode": "auto", "perms": "normal"}
+SETTINGS = {"mode": "auto", "perms": "normal",
+            "defaults": {"model": "omni-q4", "think": False, "agent": "core", "skills": []},      # ручной режим: чем идёт сессия без своего выбора
+            "pair_x2": True}                                                                      # одинарный ↔ двойной профиль автоматически (те же веса)
 PERMS = ("normal", "light", "bypass")
 try:
     _s = json.load(open(SETTINGS_PATH))
@@ -1434,9 +1449,39 @@ async def admin_settings(request: Request):
     j = await request.json()
     if j.get("mode") not in (None, "auto", "manual") or j.get("perms") not in (None, *PERMS):
         return JSONResponse({"error": "mode: auto|manual, perms: normal|light|bypass"}, status_code=400)
+    d = j.get("defaults")
+    if d is not None:                      # ручной режим (12.11): чем идёт сессия, где человек ничего не выбрал
+        err = check_choice(d)
+        if err:
+            return JSONResponse({"error": err}, status_code=400)
+        SETTINGS["defaults"] = {"model": d.get("model") or SETTINGS["defaults"]["model"], "think": bool(d.get("think")),
+                                "agent": d.get("agent") or SETTINGS["defaults"].get("agent"), "skills": list(d.get("skills") or [])}
+    if "pair_x2" in j:
+        SETTINGS["pair_x2"] = bool(j["pair_x2"])
     SETTINGS.update({k: j[k] for k in ("mode", "perms") if j.get(k)})
     save_settings(); publish("settings", dict(SETTINGS))
     return {"ok": True, **SETTINGS}
+
+
+def check_choice(j):
+    """проверка выбора человека (модель / форма агента / skills) -> текст ошибки или None"""
+    m = j.get("model")
+    if m and m not in PROFILES:
+        return f"нет профиля {m}"
+    if m and not PROFILES[m].get("agents", True):
+        return f"{m} — только для чата без сети"
+    if j.get("agent") not in (None, "", "core", "slim", "full"):
+        return "agent: core | slim | full"
+    bad = [s for s in (j.get("skills") or []) if not SK.find(s)]
+    if bad:
+        return f"нет skill: {', '.join(bad)}"
+    return None
+
+
+@app.get("/admin/skills")
+async def admin_skills():
+    """каталог skills с ценой в токенах (ЦУП: выбор при запуске и в карточке); по умолчанию все выключены"""
+    return {"skills": SK.catalog(refresh=True), "total_chars_max": SK.MAX_TOTAL_CHARS}
 
 
 def session_of(session=None, addr=None):
@@ -1639,14 +1684,11 @@ async def admin_pin(request: Request):
             PINS.pop(key, None); save_pins(); publish("pin", {"session": key, "pin": None})
         return {"ok": True, "cleared": key}
     m = j.get("model")
-    if m and m not in PROFILES:
-        return JSONResponse({"error": f"нет профиля {m}"}, status_code=400)
-    if m and not PROFILES[m].get("agents", True):
-        return JSONResponse({"error": f"{m} — только для чата без сети"}, status_code=400)
-    if j.get("agent") not in (None, "core", "slim", "full"):
-        return JSONResponse({"error": "agent: core | slim | full"}, status_code=400)
-    p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent"), "scope": key, "once": bool(j.get("once")),
-         "until": time.time() + float(j["ttl_s"]) if j.get("ttl_s") else None}
+    err = check_choice(j)
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    p = {"model": m, "think": bool(j.get("think")), "agent": j.get("agent") or None, "skills": list(j.get("skills") or []), "scope": key,
+         "once": bool(j.get("once")), "until": time.time() + float(j["ttl_s"]) if j.get("ttl_s") else None}
     if p["once"]:                  # разовая поверх постоянной: постоянную запомнить и вернуть после шага (разовую поверх разовой — прежняя остаётся)
         prev = PINS.get(key)
         p["prev"] = (prev.get("prev") if prev.get("once") else prev) if prev else None
@@ -2156,9 +2198,17 @@ async def proxy(full: str, request: Request):
 
     # ---- ручная фиксация (ЦУП, §14): модель / рассуждение / форма агента — лестница для этой сессии выключена
     if pin:
-        spec = {"model": pin.get("model") or model, "think": bool(pin.get("think")), "agent": pin.get("agent")}
-        body = build(spec, 1 if (pin.get("model") or pin.get("think")) else 0, ["фиксация в ЦУП"])
-        model, rule = spec["model"], f"фиксация в ЦУП ({pin['scope']})"
+        spec = {"model": pin.get("model") or ((SETTINGS.get("defaults") or {}).get("model") if POL.get("manual") else None) or model,
+                "think": bool(pin.get("think")), "agent": pin.get("agent")}
+        # tried=[]: раньше сюда шло ["фиксация в ЦУП"], и модели в системный промпт попадала заметка «Предыдущая попытка не удалась
+        # (фиксация в ЦУП). Подойди к задаче иначе» — выбор человека не неудача
+        body = build(spec, 1 if (pin.get("model") or pin.get("think")) else 0, [])
+        if pin.get("skills"):                       # skills, включённые человеком: текст — в системный промпт (dispatcher/skills.py)
+            sk = SK.text(pin["skills"])
+            if sk:
+                body = E.add_note(body, anthropic, sk)
+        model = spec["model"]
+        rule = f"по умолчанию ({model})" if pin.get("scope") == "default" else f"фиксация в ЦУП ({pin['scope']})"
         rec["form"] = pin.get("agent") if aware else None
         rec.update(rung=None, esc_why="фиксация")
     if ladder_on:
@@ -2194,7 +2244,7 @@ async def proxy(full: str, request: Request):
         body = E.add_note(body, anthropic, consult_note)
     orig = body
     # ---- 02.10: картинки в запросе — только gen (единственная модель с зрением); явная фиксация человека сильнее
-    if agent_turn and not console and not pin and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
+    if agent_turn and not console and (not pin or pin.get("scope") == "default") and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
         model, rule = "gen", rule + " · картинки в запросе → gen (зрение только у него)"
     # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
     lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
@@ -2253,7 +2303,9 @@ async def proxy(full: str, request: Request):
     running = await running_model()
     upgrade = False                  # 07.10: маршрут сознательно перешёл одинарная → двойная ради параллельной работы
     # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
-    if client == "agent" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")):
+    # 12.11: пара ×2 — автоматика (те же веса, два слота), выбор человека её не отменяет; выключатель — настройка pair_x2
+    if (client == "agent" and rec.get("model_req") in (None, "", "auto") and SETTINGS.get("pair_x2", True)
+            and (not (pin and pin.get("model")) or (POL.get("manual") and model in SIBLING))):
         # 07.10: брат, который ещё ГРУЗИТСЯ, — тоже «загружен»: иначе запрос во время загрузки omni-q4x2 просил omni-q4, и llama-swap
         # перезагружал одинарную обратно (живой прогон opencode + hermes)
         m2, why2 = sibling_choice(model, running or await running_model("starting"), est, rec.get("session"))
@@ -2261,7 +2313,9 @@ async def proxy(full: str, request: Request):
             model, rule = m2, rule + " · " + why2
             upgrade = "двойной" in why2
         # чат ЦУП — кнопки человека; грузящаяся модель — тоже «загружена» (иначе в момент загрузки проверка пропускалась и модели чередовались)
-        m3, why3 = no_evict_choice(model, running or await running_model("starting"), est, rec.get("session")) if agent != "cup" else (model, None)
+        # ручной режим: выбор человека не подменяется «не выгоняю чужую модель» — спор за видеокарту решает очередь (дождаться и сменить)
+        m3, why3 = (no_evict_choice(model, running or await running_model("starting"), est, rec.get("session"))
+                    if agent != "cup" and not POL.get("manual") else (model, None))
         if why3:
             model, rule = m3, rule + " · " + why3
             body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=True)
@@ -2300,7 +2354,8 @@ async def proxy(full: str, request: Request):
         alt = SIBLING.get(want)
         # переход на двойную ради параллельности — НЕ подменяем на занятую одинарную (иначе переход не случался никогда: два агента
         # чередовались на одинарной, и каждый запрос видел её занятой); ждём, пока одинарная освободится, и переключаем
-        if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and not (pin and pin.get("model")) and alt
+        if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and alt
+                and SETTINGS.get("pair_x2", True) and (not (pin and pin.get("model")) or POL.get("manual"))
                 and not upgrade and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
             return await GUARD.acquire_any([want, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
         await GUARD.acquire(want, _gcfg.get("queue_timeout_s", 600))
