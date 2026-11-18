@@ -29,7 +29,7 @@ $T = @{
   SocketWarn = 80;  SocketOff = 90
   TctlWarn   = 85;  TctlOff   = 96
   GpuWarn    = 90;  GpuOff    = 96
-  V12Warn    = 11.3; V12Off   = 11.0
+  V12Warn    = 11.0; V12Off   = 10.65
   NeedTemp   = 3;    NeedVolt = 2      # замеров подряд
   EscalateSec = 20                     # ступень 1 держится дольше — выключаем
   StaleSec    = 45                     # LHM молчит дольше — тревога (короткие провалы под нагрузкой — норма, 30.09)
@@ -189,7 +189,17 @@ function Evaluate($s, $nv) {
     Invoke-Stage1 ($w -join ', ')
     if ($state.Stage1At -and ((Get-Date) - $state.Stage1At).TotalSeconds -ge $T.EscalateSec -and -not $Replay) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($w -join ', ')) }
     if ($Replay) { $cnt['esc'] = 1 + [int]$cnt['esc']; if ($cnt['esc'] -ge ($T.EscalateSec / 2)) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($w -join ', ')) } }
-  } else { if ($state.Stage1At) { Write-Log 'норма восстановлена'; $state.Stage1At = $null; $cnt['esc'] = 0 } }
+  } else {
+    if ($state.Stage1At) {
+      Write-Log 'норма восстановлена'
+      $state.Stage1At = $null; $cnt['esc'] = 0
+      # >>> FIX 1: убираем флаг WSL при восстановлении — иначе fujion-relief остаётся «в аварии» навсегда.
+      if (-not $Sim) {
+        try { Remove-Item -LiteralPath $FlagPath -Force -ErrorAction Stop; Write-Log "  флаг WSL снят: $FlagPath" }
+        catch { Write-Log "  флаг WSL не снят: $($_.Exception.Message)" }
+      }
+    }
+  }
 }
 
 # ===== Replay (тесты) =====
@@ -203,8 +213,20 @@ if ($Replay) {
 
 # ===== Боевой цикл =====
 Write-Log ("старт guard{0}, пороги: сокет {1}/{2}, Tctl {3}/{4}, GPU {5}/{6}, +12V {7}/{8}" -f $(if ($DryRun) {' (DRY-RUN)'}), $T.SocketWarn, $T.SocketOff, $T.TctlWarn, $T.TctlOff, $T.GpuWarn, $T.GpuOff, $T.V12Warn, $T.V12Off)
+
+# >>> FIX 2: при старте убираем осиротевший флаг от прошлого запуска (падение / перезагрузка / отменённый shutdown).
+# Если сторож только что поднялся, а на диске лежит флаг «аварии» — он заведомо устарел, иначе ЦУП снова покажет
+# «аварийную разгрузку» ещё до первого опроса датчиков. После снятия guard снова может писать флаг штатно.
+if (-not $Sim -and (Test-Path -LiteralPath $FlagPath)) {
+  try {
+    Remove-Item -LiteralPath $FlagPath -Force -ErrorAction Stop
+    Write-Log "очистка: удалён осиротевший флаг WSL от прошлого запуска ($FlagPath)"
+  } catch {
+    Write-Log "очистка: флаг WSL не удалён: $($_.Exception.Message)"
+  }
+}
+
 $tick = 0
-$script:lastBeat = Get-Date '2000-01-01'
 if ($Source -eq 'lhm') { Write-Log "источник: LibreHardwareMonitor $LhmUrl (K12=$K12)" }
 $started = Get-Date; $lastBeat = Get-Date '2000-01-01'; $lastOk = Get-Date; $miss = 0; $firstFail = $null; $lastLoop = Get-Date
 while ($true) {

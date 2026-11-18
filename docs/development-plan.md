@@ -1,6 +1,6 @@
 # Development plan and checkpoint
 
-Status verified on 2026-11-18. This records the current implementation and the remaining workstation rework. It does not mark planned features as complete.
+Status verified on 2026-11-18. This file is a condensed implementation ledger, not a verbatim copy of the original plan. The [full numbered plan](rework-plan.md) preserves stages 0–12, their substeps, acceptance criteria, the original twelve requests and later user corrections. That full plan governs the order of work. Planned features below are not marked complete merely because they appear here.
 
 ## Current checkpoint
 
