@@ -3,7 +3,7 @@ sqlite cup/cup.db. Ничего не удаляется: «скрыть» — ф
 что, где и как запускали (агент, проект, профиль, фиксация), и цепочка «продолжено из»."""
 import json, os, sqlite3, threading, time, uuid
 
-DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cup.db")
+DB = os.environ.get("CUP_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cup.db"))
 LOCK = threading.Lock()
 db = sqlite3.connect(DB, check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, project TEXT, created REAL, updated REAL, messages TEXT, hidden INTEGER DEFAULT 0)")

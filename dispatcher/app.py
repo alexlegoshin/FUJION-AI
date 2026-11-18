@@ -155,6 +155,7 @@ except Exception:
 
 
 DELIVER = {}                     # сессия -> {cid, turn}: ход, в который доставляется ответ консультанта (в памяти)
+TURN_CHOICES = {}                # manual choices stay fixed for a human turn, including tool continuations
 
 
 def session_turn(key):
@@ -234,6 +235,9 @@ try:
         SETTINGS["perms"] = "light"               # старый «bypass» — это нынешний лайт-контроль, полный доступ сам не включаем
 except Exception:
     pass
+
+if POL.get("manual"):
+    SETTINGS["mode"] = "manual"
 
 
 def save_settings():
@@ -432,6 +436,7 @@ def load_state():
     # 07.10: размер контекста и модель последнего запроса сессий — для решений x2/«не выгонять» сразу после перезапуска
     LAST_EST.update({s: v for s, v in (d.get("last_est") or {}).items() if fresh(s)})
     LAST_MODEL.update({s: v for s, v in (d.get("last_model") or {}).items() if fresh(s)})
+    TURN_CHOICES.update({s: v for s, v in (d.get("turn_choices") or {}).items() if fresh(s)})
 
 
 SESS_KEEP = ("turn", "last_user", "n_msgs", "n_msgs_turn0", "requests", "agent", "how", "parent")
@@ -442,7 +447,7 @@ def save_state():
         with SESS.lock:
             sess = {s: {k: v[k] for k in SESS_KEEP if k in v} for s, v in SESS.s.items() if s in SEEN}
         txt = json.dumps({"esc": ESC.st, "addr": ADDR, "seen": SEEN, "step_of": STEP_OF, "sess": sess, "alias": ALIAS,
-                          "last_est": LAST_EST, "last_model": LAST_MODEL}, ensure_ascii=False, default=str)
+                          "last_est": LAST_EST, "last_model": LAST_MODEL, "turn_choices": TURN_CHOICES}, ensure_ascii=False, default=str)
         if txt != _STATE_LAST[0]:
             open(STATE_PATH + ".tmp", "w").write(txt); os.replace(STATE_PATH + ".tmp", STATE_PATH)
             _STATE_LAST[0] = txt
@@ -1086,7 +1091,7 @@ def absorb(obj, rec):
 @app.get("/admin/state")
 async def admin_state():
     return {"running": await running_model(), "upstream": UP, "profiles": PROFILES, "keepalive_s": KA, "sessions": SESS.snapshot(), "policy": POL["name"],
-            "shapes_agents": POL["ladder"] == "full+agent" and POL["escalation"] and not POL["passive"], "pins": PINS,
+            "shapes_agents": bool(POL.get("manual") or (POL["ladder"] == "full+agent" and POL["escalation"] and not POL["passive"])), "pins": PINS,
             "consult_running": CONS.running,
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
             "current": GUARD.current, "last": JOURNAL.tail(5)}
@@ -1420,7 +1425,7 @@ async def admin_cleanup(request: Request):
             DELIVER.clear()
         elif w == "state":
             k = len(ESC.st) + len(ADDR) + len(PINS) + len(HINTS)
-            for d in (ESC.st, ADDR, SEEN, STEP_OF, HINTS, PIN, DELIVER, PINS):
+            for d in (ESC.st, ADDR, SEEN, STEP_OF, HINTS, PIN, DELIVER, PINS, TURN_CHOICES):
                 d.clear()
             with SESS.lock:
                 SESS.s.clear()
@@ -1440,13 +1445,15 @@ async def admin_cleanup(request: Request):
 
 @app.get("/admin/settings")
 async def admin_settings_get():
-    return SETTINGS
+    return dict(SETTINGS, mode="manual" if POL.get("manual") else SETTINGS["mode"], manual_selection=bool(POL.get("manual")))
 
 
 @app.post("/admin/settings")
 async def admin_settings(request: Request):
     """{mode?: auto|manual, perms?: normal|light|bypass} — режимы для агентов (ЦУП → Управление); perms читает и мост к Windows"""
     j = await request.json()
+    if POL.get("manual") and j.get("mode") == "auto":
+        return JSONResponse({"error": "автоматическая эскалация снята; модель выбирает человек"}, status_code=400)
     if j.get("mode") not in (None, "auto", "manual") or j.get("perms") not in (None, *PERMS):
         return JSONResponse({"error": "mode: auto|manual, perms: normal|light|bypass"}, status_code=400)
     d = j.get("defaults")
@@ -1493,6 +1500,8 @@ def session_of(session=None, addr=None):
 @app.post("/admin/rung")
 async def admin_rung(request: Request):
     """ступень вручную: {session | addr, rung} — в режиме «вручную» так и только так меняется ступень (в авто — тоже можно)"""
+    if POL.get("manual"):
+        return JSONResponse({"error": "лестница снята; выбери модель и форму агента"}, status_code=410)
     j = await request.json()
     s = session_of(j.get("session"), j.get("addr"))
     if not s or s not in ESC.st:
@@ -2157,6 +2166,13 @@ async def proxy(full: str, request: Request):
         elif pin["turn"] != eff_turn and (pin.get("sess") in (None, eff_sess)):
             end_once(pin.get("scope"), pin)
             pin = active_pin(rec.get("session"), f"{agent}:{sid}" if sid else None, p_sess)
+    if POL.get("manual") and agent_turn and not console:
+        choice = TURN_CHOICES.get(eff_sess)
+        if choice and choice["turn"] == eff_turn:
+            pin = choice["pin"]
+        else:
+            TURN_CHOICES[eff_sess] = {"turn": eff_turn, "pin": json.loads(json.dumps(pin))}
+            save_state()
     if pin:
         esc_on = ladder_on = False                           # фиксация в ЦУП выключает лестницу этой сессии
     esc_tool = False

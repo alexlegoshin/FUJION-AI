@@ -146,7 +146,7 @@ DISP = "http://127.0.0.1:8090"
 HC = httpx.AsyncClient(timeout=httpx.Timeout(3600, connect=5))
 ADMIN_OK = {"state", "log", "ladder", "ratings", "consults", "rate", "pin", "estimate", "consult", "consult/run", "unload", "transcript",
             "consult/settings", "consult/drain", "consult/cancel", "consult/edit", "consult/skip", "consult/stop",
-            "settings", "rung", "step/rate", "steps", "steps/scales",
+            "settings", "skills", "rung", "step/rate", "steps", "steps/scales",
             "steps/edit", "steps/move_rating", "steps/delete", "steps/merge", "steps/trash", "steps/restore"}   # 07.10: ручная правка шагов
 
 
@@ -556,11 +556,14 @@ async def current_perms():
 
 async def put_pin(agent, rid, pin):
     """фиксация по адресу запуска «агент:rid» — действует с первого запроса"""
-    if pin and (pin.get("model") or pin.get("think") or pin.get("agent")):
+    if pin and any(k in pin for k in ("model", "think", "agent", "skills")):
         try:
-            await HC.post(f"{DISP}/admin/pin", json={"session": f"{agent}:{rid}", **pin}, timeout=10)
-        except Exception:
-            pass
+            r = await HC.post(f"{DISP}/admin/pin", json={"session": f"{agent}:{rid}", **pin}, timeout=10)
+            if r.status_code >= 400:
+                return JSONResponse(r.json(), status_code=r.status_code)
+            return r.json()
+        except Exception as e:
+            return JSONResponse({"error": f"выбор модели не сохранён: {e}"}, status_code=502)
 
 
 @app.post("/api/agent/start")
@@ -579,8 +582,10 @@ async def agent_start(request: Request):
         return JSONResponse({"error": str(e)}, status_code=400)
     rid = registry.new_id("r")
     pm = await current_perms()
+    choice = await put_pin(a, rid, j.get("pin"))
+    if isinstance(choice, JSONResponse):
+        return choice
     registry.add_launch(rid, a, p, prof, None if (j.get("pin") or {}).get("once") else j.get("pin"), perms=pm)
-    await put_pin(a, rid, j.get("pin"))
     try:
         open_terminal(a, p, rid, prof, perms=pm)
         return {"ok": True, "rid": rid, "agent": a, "project": p}
@@ -602,8 +607,10 @@ async def agent_resume(rid: str):
             await HC.post(f"{DISP}/admin/alias", json={"addr": f"{old['agent']}:{new}", "session": live["session"]}, timeout=5)
     except Exception:
         pass
+    choice = await put_pin(old["agent"], new, old["pin"])
+    if isinstance(choice, JSONResponse):
+        return choice
     registry.add_launch(new, old["agent"], old["project"], old["profile"], old["pin"], parent=rid, perms=pm)
-    await put_pin(old["agent"], new, old["pin"])
     open_terminal(old["agent"], old["project"], new, old["profile"] or "auto", resume=True, perms=pm)
     return {"ok": True, "rid": new, "agent": old["agent"], "project": old["project"]}
 
@@ -696,15 +703,19 @@ async def agent_pin(rid: str, request: Request):
     addr = f"{old['agent']}:{rid}"
     if j.get("clear"):                   # снять — под обоими ключами (старые фиксации могли стоять на двух)
         for k in {addr} | ({live["session"]} if live.get("session") else set()):
-            await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True}, timeout=10)
+            r = await HC.post(f"{DISP}/admin/pin", json={"session": k, "clear": True}, timeout=10)
+            if r.status_code >= 400:
+                return JSONResponse(r.json(), status_code=r.status_code)
     else:
         # 07.10: ставим ОДНИМ ключом — сессией, если она уже есть, иначе адресом запуска. Раньше ставилась на оба: разовая
         # фиксация после шага снималась с одного ключа, а со второго срабатывала ещё на шаг
         # (постоянная фиксация на адресе запуска, если была, остаётся: после разовой на сессии она снова в силе)
         k = live.get("session") or addr
-        await HC.post(f"{DISP}/admin/pin", json={"session": k, **j}, timeout=10)
+        r = await HC.post(f"{DISP}/admin/pin", json={"session": k, **j}, timeout=10)
+        if r.status_code >= 400:
+            return JSONResponse(r.json(), status_code=r.status_code)
     registry.set_pin(rid, None if (j.get("clear") or j.get("once")) else j)     # разовая фиксация («только этот шаг») в реестр не пишется
-    return {"ok": True}
+    return dict(r.json(), ok=True)
 
 
 async def agent_launches_one(rid, full=False):

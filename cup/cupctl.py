@@ -383,6 +383,8 @@ def c_agents_start(a):
         p = {"model": m, "think": t == "think"}
     if a.form:
         p["agent"] = a.form
+    if a.skill:
+        p["skills"] = a.skill
     if p and a.once:
         p["once"] = True
     r = post("/api/agent/start", {"agent": a.agent, "project": a.project or "", "profile": a.profile, "pin": p or None})
@@ -465,7 +467,7 @@ def c_agents_steps(a):
 
 def c_agents_pin(a):
     """карточка → «Ещё» → модель / думает / форма / «только один шаг» → «Зафиксировать»"""
-    r = post(f"/api/agent/pin/{a.rid}", {k: v for k, v in {"model": a.model, "think": a.think, "agent": a.form, "once": a.once or None}.items() if v not in (None, False) or k == "think"})
+    r = post(f"/api/agent/pin/{a.rid}", {k: v for k, v in {"model": a.model, "think": a.think, "agent": a.form, "skills": a.skill, "once": a.once or None}.items() if v not in (None, False) or k == "think"})
     toast(("Зафиксировано на один шаг" + (" · модель загружается" if (r or {}).get("preloading") else "") if a.once else "Зафиксировано — «Продолжить» сохранит фиксацию")
           if r and r.get("ok") else "не вышло")
 
@@ -697,12 +699,24 @@ def c_manage_unload(a):
 
 
 def c_manage_pin(a):
-    r = post("/api/d/pin", {"model": a.model, "think": a.think, "agent": a.form})
+    r = post("/api/d/pin", {"model": a.model, "think": a.think, "agent": a.form, "skills": a.skill})
     toast("Зафиксировано для всех сессий — лестница выключена" if r and r.get("ok") else err(r))
 
 
 def c_manage_unpin(a):
     post("/api/d/pin", {"clear": True}); toast("Фиксация снята")
+
+
+def c_agents_skills(a):
+    def show(data):
+        for s in data.get("skills", []):
+            print(f"{s['id']} · ~{s['tokens']} токенов · {s['name']}")
+    out(j("/api/d/skills"), show)
+
+
+def c_manage_pair(a):
+    r = post("/api/d/settings", {"pair_x2": a.action == "on"})
+    toast("Настройка двух слотов сохранена" if r and r.get("ok") else err(r))
 
 
 def c_manage_sok_clear(a):
@@ -952,7 +966,9 @@ def main():
     p = add(g, "mkdir", c_agents_mkdir); p.add_argument("path"); p.add_argument("name")
     p = add(g, "start", c_agents_start); p.add_argument("--agent", required=True, choices=["claude", "opencode", "hermes", "kimi", "prime"])
     p.add_argument("--project"); p.add_argument("--profile", default="auto", choices=["auto", "core", "slim", "stock"]); p.add_argument("--pin", help="модель[:think]")
-    p.add_argument("--form", choices=["core", "slim", "full"]); p.add_argument("--once", action="store_true", help="«потом лестница» — только первый шаг")
+    p.add_argument("--form", choices=["core", "slim", "full"]); p.add_argument("--once", action="store_true", help="выбор только на первый шаг")
+    p.add_argument("--skill", action="append", default=[], help="skill ID; repeat to select multiple skills")
+    add(g, "skills", c_agents_skills)
     for n, fn in (("resume", c_agents_resume), ("steps", c_agents_steps), ("unpin", c_agents_unpin), ("hide", c_agents_hide)):
         add(g, n, fn).add_argument("rid")
     p = add(g, "transcript", c_agents_transcript); p.add_argument("rid"); p.add_argument("--last", type=int, default=0)
@@ -962,6 +978,7 @@ def main():
     p = add(g, "screen", c_agents_screen, help="экран окна агента текстом"); p.add_argument("rid"); p.add_argument("--history", type=int, default=0)
     p = add(g, "pin", c_agents_pin); p.add_argument("rid"); p.add_argument("--model"); p.add_argument("--think", action="store_true")
     p.add_argument("--form", choices=["core", "slim", "full"]); p.add_argument("--once", action="store_true")
+    p.add_argument("--skill", action="append", default=[])
     p = add(g, "rung", c_agents_rung); p.add_argument("session"); p.add_argument("rung", type=int)
     p = add(g, "ask", c_agents_ask); p.add_argument("rid"); p.add_argument("--no-dossier", action="store_true")
     p = add(g, "ask-send", c_agents_ask_send); p.add_argument("rid"); p.add_argument("--question"); p.add_argument("--question-file")
@@ -995,6 +1012,8 @@ def main():
     p = add(g, "load", c_manage_load); p.add_argument("model"); p.add_argument("--yes", action="store_true")
     add(g, "unload", c_manage_unload); add(g, "unpin", c_manage_unpin); add(g, "sok-clear", c_manage_sok_clear)
     p = add(g, "pin", c_manage_pin); p.add_argument("--model"); p.add_argument("--think", action="store_true"); p.add_argument("--form", choices=["core", "slim", "full"])
+    p.add_argument("--skill", action="append", default=[])
+    p = add(g, "pair", c_manage_pair); p.add_argument("action", choices=["on", "off"])
 
     g = sp.add_parser("steps", help="«Шаги — ручная правка» и CSV").add_subparsers(dest="act", required=True)
     p = add(g, "list", c_steps_list); p.add_argument("--n", type=int, default=80)

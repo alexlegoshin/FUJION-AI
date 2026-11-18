@@ -108,6 +108,30 @@ class Manual(unittest.TestCase):
         self.assertTrue(len(cat["skills"]) > 20)
         self.assertTrue(all(s["tokens"] > 0 and s["id"] and s["group"] for s in cat["skills"]))
 
+    def test_launcher_delegates_agent_shape_and_auto_mode_is_retired(self):
+        state = httpx.get(U + "/admin/state").json()
+        self.assertTrue(state["shapes_agents"])
+        settings = httpx.get(U + "/admin/settings").json()
+        self.assertTrue(settings["manual_selection"])
+        self.assertEqual(settings["mode"], "manual")
+        self.assertEqual(httpx.post(U + "/admin/settings", json={"mode": "auto"}).status_code, 400)
+        self.assertEqual(httpx.post(U + "/admin/rung", json={"session": "unused", "rung": 2}).status_code, 410)
+
+    def test_choice_changes_on_next_human_turn(self):
+        sid = "stable-choice"
+        post(sid, "implement the first task")
+        self.assertEqual(fam(last_body()["model"]), "omni-q4")
+        try:
+            r = httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "omni-q6", "think": True})
+            self.assertEqual(r.status_code, 200)
+            post(sid, "implement the first task")
+            self.assertEqual(fam(last_body()["model"]), "omni-q4")
+            post(sid, "now implement the second task")
+            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+            self.assertTrue(last_body()["chat_template_kwargs"]["enable_thinking"])
+        finally:
+            httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "clear": True})
+
 
 if __name__ == "__main__":
     unittest.main()
