@@ -6,6 +6,10 @@ The production `manual` policy disables automatic escalation and failure hystere
 
 Legacy policy code and regression fixtures are retained for historical bench reproduction; CUP's unused ladder rendering and controls are removed. They are not part of production manual selection. Task assessment is retained: the user's 11.11 decision supersedes the older undecided triage section below. The consultant requires an explicit run request in manual mode; a night schedule cannot start it. See [stage-2 acceptance](stage2-acceptance.md) for the real model runs; a live large-consultant run is still reserved for stage 5.
 
+## Compaction history (2026-11-19)
+
+The latest-request transcript snapshot remains for the CUP viewer and consultant, but it is no longer the sole Dispatcher history store. Original inputs are archived before transformation or replacement, with read-only MCP search and paged retrieval. The native agents still own compaction and their own event logs; the Dispatcher bounds only the summarizer's input. A service failure is an error, never a successful stop notice that could replace the conversation. See [stage-3 verification](stage3-acceptance.md).
+
 Чтобы ничего не потерять при упрощении: что было, зачем, почему снимается и где искать код. Состояние до упрощения — метка
 `snapshot-2026-11-05` (последний коммит перед ней — «Окружения проектов — в папке проекта…»).
 

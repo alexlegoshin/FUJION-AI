@@ -31,6 +31,12 @@ def set_defaults(**kw):
 
 
 class Manual(unittest.TestCase):
+    def test_wrong_scope_field_cannot_change_global_pin(self):
+        before = httpx.get(U + "/admin/state").json()["pins"].get("global")
+        r = httpx.post(U + "/admin/pin", json={"scope": "opencode:wrong_field", "model": "omni-q6", "think": True})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(httpx.get(U + "/admin/state").json()["pins"].get("global"), before)
+
     @classmethod
     def setUpClass(cls):
         os.environ["DISPATCHER_POLICY"] = "manual"

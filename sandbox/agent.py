@@ -87,6 +87,7 @@ def estimate(agent, rid, project):
 def configs(cfgdir, url, default="omni-q4"):
     os.makedirs(cfgdir, exist_ok=True)
     json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"fujion/{default}", "small_model": f"fujion/{default}",
+               "compaction": {"auto": True, "tail_turns": 3, "preserve_recent_tokens": 12000},
                "provider": {"fujion": {"npm": "@ai-sdk/openai-compatible", "name": "FUJION", "options": {"baseURL": f"{url}/v1"},
                                        "models": {m: {"name": m, "attachment": m in ("gen", "auto"), "modalities": {"input": ["text", "image"] if m in ("gen", "auto") else ["text"], "output": ["text"]},
                                                       "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},

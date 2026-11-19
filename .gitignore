@@ -11,6 +11,9 @@ agents/**/dist/
 bench/results/prompts/
 # журнал Диспетчера (личное: начала сообщений)
 dispatcher/journal.db
+dispatcher/*.history.db
+dispatcher/*.history.db-wal
+dispatcher/*.history.db-shm
 dispatcher/.venv/
 dispatcher/consults/
 dispatcher/pins.json

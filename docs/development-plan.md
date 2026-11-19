@@ -15,7 +15,7 @@ Status verified on 2026-11-19. This file is a condensed implementation ledger, n
 
 ## Stage 2: complete manual operation
 
-The original substeps 2.1–2.7 and their three-agent acceptance are covered by [the implementation and verification record](stage2-acceptance.md). Existing legacy policy code is retained for regression/bench reproduction; production CUP no longer exposes ladder controls. The list below is the requirement checklist, not the next-work queue. **Next: stage 3.**
+The original substeps 2.1–2.7 and their three-agent acceptance are covered by [the implementation and verification record](stage2-acceptance.md). Existing legacy policy code is retained for regression/bench reproduction; production CUP no longer exposes ladder controls. The list below is the requirement checklist, not the next-work queue. **Next: stage 4.**
 
 1. Add model, reasoning, agent form (core/slim/full), and skill selection to the launch form and session card. Changes apply on the next model request.
 2. Expose and use the skill catalogue in CUP, display estimated token costs, and keep all skills off by default.
@@ -27,6 +27,8 @@ The original substeps 2.1–2.7 and their three-agent acceptance are covered by 
 8. Accept with live sessions on at least three agents, model changes during a session, and preloading while typing.
 
 ## Stage 3: seamless compaction
+
+Implemented and accepted on all five native clients using the documented test profiles: each resumed the saved file-reading action inside an existing clone after compaction, retrieved a newly created verifier, and preserved tracked files without recloning. The 218 automated checks passed. See [the verification record](stage3-acceptance.md), including the separate exact-acknowledgement model-quality limitation. That supplementary case remains for stage-5 qualification; production defaults are unchanged. **Next: stage 4.**
 
 - Prioritize recent steps and the latest human corrections. Record completed work, the interruption point, and the next action.
 - Let the model write its own continuation; do not replay the original task as a fresh assignment.

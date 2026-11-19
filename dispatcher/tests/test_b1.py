@@ -27,7 +27,7 @@ class B1(unittest.TestCase):
         for p in cls.procs:
             p.terminate(); p.wait()
         cls.procs = []
-        cls.jdb = tempfile.mktemp(suffix=".db")
+        cls.jdb = os.path.join(tempfile.mkdtemp(prefix="dispatcher-test-"), "journal.db")
         if config:
             os.environ["DISPATCHER_CONFIG"] = config
         else:

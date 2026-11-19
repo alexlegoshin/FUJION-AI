@@ -152,10 +152,13 @@ adapters:
     # (иначе петля: агент сжимает -> Диспетчер «слишком длинно» -> снова сжимает); маршрут — в модель, что вмещает всю историю
     service_text_markers:
       compaction:
+        - "Output exactly the Markdown structure shown inside <template>"   # OpenCode structured checkpoint
         - "Your task is to create a detailed summary of"                      # claude-code
         - "You are a summarization agent creating a context checkpoint"       # hermes
         - "You are about to run out of context. Create a handoff summary"     # kimi-code
   opencode:                          # проверено по коду 30.09: session/llm/request.ts, agent/prompt/*.txt, session/compaction.ts
+    service_text_markers:
+      compaction: ["Output exactly the Markdown structure shown inside <template>"]
     session_headers: [x-session-affinity, X-Session-Id]
     parent_headers: [x-parent-session-id]
     service_system_prefixes:

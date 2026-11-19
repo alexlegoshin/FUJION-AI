@@ -46,6 +46,14 @@ class Journal:
         self.db.commit()
 
     def write(self, rec):
+        if rec.get("client") == "agent" and rec.get("status") == 200 and rec.get("_reply_complete"):
+            try:
+                if rec.get("service") == "compaction" and (rec.get("_reply") or {}).get("text"):
+                    HISTORY.handoff(rec["session"], rec["_reply"]["text"], rec.get("_handoff_previous"), SESS.adapter(rec.get("agent")).get("continue_markers", []))
+                elif not rec.get("service") and rec.get("_handoff_generation"):
+                    HISTORY.acknowledge(rec["session"], rec["_handoff_generation"])
+            except Exception:
+                pass
         with self.lock:
             self.db.execute(f"INSERT INTO requests ({', '.join(self.COLS)}) VALUES ({', '.join('?' * len(self.COLS))})",
                             [rec.get(c) for c in self.COLS])
@@ -111,6 +119,9 @@ class Journal:
 JOURNAL = Journal(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]))
 from sessions import Sessions   # noqa: E402  (B2)
 SESS = Sessions(CFG.get("adapters"))
+import compaction as CP  # noqa: E402
+HISTORY = CP.History(os.environ.get("DISPATCHER_HISTORY", os.environ.get("DISPATCHER_JOURNAL", CFG["journal"]) + ".history.db"))
+COMPACTION_BUDGETS = {}          # bounded cache: a native retry must not resend the rejected input size
 from guard import Guard         # noqa: E402  (B4)
 _gcfg = dict(CFG.get("guard") or {})
 if os.environ.get("DISPATCHER_RELIEF_FLAG"):
@@ -807,6 +818,8 @@ def overflow_reply(anthropic, need, limit):
 
 async def route(model_req, est, client, service=None, session=None):
     R = CFG["route"]
+    if service == "compaction" and client == "agent":
+        return "omni-q4", "сжатие истории: максимальное окно Q4 (160K)"
     if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
         # 07.10 (живой прогон, «gen на первый шаг»): заголовок opencode пришёл, пока gen ГРУЗИЛСЯ, — «загруженной» не нашлось, он ушёл
         # в omni-q4, и llama-swap оборвал загрузку gen (основной запрос — 502 через 3 мин, потом gen грузился заново).
@@ -1011,6 +1024,7 @@ def reply_absorb(obj, rec):
     """07.10: текст ответа модели и вызванные инструменты (поток OpenAI/Anthropic или целый ответ) -> rec["_reply"] — в транскрипт.
     Транскрипт = тело ЗАПРОСА, и итогового ответа шага в нём не было: «Транскрипт» в ЦУП обрывался на последнем результате инструмента"""
     rp = rec.setdefault("_reply", {"text": "", "tools": []})
+    CP.track_completion(obj, rec)
     if len(rp["text"]) > 200_000:
         return
     for ch in obj.get("choices") or []:
@@ -1046,6 +1060,8 @@ def save_reply(rec):
     if not rec.get("_tr") or not rp or not (rp["text"].strip() or rp["tools"]):
         return
     try:
+        HISTORY.capture(rec.get("session"), {"request_snapshot": rec.get("_history_id"),
+                        "messages": [{"role": "assistant", "content": rp["text"], "tool_calls": rp["tools"]}]}, "reply")
         p = os.path.join(TRANS_DIR, re.sub(r"[^\w.\-]", "_", rec.get("session") or "unknown")[:120] + ".json")
         d = json.load(open(p))
         if d.get("ts", 0) > rec["_tr"] + 0.5:
@@ -1707,6 +1723,8 @@ async def admin_steps_scales():
 async def admin_pin(request: Request):
     """§14: {session | "global", model?, think?, agent? (core|full), ttl_s?} — фиксация; {..., "clear": true} — снять"""
     j = await request.json()
+    if "scope" in j and "session" not in j:
+        return JSONResponse({"error": "Область фиксации задаётся полем session; scope — поле ответа. Общая фиксация не изменена."}, status_code=400)
     key = j.get("session") or "global"
     if j.get("clear"):
         old = PINS.get(key)
@@ -2071,6 +2089,28 @@ async def admin_alias(request: Request):
     return {"ok": True, "addr": a, "session": s}
 
 
+def history_session(agent, rid):
+    if agent not in ("opencode", "hermes", "kimi", "prime", "claude") or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", rid):
+        return None
+    addr = f"{agent}:{rid}"
+    return ALIAS.get(addr) or next((s for s, a in reversed(list(ADDR.items())) if a == addr), addr)
+
+
+@app.get("/admin/history/search")
+async def admin_history_search(agent: str, rid: str, query: str = "", limit: int = 8, before: int | None = None):
+    session = history_session(agent, rid)
+    if not session:
+        return JSONResponse({"error": "invalid agent or launch id"}, status_code=400)
+    return {"matches": await asyncio.to_thread(HISTORY.search, session, query[:500], limit, before)}
+
+
+@app.get("/admin/history/read")
+async def admin_history_read(agent: str, rid: str, message: str, offset: int = 0):
+    session = history_session(agent, rid)
+    data = await asyncio.to_thread(HISTORY.read, session, message, offset) if session else None
+    return data or JSONResponse({"error": "archived message not found in this session"}, status_code=404)
+
+
 @app.get("/admin/transcript")
 async def admin_transcript(session: str = "", addr: str = ""):
     """переписка сессии, какой её видела модель (последний запрос): по ключу сессии или по адресу запуска «агент:id»
@@ -2146,6 +2186,7 @@ async def proxy(full: str, request: Request):
     except json.JSONDecodeError:
         return JSONResponse({"error": {"message": "тело запроса — не JSON"}}, status_code=400)
     anthropic = up_path.split("?")[0].endswith("/messages")
+    original_body = json.loads(json.dumps(body))
     body = compat(body, up_path)
     img_note = None
     if client == "agent" and agent != "cup" and body.get("tools") and CFG["route"].get("trim_images", True):
@@ -2166,9 +2207,31 @@ async def proxy(full: str, request: Request):
     # /admin/alias, что это та же сессия — иначе для Диспетчера новая: шаги снова с первого, лестница и память провала сброшены
     sid_key = ALIAS.get(f"{agent}:{sid}", "").split(":", 1)[-1] if sid and f"{agent}:{sid}" in ALIAS else sid
     rec.update(SESS.classify(body, dict(request.headers), client, agent, sid_key))
+    if client == "agent" and agent != "cup":
+        # Archive before shaping, loop collapse, overflow rejection or summary replacement.
+        try:
+            rec["_history_id"] = await asyncio.to_thread(HISTORY.capture, rec["session"], original_body, "compaction" if rec.get("service") == "compaction" else
+                                                        ("service" if rec.get("service") else "request"))
+        except Exception as exc:
+            if rec.get("service") == "compaction":
+                return JSONResponse({"error": {"message": f"History archive unavailable; compaction cancelled: {type(exc).__name__}", "type": "unavailable"}}, status_code=503)
+            rec["note"] = "; ".join(x for x in (rec.get("note"), "history archive unavailable") if x)
+    if client == "agent" and rec.get("service") == "compaction":
+        try:
+            previous = await asyncio.to_thread(HISTORY.latest, rec["session"])
+            rec["_handoff_previous"] = previous
+            compaction_source = json.loads(json.dumps(body))
+            compaction_key = (rec["session"], hashlib.sha256(raw).hexdigest())
+            compaction_budget = COMPACTION_BUDGETS.get(compaction_key, PROFILES["omni-q4"]["ctx"] - max(CFG["max_tokens_cap"], CFG["max_tokens_cap_think"]) - 2048)
+            body, trimmed = CP.prepare(body, previous, SESS.adapter(agent).get("continue_markers", []),
+                                       compaction_budget, est_tokens, anthropic)
+        except ValueError as exc:
+            return JSONResponse({"error": {"message": str(exc), "type": "invalid_request_error"}}, status_code=413)
+        est = est_tokens(body)
+        rec.update(est_tokens=est, note="; ".join(x for x in (rec.get("note"), "сжатие: исходная история сохранена" + (", старый вывод сокращён" if trimmed else "")) if x))
     if rep_info is not None and not rec.get("service"):
         LP.register(rec.get("session"), rep_info)
-    if client == "agent" and agent != "cup":
+    if client == "agent" and agent != "cup" and not rec.get("service"):
         est = shaped_est(body, agent, rec.get("session"), est)      # 07.10: что модель реально увидит в форме этой ступени
         rec["est_tokens"] = est
     try:      # 07.10: сводка последних запросов для разборов (/admin/recent) — что за запросы шлёт агент, не только последний транскрипт
@@ -2344,6 +2407,13 @@ async def proxy(full: str, request: Request):
             rule += f" · эскалация: ступень {st['rung']}" + (f" ({spec['agent']})" if spec.get("agent") and aware else "")
     if consult_note and not note_done[0]:                    # путь без build() (нет лестницы и фиксации)
         body = E.add_note(body, anthropic, consult_note)
+    if client == "agent" and agent != "cup" and not rec.get("service"):
+        handoff = await asyncio.to_thread(HISTORY.handoff, rec["session"])
+        if handoff:
+            body = CP.continuation(body, u, handoff, anthropic)
+            rec["_handoff_generation"] = handoff["generation"]
+            est = est_tokens(body)
+            rec["est_tokens"] = est
     orig = body
     # ---- 02.10: картинки в запросе — только gen (единственная модель с зрением); явная фиксация человека сильнее
     if agent_turn and not console and (not pin or pin.get("scope") == "default") and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
@@ -2406,7 +2476,7 @@ async def proxy(full: str, request: Request):
     upgrade = False                  # 07.10: маршрут сознательно перешёл одинарная → двойная ради параллельной работы
     # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
     # 12.11: пара ×2 — автоматика (те же веса, два слота), выбор человека её не отменяет; выключатель — настройка pair_x2
-    if (client == "agent" and rec.get("model_req") in (None, "", "auto") and SETTINGS.get("pair_x2", True)
+    if (client == "agent" and not rec.get("service") and rec.get("model_req") in (None, "", "auto") and SETTINGS.get("pair_x2", True)
             and (not (pin and pin.get("model")) or (POL.get("manual") and model in SIBLING))):
         # 07.10: брат, который ещё ГРУЗИТСЯ, — тоже «загружен»: иначе запрос во время загрузки omni-q4x2 просил omni-q4, и llama-swap
         # перезагружал одинарную обратно (живой прогон opencode + hermes)
@@ -2524,6 +2594,11 @@ async def proxy(full: str, request: Request):
         if anthropic:
             return b"event: error\ndata: " + json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": msg}}, ensure_ascii=False).encode() + b"\n\n"
         return ("data: " + json.dumps({"error": {"message": msg, "type": "server_error", "code": 503}}, ensure_ascii=False) + "\n\n").encode()
+
+    def stream_failure(text, code=503):
+        if anthropic:
+            return b"event: error\ndata: " + json.dumps({"type": "error", "error": {"type": "api_error", "message": text}}, ensure_ascii=False).encode() + b"\n\n"
+        return ("data: " + json.dumps({"error": {"message": text, "type": "server_error", "code": code}}, ensure_ascii=False) + "\n\n").encode()
 
     def finished(b):
         return b"[DONE]" in b or b"message_stop" in b
@@ -2752,19 +2827,40 @@ async def proxy(full: str, request: Request):
 
         return StreamingResponse(gen_esc(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    data = json.dumps(body).encode()
+    def retry_compaction():
+        if rec.get("service") != "compaction":
+            return None
+        budget = int(est_tokens(body) * 0.65)
+        COMPACTION_BUDGETS[compaction_key] = budget
+        while len(COMPACTION_BUDGETS) > 128:
+            COMPACTION_BUDGETS.pop(next(iter(COMPACTION_BUDGETS)))
+        try:
+            smaller, _ = CP.prepare(compaction_source, previous, SESS.adapter(agent).get("continue_markers", []), budget, est_tokens, anthropic)
+        except ValueError:
+            return None
+        smaller.update(model=model, stream=bool(body.get("stream")))
+        rec.update(est_tokens=est_tokens(smaller), note=(rec.get("note") or "") + "; повтор сжатия с меньшим вводом")
+        return smaller
+
+    recovery = retry_compaction if rec.get("service") == "compaction" else None
 
     if not body.get("stream"):
         try:
             await wait_pre()
             if (y := yielded()):
+                if rec.get("service"):
+                    return stop(y, "служебный запрос: уступил Windows")
                 rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
                 return JSONResponse(stop_reply(y, anthropic, model))
-            r = await CLIENT.post(url, content=data, headers=hdrs)
+            r = await CP.post(CLIENT, url, body, hdrs, recovery)
             if r.status_code >= 400 and cut_by_guard():
+                if rec.get("service"):
+                    return stop(Y_TXT, "служебный запрос прерван сторожем")
                 rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
                 return JSONResponse(stop_reply(Y_TXT, anthropic, model))
         except Exception as e:
+            if rec.get("service"):
+                return stop("Сжатие/служебный запрос не завершён; исходная история сохранена. Повтори позже.", f"upstream: {type(e).__name__}")
             if cut_by_guard():
                 rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
                 return JSONResponse(stop_reply(Y_TXT, anthropic, model))
@@ -2785,9 +2881,12 @@ async def proxy(full: str, request: Request):
 
         async def pump():
             try:      # тело — на момент отправки: пока ждали очередь, модель могла смениться на брата (body["model"])
-                async with CLIENT.stream("POST", url, content=json.dumps(body).encode(), headers=hdrs) as r:
+                async with CP.stream(CLIENT, url, body, hdrs, recovery) as r:
                     await qu.put(("status", r.status_code))
-                    async for chunk in r.aiter_raw():
+                    if r.status_code >= 400:
+                        await qu.put(("upstream_error", (r.status_code, (await r.aread()).decode("utf-8", "replace")[:1000])))
+                        return
+                    async for chunk in r.aiter_bytes():
                         await qu.put(("data", chunk))
             except Exception as e:
                 await qu.put(("error", str(e)))
@@ -2803,18 +2902,20 @@ async def proxy(full: str, request: Request):
             if finished(endw) or not cut_by_guard():
                 return None
             status = 503 if sent else 200
-            return cut_event() if sent else E.sse_stop(Y_TXT, anthropic, model)
+            return cut_event() if sent else (stream_failure(Y_TXT) if rec.get("service") else E.sse_stop(Y_TXT, anthropic, model))
         try:
             async for k in ka_acq():          # 09.10: очередь модели — с keep-alive
                 yield k
             if not acq_ok[0]:
-                status = 200
-                yield E.sse_stop(queue_stop_text(), anthropic, model); return
+                status = 503 if rec.get("service") else 200
+                yield stream_failure(queue_stop_text()) if rec.get("service") else E.sse_stop(queue_stop_text(), anthropic, model)
+                return
             async for k in ka_pre():          # оценка задачи — до запроса агента
                 yield k
             if (y := yielded()):
-                status = 200
-                yield E.sse_stop(y, anthropic, model); return
+                status = 503 if rec.get("service") else 200
+                yield stream_failure(y) if rec.get("service") else E.sse_stop(y, anthropic, model)
+                return
             task = asyncio.create_task(pump())
             while True:
                 try:
@@ -2841,11 +2942,15 @@ async def proxy(full: str, request: Request):
                                 absorb(json.loads(line[5:]), rec)
                             except Exception:
                                 pass
+                elif kind == "upstream_error":
+                    status, rec["note"] = val
+                    yield stream_failure(rec["note"], status)
+                    break
                 elif kind == "error":
                     if (c := cut()):
                         yield c; break
                     status = 502; rec["note"] = f"upstream: {val}"[:300]
-                    yield ("data: " + json.dumps({"error": {"message": f"FUJION: модели недоступны ({val})"}}, ensure_ascii=False) + "\n\n").encode()
+                    yield stream_failure(f"FUJION: модели недоступны ({val})", 502)
                 elif kind == "end":
                     if (c := cut()):
                         yield c

@@ -49,7 +49,7 @@ def _tool_name(t):
 
 
 # мост к Windows (MCP bridge) — на всех ступенях: имена у агентов разные (bridge_win_cmd, mcp__bridge__win_cmd, mcp_bridge_win_cmd…)
-BRIDGE_TOOL = re.compile(r"(^|_)(win_cmd|job_start|job_status|job_stop|wait_decision)$")   # wait_decision — с 07.10
+BRIDGE_TOOL = re.compile(r"(^|_)(win_cmd|job_start|job_status|job_stop|wait_decision|history_search|history_read)$")
 
 
 def _new_system(agent, level, old):

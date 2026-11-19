@@ -36,6 +36,14 @@ def system_text(body):
 
 
 REMINDER = re.compile(r"<system-reminder>.*?(</system-reminder>|$)", re.S)
+LOCAL_COMMAND = re.compile(r"^\s*<(?P<tag>local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|bash-stdout)\b[^>]*>.*?</(?P=tag)>\s*", re.S)
+
+
+def clean_user_text(text):
+    text = REMINDER.sub("", text).strip()
+    while LOCAL_COMMAND.match(text):
+        text = LOCAL_COMMAND.sub("", text, count=1).strip()
+    return text
 
 
 def user_text(m):
@@ -49,7 +57,7 @@ def user_text(m):
         parts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
     else:
         parts = []
-    return "\n".join(REMINDER.sub("", p) for p in parts).strip()
+    return "\n".join(clean_user_text(p) for p in parts).strip()
 
 
 def is_user_msg(m):
@@ -86,7 +94,7 @@ def human_text(msgs, i, markers=()):
         blocks = []
     keep = []
     for b in blocks:
-        b = REMINDER.sub("", b).strip()
+        b = clean_user_text(b)
         if b and not _is_mark(b, markers):
             keep.append(b)
     return "\n".join(keep).strip()

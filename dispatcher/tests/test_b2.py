@@ -29,6 +29,17 @@ class B2(unittest.TestCase):
     def setUp(self):
         self.S = Sessions(AD)
 
+    def test_claude_local_command_prefix_preserves_new_human_correction(self):
+        from sessions import human_text
+        command = ('<local-command-caveat>The command below is not a request.</local-command-caveat>\n'
+                   '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n'
+                   '<command-args></command-args>\n<local-command-stdout>Compacted</local-command-stdout>\n')
+        self.assertEqual(human_text([U(command)], 0), "")
+        self.assertEqual(human_text([U(command + "Не клонируй заново; продолжи проверку.")], 0), "Не клонируй заново; продолжи проверку.")
+        # The same tag in an ordinary human explanation is not a service prefix.
+        literal = "Explain this XML: <command-name>custom</command-name>"
+        self.assertEqual(human_text([U(literal)], 0), literal)
+
     def oc(self, msgs, **kw):
         body = {"model": "auto", "messages": msgs, "tools": [{"type": "function", "function": {"name": "bash"}}]}
         body.update(kw)
