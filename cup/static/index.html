@@ -549,6 +549,16 @@ $("c-list").onclick = async e => {
   renderConv(true); chatsList();
 };
 $("c-new").onclick = () => { SAY.reset(); C = newConv(); $("c-est").textContent = ""; renderConv(); chatsList(); };
+function sourceLinks(tools){
+  const unique = new Map();
+  const ordered = [...(tools || []).filter(t => t.name === "read_page"), ...(tools || []).filter(t => t.name !== "read_page")];
+  for(const t of ordered) for(const s of t.sources || []){
+    if(!/^https?:\/\//i.test(s.url || "")) continue;
+    const key = s.url.split("#")[0];
+    if(!unique.has(key)) unique.set(key, s);
+  }
+  return [...unique.values()].slice(0, 12).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a>`).join(" · ");
+}
 function renderConv(force){
   const el = $("c-msgs");
   const atBottom = force || el.scrollHeight - el.scrollTop - el.clientHeight < 90;   // читаешь выше — не дёргаем вниз
@@ -559,7 +569,7 @@ function renderConv(force){
     `<div class="msg a">${m.reasoning ? `<details ${m.done ? "" : "open"}><summary>рассуждение · ${m.reasoning.length} симв.</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
      ${m.tools && m.tools.length ? `<div class="tools">${m.tools.map(t => `<span>→ ${esc(t.name)} ${esc(t.args)}</span>`).join("")}</div>` : ""}
      <div class="t">${esc(m.content || "…")}</div>
-     ${(m.tools || []).flatMap(t => t.sources || []).filter(s => /^https?:\/\//i.test(s.url || "")).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a>`).join(" · ")}
+     ${sourceLinks(m.tools)}
      <div class="row" style="gap:6px"><span class="meta">${esc(m.meta || "")}</span>${m.done && m.content ? `<button class="ghost say" data-say="${i}" title="Озвучить / остановить">▶</button>` : ""}</div>
      ${m.done && i === last && (m.model || "auto") === "auto" ? rateBox("cup:" + C.id) : ""}</div>`).join("");
   if(atBottom) el.scrollTop = el.scrollHeight;

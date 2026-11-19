@@ -377,6 +377,8 @@ async def chat(sid: str, request: Request):
     ev = lambda o: ("data: " + json.dumps(o, ensure_ascii=False) + "\n\n").encode()
 
     async def gen():
+        search_count, search_failures, search_stalled = 0, 0, False
+        search_cache = {}
         try:
             if compact_event and not compact_event.get('skipped'):
                 yield ev({'fujion_compacted': compact_event})
@@ -384,7 +386,8 @@ async def chat(sid: str, request: Request):
                 registry.archive_chat(sid, msgs)
                 req = {"model": model, "messages": msgs, "stream": True, "chat_template_kwargs": {"enable_thinking": bool(body.get("think"))}}
                 if tools:
-                    req["tools"] = tools
+                    req["tools"] = [t for t in tools if t['function']['name'] != 'web_search' or
+                                    (search_count < 8 and search_failures < 2 and not search_stalled)]
                 req = fit_chat_request(req, max(1024, CHAT_CTX.get(model, 65536)-10240))
                 def retry_tool_context():
                     return fit_chat_request(req, max(1024, int((len(json.dumps(req, ensure_ascii=False))//2+512)*.65)))
@@ -425,10 +428,26 @@ async def chat(sid: str, request: Request):
                         res = 'ОТКАЗ: инструмент выключен или недоступен этой модели'
                     elif c['name'] in ('web_search', 'read_page'):
                         try:
-                            result = await web_search.call(HC, c['name'], json.loads(c['args'] or '{}'))
+                            args = json.loads(c['args'] or '{}')
+                            if c['name'] == 'web_search':
+                                key = ' '.join(str(args.get('query') or '').casefold().split())
+                                if search_count >= 8 or search_failures >= 2 or search_stalled:
+                                    result = {'status': 'search_stopped', 'sources': [], 'message': 'Поиск остановлен: лимит или повторные неудачи. Не утверждай, что факты подтверждены. Можно прочитать уже известный источник через read_page.'}
+                                elif key in search_cache:
+                                    search_stalled = True
+                                    result = dict(search_cache[key], message='Это повтор уже выполненного запроса. Повторный поиск отключён до следующего сообщения человека.')
+                                else:
+                                    search_count += 1
+                                    result = await web_search.call(HC, c['name'], args)
+                                    search_cache[key] = result
+                                    search_failures = 0 if result.get('sources') else search_failures + 1
+                            else:
+                                result = await web_search.call(HC, c['name'], args)
                             sources = result.get('sources', [])
                             res = json.dumps(result, ensure_ascii=False)
                         except Exception as e:
+                            if c['name'] == 'web_search':
+                                search_failures += 1
                             res = f'Поиск/страница недоступны: {e}'
                     elif c["name"] in hist_names:
                         res = await asyncio.to_thread(history_call, sid, c["name"], c["args"] or "{}")
@@ -1313,4 +1332,4 @@ async def events():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CUP_PORT", 7000)), log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CUP_PORT", 7000)), log_level="warning", timeout_graceful_shutdown=5)

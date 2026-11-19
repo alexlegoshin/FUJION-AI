@@ -40,6 +40,8 @@ Implemented and accepted on all five native clients using the documented test pr
 
 Implemented with the user's 2026-11-19 extension: server/browser chat compaction, original tool-history search, text extraction and CPU OCR from the existing Offline folder, DigUp idle measurement, web tools, reversible media deletion and UI cleanup. All 254 automated tests passed. Functional acceptance and remaining model/visual limitations are recorded in [stage4-acceptance.md](stage4-acceptance.md). User screenshots were reviewed; a complete interactive CUP walkthrough remains pending after the Computer Use URL-safety stop. Next development stage: 5.
 
+Search acceptance was corrected after real user sessions exposed unrelated Bing results. Yahoo, candidate screening, bounded search retries and deduplicated source links are verified in [the search-fix record](search-fix-2026-11-19.md); 47 focused regression tests passed.
+
 - Integrate a local SearXNG instance with search and page-reading tools in chat, a UI switch and source links. Offline/uncensored models must not receive network tools; enforce this server-side too.
 - Add single and multiple media deletion to the Windows Recycle Bin, including generated images and videos.
 - Accept with two online-capable models, an offline-model refusal, and deletion/restoration of media.

@@ -51,6 +51,7 @@ test('payload uses the latest checkpoint and the originating conversation', () =
 });
 test('sources are clickable HTTP(S) links with escaped URL/title and reply text', () => {
   const c = context();
+  vm.runInContext(between('function sourceLinks(', 'function renderConv('), c);
   vm.runInContext(between('function renderConv(', 'let estT, OFFN'), c);
   c.C.msgs = [{role:'assistant',model:'omni-q4',content:'<script>bad</script>',done:true,tools:[{name:'web_search',args:'test',sources:[{url:'javascript:alert(1)',title:'BAD'}, {url:'https://example.com/?q="x"',title:'<img src=x>'}]}]}];
   c.renderConv(true);
@@ -59,6 +60,15 @@ test('sources are clickable HTTP(S) links with escaped URL/title and reply text'
   assert.ok(output.includes('&lt;img src=x&gt;'));
   assert.ok(output.includes('&lt;script&gt;bad&lt;/script&gt;'));
   assert.ok(!output.includes('href="javascript:'));
+});
+test('source footer deduplicates repeated searches and prioritizes read pages', () => {
+  const c = context();
+  vm.runInContext(between('function sourceLinks(', 'function renderConv('), c);
+  const output = c.sourceLinks([
+    ...Array.from({length:22}, () => ({name:'web_search',sources:[{url:'https://example.com/',title:'Repeated'}]})),
+    {name:'read_page',sources:[{url:'https://example.com/#verified',title:'Read page'}]}]);
+  assert.equal((output.match(/<a /g) || []).length, 1);
+  assert.ok(output.includes('Read page'));
 });
 test('gallery renders selection, individual recycling and video playback', async () => {
   const c = context({mediaTrash: () => {}, j: async () => [

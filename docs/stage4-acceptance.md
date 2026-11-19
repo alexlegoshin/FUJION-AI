@@ -40,7 +40,7 @@ SearXNG is installed separately on the user's chosen D: drive, including its env
 
 Source URLs are returned to the browser and rendered as escaped clickable links. Page text is untrusted reference material; scripts/styles are excluded, response size and redirect count are bounded. Each public-page address is checked, pinned to its validated public IP, and uses the original host for TLS SNI. Private/loopback/link-local addresses, credentials and nonstandard ports are refused, including redirect targets.
 
-The current environment gives CAPTCHA/429 for DuckDuckGo/Brave and poor availability for several other engines. No CAPTCHA was bypassed. The working built-in Bing engine is explicitly enabled; the two failing engines are installed but disabled. Result relevance varies, and models sometimes reformulate several times. Both Q4 and Q6 executed real search and read-page calls, read official Python/SearXNG documentation and supplied the source URLs. This is not a guarantee of search ranking quality or model factual accuracy. Empty/error responses remain visible as such.
+Initial acceptance used Bing after CAPTCHA/429 responses from DuckDuckGo/Brave. Both Q4 and Q6 invoked search and read official documentation, but the acceptance criteria did not adequately check multiword-query relevance. User sessions subsequently exposed severely unrelated Bing results, reproduced even in direct upstream HTML. Bing has now been disabled in favor of the verified Yahoo engine. See [the search correction and regression record](search-fix-2026-11-19.md). No CAPTCHA or network-security restriction was bypassed.
 
 ## Media and CUP
 

@@ -70,6 +70,9 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         self.truncated = False
         self.tool = None
         self.tool_sent = False
+        self.repeat_tool = False
+        self.same_query = False
+        self.tool_query_index = 0
 
         def upstream(request):
             b = json.loads(request.content or '{}')
@@ -77,9 +80,11 @@ class Chat(unittest.IsolatedAsyncioTestCase):
             if self.upstream_fail:
                 return httpx.Response(503, json={'error': {'message': 'unavailable'}})
             if b.get('stream'):
-                if self.tool and not self.tool_sent:
+                if self.tool and (not self.tool_sent or self.repeat_tool):
                     self.tool_sent = True
-                    delta = {'tool_calls': [{'index': 0, 'id': 't1', 'function': {'name': self.tool, 'arguments': '{"query":"x"}'}}]}
+                    self.tool_query_index += 1
+                    args = json.dumps({'query': 'x' + str(self.tool_query_index)}) if self.repeat_tool and not self.same_query else '{"query":"x"}'
+                    delta = {'tool_calls': [{'index': 0, 'id': 't1', 'function': {'name': self.tool, 'arguments': args}}]}
                 else:
                     delta = {'content': 'continued'}
                 return httpx.Response(200, stream=httpx.ByteStream(('data: ' + json.dumps({'choices': [{'delta': delta}]}) + '\n\ndata: [DONE]\n\n').encode()))
@@ -155,6 +160,26 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         history = web.history_call(self.cid, 'search_history', '{"pattern":"example.com"}')
         self.assertIn('example.com', history)
 
+    async def test_empty_search_stops_network_after_two_failures(self):
+        self.tool, self.repeat_tool = 'web_search', True
+        from unittest.mock import AsyncMock
+        lookup = AsyncMock(return_value={'sources': [], 'status': 'no_relevant_results'})
+        with patch.object(search, 'call', lookup):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'omni-q4', 'web': True, 'files': False, 'messages': [{'role': 'user', 'content': 'verify'}]})
+        self.assertEqual(lookup.await_count, 2)
+        self.assertIn('search_stopped', r.text)
+        for _, b in self.calls[2:]:
+            self.assertNotIn('web_search', [t['function']['name'] for t in b.get('tools', [])])
+
+    async def test_identical_search_is_cached_and_stops_repetition(self):
+        self.tool, self.repeat_tool, self.same_query = 'web_search', True, True
+        from unittest.mock import AsyncMock
+        lookup = AsyncMock(return_value={'sources': [{'url':'https://example.com/'}], 'status':'candidates'})
+        with patch.object(search, 'call', lookup):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={'model':'omni-q4','web':True,'files':False,'messages':[{'role':'user','content':'verify'}]})
+        self.assertEqual(lookup.await_count, 1)
+        self.assertIn('search_stopped', r.text)
+
     async def test_upstream_http_error_is_visible(self):
         self.upstream_fail = True
         r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'omni-q4', 'messages': []})
@@ -214,6 +239,29 @@ class Chat(unittest.IsolatedAsyncioTestCase):
 
 
 class PublicPages(unittest.IsolatedAsyncioTestCase):
+    def test_unrelated_results_and_first_word_only_results_are_rejected(self):
+        cases = [('основные носители заряда полупроводник n-типа электроны дырки', {'title':'YouTube', 'url':'https://youtube.com/'}),
+                 ('p-n переход прямое включение малое сопротивление ток', {'title':'P – Wikipedia', 'url':'https://en.wikipedia.org/wiki/P'}),
+                 ('Python asyncio documentation', {'title':'Welcome to Python.org', 'url':'https://python.org/'}),
+                 ('github alexlegoshin', {'title':'GitHub', 'url':'https://github.com/'})]
+        for query, result in cases:
+            self.assertFalse(search.relevant(query, result), query)
+        self.assertTrue(search.relevant('github alexlegoshin', {'title':'alexlegoshin', 'url':'https://github.com/alexlegoshin'}))
+        self.assertTrue(search.relevant('полупроводник носители заряда', {'title':'Носители заряда в полупроводниках'}))
+        self.assertTrue(search.relevant('Python asyncio documentation', {'title':'asyncio — Python documentation', 'url':'https://docs.python.org/3/library/asyncio.html'}))
+
+    async def test_search_screens_and_deduplicates_candidates(self):
+        def upstream(r):
+            self.assertEqual(r.url.params['engines'], 'yahoo')
+            return httpx.Response(200, json={'results': [
+                {'title':'Welcome to Python.org','url':'https://python.org/'},
+                {'title':'Python asyncio documentation','url':'https://docs.python.org/3/library/asyncio.html'},
+                {'title':'Python asyncio documentation','url':'https://docs.python.org/3/library/asyncio.html#top'}]})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as c:
+            d = await search.call(c, 'web_search', {'query':'Python asyncio documentation'})
+        self.assertEqual(d['status'], 'candidates')
+        self.assertEqual(len(d['sources']), 1)
+        self.assertEqual(d['discarded_results'], 1)
     def test_private_and_credential_addresses(self):
         for url in ('http://127.0.0.1/', 'http://[::1]/', 'http://169.254.169.254/', 'file:///etc/passwd', 'https://user:pass@example.com/', 'http://example.com:7000/'):
             with self.assertRaises(ValueError):

@@ -11,10 +11,10 @@ import yaml
 r = Path(os.environ['ROOT'])
 p = r / 'fujion-settings.yml'
 if not p.exists():
-    p.write_text(yaml.safe_dump({'use_default_settings': {'engines': {'keep_only': ['bing', 'duckduckgo', 'brave']}},
-        'engines': [{'name': 'bing', 'disabled': False}, {'name': 'duckduckgo', 'disabled': True}, {'name': 'brave', 'disabled': True}],
+    p.write_text(yaml.safe_dump({'use_default_settings': {'engines': {'keep_only': ['yahoo']}},
+        'engines': [{'name': 'yahoo', 'disabled': False}],
         'server': {'bind_address': '127.0.0.1', 'port': 8137, 'secret_key': secrets.token_hex(32), 'limiter': False, 'image_proxy': False},
-        'search': {'formats': ['html', 'json']}, 'outgoing': {'request_timeout': 8.0},
+        'search': {'formats': ['html', 'json']}, 'outgoing': {'request_timeout': 15.0},
         'ui': {'static_use_hash': True}}, sort_keys=False))
 PY
 export SEARXNG_SETTINGS_PATH="$ROOT/fujion-settings.yml"
