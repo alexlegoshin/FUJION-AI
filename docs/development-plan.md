@@ -38,6 +38,8 @@ Implemented and accepted on all five native clients using the documented test pr
 
 ## Stage 4: chat and media
 
+Implemented with the user's 2026-11-19 extension: server/browser chat compaction, original tool-history search, text extraction and CPU OCR from the existing Offline folder, DigUp idle measurement, web tools, reversible media deletion and UI cleanup. All 254 automated tests passed. Functional acceptance and remaining model/visual limitations are recorded in [stage4-acceptance.md](stage4-acceptance.md). User screenshots were reviewed; a complete interactive CUP walkthrough remains pending after the Computer Use URL-safety stop. Next development stage: 5.
+
 - Integrate a local SearXNG instance with search and page-reading tools in chat, a UI switch and source links. Offline/uncensored models must not receive network tools; enforce this server-side too.
 - Add single and multiple media deletion to the Windows Recycle Bin, including generated images and videos.
 - Accept with two online-capable models, an offline-model refusal, and deletion/restoration of media.

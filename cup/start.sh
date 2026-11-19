@@ -39,6 +39,9 @@ if ! curl -sf -m 2 127.0.0.1:7010/pending >/dev/null; then
 fi
 curl -sf -m 2 127.0.0.1:7010/pending >/dev/null && echo "      работает" || echo "      НЕ запустился — /tmp/bridge.log"
 stage "[5/5] пульт http://localhost:7000" "[5/5] пульт ЦУП — запускаю"
+if ! curl -sf -m 2 127.0.0.1:8137/ >/dev/null; then
+  setsid nohup bash ~/fujion/cup/search_start.sh > /tmp/fujion-search.log 2>&1 < /dev/null &
+fi
 if ! pgrep -f "[c]up/web.py" >/dev/null; then
   setsid nohup ~/fujion/dispatcher/.venv/bin/python ~/fujion/cup/web.py > /tmp/cup_web.log 2>&1 < /dev/null &
   wait_url 127.0.0.1:7000/api/status 15

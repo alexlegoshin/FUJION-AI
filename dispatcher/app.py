@@ -2187,6 +2187,12 @@ async def proxy(full: str, request: Request):
         return JSONResponse({"error": {"message": "тело запроса — не JSON"}}, status_code=400)
     anthropic = up_path.split("?")[0].endswith("/messages")
     original_body = json.loads(json.dumps(body))
+    if client == 'offline':
+        # The offline boundary is enforced even for callers bypassing CUP.
+        allowed = {'list_dir', 'read_file', 'grep', 'search', 'search_history', 'read_history', 'history_search', 'history_read'}
+        names = {t.get('name') or (t.get('function') or {}).get('name') for t in body.get('tools') or []}
+        if names - allowed:
+            return JSONResponse({'error': {'message': 'Offline models cannot receive network, shell or write tools', 'type': 'forbidden'}}, status_code=403)
     body = compat(body, up_path)
     img_note = None
     if client == "agent" and agent != "cup" and body.get("tools") and CFG["route"].get("trim_images", True):

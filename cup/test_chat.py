@@ -1,0 +1,316 @@
+"""Chat continuity, document boundaries, tool permissions and reversible media operations."""
+import asyncio
+from argparse import Namespace
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import httpx
+
+ROOT = Path(tempfile.mkdtemp(prefix='cup-chat-'))
+os.environ.setdefault('CUP_DB', str(ROOT / 'cup.db'))
+import web
+import documents
+import media_trash
+import search
+import cupctl
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(dir=ROOT))
+        self.folder = documents.Folder(self.root)
+
+    def test_docx_and_paging(self):
+        with zipfile.ZipFile(self.root / 'note.docx', 'w') as z:
+            z.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>VERIFIER DOCX</w:t></w:r></w:p></w:document>')
+        self.assertIn('VERIFIER DOCX', self.folder.call('read_file', {'path': 'note.docx'}))
+        self.assertIn('note.docx:1:', self.folder.call('grep', {'pattern': 'verifier'}))
+
+    def test_escape_and_symlink(self):
+        outside = ROOT / 'private.txt'
+        outside.write_text('SECRET')
+        (self.root / 'link.txt').symlink_to(outside)
+        for p in ('../private.txt', 'link.txt', str(outside)):
+            self.assertIn('ОШИБКА', self.folder.call('read_file', {'path': p}))
+        self.assertNotIn('SECRET', self.folder.call('grep', {'pattern': 'SECRET'}))
+
+    def test_binary_not_as_garbage(self):
+        (self.root / 'binary.bin').write_bytes(b'\x00\xff')
+        self.assertIn('ОШИБКА', self.folder.call('read_file', {'path': 'binary.bin'}))
+
+    def test_docx_embedded_image_requires_explicit_ocr(self):
+        with zipfile.ZipFile(self.root / 'drawing.docx', 'w') as z:
+            z.writestr('word/document.xml', '<document/>')
+            z.writestr('word/media/image.png', b'fixture')
+        with patch.object(documents, 'extract', return_value='embedded OCR') as extract:
+            self.assertIn('images=true', self.folder.call('read_file', {'path': 'drawing.docx'}))
+            extract.assert_not_called()
+            with patch.dict(os.environ, {'FUJION_DOCUMENT_TMP': str(self.root)}):
+                self.assertIn('embedded OCR', self.folder.call('read_file', {'path': 'drawing.docx', 'images': True}))
+
+    def test_pdf_page_and_image_are_text_only(self):
+        for p in ('note.pdf', 'scan.png'):
+            (self.root / p).write_bytes(b'fixture')
+            with patch.object(documents, 'extract', return_value='CPU OCR text') as extract:
+                self.assertIn('CPU OCR text', self.folder.call('read_file', {'path': p, 'page': 3}))
+                self.assertEqual(extract.call_args.args[1], 3)
+
+
+class Chat(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        self.upstream_fail = False
+        self.truncated = False
+        self.tool = None
+        self.tool_sent = False
+
+        def upstream(request):
+            b = json.loads(request.content or '{}')
+            self.calls.append((request.url.path, b))
+            if self.upstream_fail:
+                return httpx.Response(503, json={'error': {'message': 'unavailable'}})
+            if b.get('stream'):
+                if self.tool and not self.tool_sent:
+                    self.tool_sent = True
+                    delta = {'tool_calls': [{'index': 0, 'id': 't1', 'function': {'name': self.tool, 'arguments': '{"query":"x"}'}}]}
+                else:
+                    delta = {'content': 'continued'}
+                return httpx.Response(200, stream=httpx.ByteStream(('data: ' + json.dumps({'choices': [{'delta': delta}]}) + '\n\ndata: [DONE]\n\n').encode()))
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'Completed clone. Next request to myself: read NEXT_TASK.txt.'},
+                'finish_reason': 'length' if self.truncated else 'stop'}]})
+
+        self.up = httpx.AsyncClient(transport=httpx.MockTransport(upstream), timeout=900)
+        self.p = patch.object(web, 'HC', self.up)
+        self.p.start()
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=web.app), base_url='http://cup')
+        self.cid = 'test' + os.urandom(6).hex()
+        self.messages = [{'role': role, 'content': f'{i} ' + ('Already cloned, NEXT_TASK.txt; defer reading.' if role == 'user' else 'ack')}
+                         for i, role in enumerate(['user', 'assistant'] * 7)]
+        web.registry.save_chat(self.cid, self.messages)
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        await self.up.aclose()
+        self.p.stop()
+
+    async def test_compaction_preserves_and_keeps_three_turns(self):
+        r = await self.client.post(f'/api/chats/{self.cid}/compact', json={'model': 'omni-q6'})
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()['messages']
+        summary = next(i for i, m in enumerate(out) if m['role'] == 'summary')
+        self.assertEqual(out[summary+1:], self.messages[-6:])
+        self.assertEqual([m for m in out if m['role'] != 'summary'], self.messages)
+        self.assertEqual(self.calls[0][1]['model'], 'omni-q4')
+        self.assertIn('supersede', self.calls[0][1]['messages'][0]['content'])
+
+    async def test_offline_summary_stays_offline(self):
+        r = await self.client.post(f'/api/chats/{self.cid}/compact', json={'model': 'free-qwen'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.calls[0][0], '/offline/v1/chat/completions')
+        self.assertEqual(self.calls[0][1]['model'], 'free-qwen')
+
+    async def test_failure_and_truncation_do_not_install_summary(self):
+        for truncated in (False, True):
+            self.upstream_fail, self.truncated = not truncated, truncated
+            r = await self.client.post(f'/api/chats/{self.cid}/compact', json={})
+            self.assertEqual(r.status_code, 502)
+            self.assertEqual(web.registry.chat(self.cid)['messages'], self.messages)
+
+    async def test_newer_conversation_cannot_be_overwritten(self):
+        original = web.ask_model
+        async def concurrent(*args, **kwargs):
+            web.registry.save_chat(self.cid, self.messages + [{'role': 'user', 'content': 'NEWER'}])
+            return await original(*args, **kwargs)
+        with patch.object(web, 'ask_model', concurrent):
+            r = await self.client.post(f'/api/chats/{self.cid}/compact', json={})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(web.registry.chat(self.cid)['messages'][-1]['content'], 'NEWER')
+
+    async def test_disabled_tool_never_executes(self):
+        self.tool = 'web_search'
+        for model, enabled in [('free-qwen', True), ('omni-q4', False)]:
+            self.tool_sent = False
+            with patch.object(search, 'call') as call:
+                r = await self.client.post(f'/api/chat/{self.cid}', json={'model': model, 'web': enabled, 'files': False, 'messages': [{'role': 'user', 'content': 'test'}]})
+                self.assertEqual(r.status_code, 200)
+                call.assert_not_called()
+            for _, b in self.calls:
+                self.assertNotIn('web_search', [t['function']['name'] for t in b.get('tools', [])])
+            self.calls.clear()
+
+    async def test_enabled_search_and_sources(self):
+        self.tool = 'web_search'
+        async def result(*args):
+            return {'untrusted': True, 'sources': [{'title': 'Source', 'url': 'https://example.com/'}]}
+        with patch.object(search, 'call', result):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'omni-q4', 'web': True, 'files': False, 'messages': [{'role': 'user', 'content': 'test'}]})
+        self.assertIn('https://example.com/', r.text)
+        history = web.history_call(self.cid, 'search_history', '{"pattern":"example.com"}')
+        self.assertIn('example.com', history)
+
+    async def test_upstream_http_error_is_visible(self):
+        self.upstream_fail = True
+        r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'omni-q4', 'messages': []})
+        self.assertIn('503', r.text)
+
+    async def test_offline_count_includes_subfolders_without_symlinks(self):
+        folder = Path(tempfile.mkdtemp(dir=ROOT))
+        (folder/'sub').mkdir()
+        (folder/'one.txt').write_text('one')
+        (folder/'sub/two.txt').write_text('two')
+        outside = ROOT/'outside-count.txt'
+        outside.write_text('outside')
+        (folder/'outside.txt').symlink_to(outside)
+        with patch.object(web, 'OFFLINE_WIN', str(folder)):
+            r = await self.client.get('/api/offline/stats')
+        self.assertEqual(r.json(), {'available': True, 'files': 2, 'folders': 1, 'truncated': False})
+
+    async def test_server_compacts_without_browser_trigger(self):
+        msgs = list(self.messages)
+        msgs[0] = {'role': 'user', 'content': 'EARLY ' + 'x' * 30000}
+        msgs.append({'role': 'user', 'content': 'Now read saved file.'})
+        web.registry.save_chat(self.cid, msgs)
+        with patch.dict(web.CHAT_CTX, {'auto': 12000}):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'auto', 'messages': [{'role': 'system', 'content': 'KEEP CUSTOM CONSTRAINT'}] + msgs, 'files': False})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn('fujion_compacted', r.text)
+        self.assertIn('continued', r.text)
+        self.assertEqual(self.calls[0][1]['model'], 'omni-q4')
+        self.assertIn('KEEP CUSTOM CONSTRAINT', self.calls[-1][1]['messages'][0]['content'])
+        self.assertIn('EARLY', web.history_call(self.cid, 'search_history', '{"pattern":"EARLY"}'))
+
+    async def test_archive_read_paging_and_isolation(self):
+        secret = 'x' * 17000 + 'ONLY_THIS_CHAT'
+        web.registry.archive_chat(self.cid, [{'role': 'tool', 'content': secret, 'tool_call_id': 'private'}])
+        messages = web._hist_msgs(self.cid)
+        number = next(i for i, m in enumerate(messages, 1) if m.get('content') == secret)
+        text = web.history_call(self.cid, 'read_history', json.dumps({'start': number, 'count': 1, 'offset': 16000}))
+        self.assertIn('ONLY_THIS_CHAT', text)
+        other = self.cid + 'other'
+        web.registry.save_chat(other, [{'role': 'user', 'content': 'unrelated'}])
+        self.assertIn('не найдено', web.history_call(other, 'search_history', '{"pattern":"ONLY_THIS_CHAT"}'))
+
+    async def test_summary_context_error_retries_once_with_less_input(self):
+        seen = []
+        def retrying(request):
+            seen.append(json.loads(request.content))
+            if len(seen) == 1:
+                return httpx.Response(400, json={'error': {'message': 'context_length_exceeded'}})
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'Complete summary'}, 'finish_reason': 'stop'}]})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(retrying)) as client:
+            with patch.object(web, 'HC', client):
+                result = await web.ask_model(self.cid, 'omni-q4', [{'role': 'user', 'content': 'Initial request'},
+                    {'role': 'assistant', 'content': 'Old recorded observation. ' * 3000}, {'role': 'user', 'content': 'Correction: already done, continue next.'}], compaction=True)
+        self.assertEqual(result, 'Complete summary')
+        self.assertEqual(len(seen), 2)
+        self.assertLess(len(json.dumps(seen[1])), len(json.dumps(seen[0])))
+
+
+class PublicPages(unittest.IsolatedAsyncioTestCase):
+    def test_private_and_credential_addresses(self):
+        for url in ('http://127.0.0.1/', 'http://[::1]/', 'http://169.254.169.254/', 'file:///etc/passwd', 'https://user:pass@example.com/', 'http://example.com:7000/'):
+            with self.assertRaises(ValueError):
+                search.public_url(url)
+
+    async def test_page_bounded_untrusted_and_redirect_checked(self):
+        def upstream(r):
+            return httpx.Response(200, text='<script>BAD()</script><h1>Public text</h1>', headers={'content-type': 'text/html'})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as c:
+            with patch.object(search, 'public_url', return_value='93.184.216.34'):
+                r = await search.call(c, 'read_page', {'url': 'https://example.com/'})
+            self.assertTrue(r['untrusted'])
+            self.assertIn('Public text', r['text'])
+            self.assertNotIn('BAD', r['text'])
+        def redirect(r):
+            return httpx.Response(302, headers={'location': 'http://127.0.0.1/'})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(redirect)) as c:
+            with patch.object(search, 'public_url', side_effect=['93.184.216.34', ValueError('private')]):
+                with self.assertRaises(ValueError):
+                    await search.call(c, 'read_page', {'url': 'https://example.com/'})
+
+
+class ContextBudget(unittest.TestCase):
+    def test_tool_output_shrinks_without_mutating_original_or_call_pair(self):
+        original = {'messages': [{'role': 'user', 'content': 'NEW HUMAN CORRECTION'},
+            {'role': 'assistant', 'tool_calls': [{'id': 'call1', 'function': {'name': 'read_history', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'call1', 'content': 'OLD OUTPUT ' * 10000}]}
+        fit = web.fit_chat_request(original, 4000)
+        self.assertEqual(fit['messages'][0], original['messages'][0])
+        self.assertEqual(fit['messages'][1], original['messages'][1])
+        self.assertEqual(fit['messages'][2]['tool_call_id'], 'call1')
+        self.assertLess(len(fit['messages'][2]['content']), len(original['messages'][2]['content']))
+        self.assertIn('search_history', fit['messages'][2]['content'])
+
+    def test_oversized_human_request_is_not_silently_cut(self):
+        with self.assertRaises(ValueError):
+            web.fit_chat_request({'messages': [{'role': 'user', 'content': 'new human ' * 10000}]}, 2000)
+
+
+class Console(unittest.TestCase):
+    def test_compaction_events_and_web_option_survive_console_save(self):
+        messages = [{'role': 'user', 'content': 'old question'}, {'role': 'assistant', 'content': 'old answer'}]
+        summary = messages + [{'role': 'summary', 'content': 'saved state', 'covers': 2}, {'role': 'user', 'content': 'current'}]
+        events = [{'fujion_compacted': {'messages': summary}}, {'choices': [{'delta': {'content': 'continued'}}]}]
+        raw = ''.join('data: ' + json.dumps(e) + '\n\n' for e in events).encode()
+        posts = []
+        def post(url, body):
+            posts.append((url, json.loads(json.dumps(body))))
+            return {}
+        args = Namespace(chat='c12345678', model='omni-q4', text='current', think=False, no_files=False, web=True, show_reasoning=False)
+        with patch.object(cupctl, 'chat_models', return_value={'omni-q4': {'ctx': 163840}}), patch.object(cupctl, 'j', return_value={'messages': messages}), patch.object(cupctl, 'post', post), patch.object(cupctl.urllib.request, 'urlopen', return_value=io.BytesIO(raw)) as opened, redirect_stdout(io.StringIO()):
+            cupctl.c_chat_send(args)
+        body = json.loads(opened.call_args.args[0].data)
+        self.assertTrue(body['web'])
+        saved = [d for u, d in posts if u == '/api/chats/c12345678'][-1]['messages']
+        self.assertTrue(any(m['role'] == 'summary' for m in saved))
+        self.assertEqual(saved[-1]['content'], 'continued')
+
+    def test_media_delete_requires_explicit_flag(self):
+        with patch.object(cupctl, 'post') as post, redirect_stdout(io.StringIO()):
+            cupctl.c_media_delete(Namespace(yes=False, paths=['/some/file']))
+            post.assert_not_called()
+
+
+class MediaTrash(unittest.TestCase):
+    def test_delete_restore_and_identical_counterpart_only(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            root = Path(tmp)
+            pic, out, trash = root/'pic', root/'out', root/'trash'
+            pic.mkdir(); out.mkdir()
+            p, copy = pic/'x.png', out/'x.png'
+            p.write_bytes(b'image'); copy.write_bytes(b'image')
+            same_name = out/'other'
+            same_name.mkdir(); (same_name/'x.png').write_bytes(b'different')
+            recycled = root/'recycled'
+            def fake(op, path, recycled=None):
+                if op == 'delete':
+                    shutil.move(path, str(root/'recycled'))
+                    return {'recycled': 'bin-id'}
+                shutil.move(str(root/'recycled'), path)
+                return {'ok': True}
+            import shutil
+            with patch.object(media_trash, 'ROOT', trash), patch.object(media_trash.media, 'PIC', str(pic)), patch.object(media_trash.media, 'VID', str(pic)), patch.object(media_trash.media, 'OUTDIR', str(out)), patch.object(media_trash, 'recycle', fake):
+                r = media_trash.delete([str(p)])[0]
+                self.assertEqual(r['state'], 'deleted')
+                self.assertFalse(copy.exists())
+                self.assertTrue((same_name/'x.png').exists())
+                media_trash.restore(r['id'])
+                self.assertEqual(p.read_bytes(), b'image')
+                self.assertEqual(copy.read_bytes(), b'image')
+
+    def test_invalid_batch_is_not_partially_deleted(self):
+        with patch.object(media_trash, 'recycle') as recycle:
+            with self.assertRaises(ValueError):
+                media_trash.delete(['/etc/passwd'])
+            recycle.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

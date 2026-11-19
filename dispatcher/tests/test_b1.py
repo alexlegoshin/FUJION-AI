@@ -109,6 +109,12 @@ class B1(unittest.TestCase):
         self.assertEqual(self.chat(path="/offline/v1/chat/completions", model="free-qwen").status_code, 200)
         self.assertEqual(self.chat(path="/offline/v1/chat/completions", model="omni-q6").status_code, 403)
 
+    def test_offline_rejects_network_and_execution_tools(self):
+        for name in ('web_search', 'read_page', 'bash', 'write_file'):
+            r = self.chat(path='/offline/v1/chat/completions', model='free-qwen',
+                          tools=[{'type': 'function', 'function': {'name': name, 'parameters': {'type': 'object'}}}])
+            self.assertEqual(r.status_code, 403, name)
+
     def test_models_filtered(self):
         a = [m["id"] for m in httpx.get(U + "/a/opencode/r1/v1/models").json()["data"]]
         o = [m["id"] for m in httpx.get(U + "/offline/v1/models").json()["data"]]

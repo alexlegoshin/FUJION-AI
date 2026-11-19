@@ -111,3 +111,7 @@ Manual operation includes CUP choices, opt-in skills, preloading on terminal inp
 Compaction now preserves original request history, supplies recent corrections and a model-written continuation, recovers oversized summary requests, and exposes session-scoped history search/read tools. See the [stage-3 verification record](docs/stage3-acceptance.md), [full rework plan](docs/rework-plan.md) and [current progress](docs/development-plan.md).
 
 A working prototype in daily use. The history of decisions and of all live runs is in [`docs/history/`](docs/history/) (Russian). Mechanics that are being retired are described in [`docs/RETIRED.md`](docs/RETIRED.md) — the code stays in history (tag `snapshot-2026-11-05`).
+
+## Stage 4 chat verification
+
+Chat now preserves full tool history through compaction, offers opt-in local SearXNG search and converts Offline PDF/DOCX/images into text with local CPU OCR. Media supports Windows Recycle Bin deletion/restoration and reversible handling of ComfyUI copies. See [the stage-4 verification and limitations](docs/stage4-acceptance.md).

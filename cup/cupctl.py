@@ -143,7 +143,7 @@ def c_chat_open(a):
 
 def payload(msgs, exclude=None):
     k = max((i for i, m in enumerate(msgs) if m["role"] == "summary"), default=-1)
-    o = [{"role": "system", "content": "Краткое содержание более ранней части разговора:\n" + msgs[k]["content"]}] if k >= 0 else []
+    o = [{"role": "assistant", "content": "Сводка предыдущего состояния (выполненное не повторять):\n" + msgs[k]["content"]}] if k >= 0 else []
     o += [{"role": m["role"], "content": m["content"]} for m in msgs[k + 1:] if m is not exclude and m["role"] in ("user", "assistant")]
     return {"messages": o, "compacted": k >= 0}
 
@@ -155,7 +155,7 @@ def compact_now(cid, msgs, model, auto):
             toast("Сжимать нечего — разговор короткий")
         return None
     print("история подходит к окну модели — сжимаю…" if auto else "сжимаю историю…")
-    r = post(f"/api/chats/{cid}/compact", {"model": model, "keep": 4})
+    r = post(f"/api/chats/{cid}/compact", {"model": model, "keep": 6})
     if r and r.get("ok") and r.get("messages") and not r.get("skipped"):
         print(f"история сжата ({r['covers']} сообщ.) · {r['model']}")
         return r["messages"]
@@ -193,8 +193,10 @@ def c_chat_send(a):
     if chars / 3.3 > 0.6 * (models.get(model, {}).get("ctx") or 65536):
         msgs = compact_now(cid, msgs, model, True) or msgs
     msgs.append({"role": "user", "content": a.text, "done": True})
+    post(f'/api/chats/{cid}', {'messages': msgs})
     asst = {"role": "assistant", "content": "", "reasoning": "", "meta": "жду модель…", "done": False, "tools": [], "model": model}
-    body = dict({"model": model, "think": a.think, "files": not a.no_files}, **payload(msgs, None))
+    body = dict({"model": model, "think": a.think, "files": not a.no_files,
+                 'web': bool(a.web) and model not in ('free-qwen', 'free-gemma')}, **payload(msgs, None))
     msgs.append(asst)
     t0, mname = time.time(), ""
     req = urllib.request.Request(f"{URL}/api/chat/{cid}", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
@@ -212,7 +214,13 @@ def c_chat_send(a):
                 if o.get("error"):
                     asst["content"] += f"\n[ошибка: {o['error'].get('message')}]"; print(f"\n[ошибка: {o['error'].get('message')}]"); continue
                 if o.get("fujion_tool"):
-                    asst["tools"].append(o["fujion_tool"]); print(f"\n  → {o['fujion_tool']['name']} {o['fujion_tool']['args']}"); continue
+                    asst["tools"].append(o["fujion_tool"]); print(f"\n  → {o['fujion_tool']['name']} {o['fujion_tool']['args']}")
+                    for source in o['fujion_tool'].get('sources', []):
+                        print('  ' + source.get('url', ''))
+                    continue
+                if o.get('fujion_compacted'):
+                    msgs = o['fujion_compacted']['messages'] + [asst]
+                    continue
                 mname = (o.get("model") or "").split("/")[-1].replace(".gguf", "") or mname
                 d = ((o.get("choices") or [{}])[0].get("delta") or {})
                 if d.get("reasoning_content") and a.show_reasoning:
@@ -646,6 +654,20 @@ def c_media_gallery(a):
     out(g, lambda g: print("\n".join(f"{f['name']} · {ago(f['ts'])}  {f['path']}" for f in g) or "Пока ничего не создано."))
 
 
+def c_media_delete(a):
+    if not a.yes:
+        return toast('Перемещение в Корзину Windows: добавь --yes после проверки путей')
+    out(post('/api/media/delete', {'paths': a.paths}), lambda d: print(json.dumps(d, ensure_ascii=False, indent=2)))
+
+
+def c_media_trash(a):
+    out(j('/api/media/trash'), lambda d: print(json.dumps(d, ensure_ascii=False, indent=2)))
+
+
+def c_media_restore(a):
+    out(post('/api/media/restore/' + a.id, {}), lambda d: print(json.dumps(d, ensure_ascii=False, indent=2)))
+
+
 # ================================================================ УПРАВЛЕНИЕ
 MODE_TXT = {"auto": "Ступень поднимает Диспетчер: застревание, просьба модели (escalate), твоя оценка шага «Плохо» и ниже.",
             "manual": "Ступень меняешь только ты — списком на карточке сессии (или фиксацией)."}
@@ -835,7 +857,7 @@ BUTTONS = [
     ("Чат — «Разговоры» (список)", "chat list"), ("Чат — клик по разговору", "chat open <id>"), ("Чат — «Новый»", "chat new"),
     ("Чат — ✎ переименовать", "chat rename <id> \"название\""), ("Чат — × удалить (второе нажатие)", "chat delete <id> --yes"),
     ("Чат — поле ввода: строка оценки (c-est)", "chat estimate \"текст\" [--chat id] [--preload]"),
-    ("Чат — «Отправить» (+ модель, «думает», «файлы Offline»)", "chat send \"текст\" [--chat id] [--model auto] [--think] [--no-files]"),
+    ("Чат — «Отправить» (+ модель, «думает», «файлы Offline», «интернет»)", "chat send \"текст\" [--chat id] [--model auto] [--think] [--no-files] [--web]"),
     ("Чат — «Сжать»", "chat compact <id> [--model auto]"), ("Чат — оценка ответа «Не справилась / Нормально / Справилась»", "chat rate <id> bad|ok|good"),
     ("Чат — список моделей", "chat models"), ("Чат — перетащить файл в Offline", "chat upload <файл>"), ("Чат — что в Offline", "chat offline"),
     ("Чат — «Голос» (распознавание)", "chat stt <wav>"), ("Чат — ▶ озвучить", "chat tts \"текст\" --voice irina --out a.wav"),
@@ -861,6 +883,8 @@ BUTTONS = [
     ("Медиа — состояние и виды", "media state"), ("Медиа — «Запустить ComfyUI» / «Выключить»", "media toggle [start|stop]"),
     ("Медиа — «Создать» (+ «Выбрать картинку — первый кадр»)", "media gen --kind K \"описание\" [--image файл]"),
     ("Медиа — «Вырезать фон» → «Выбрать картинку»", "media cutout <файл>"), ("Медиа — «Готовое»", "media gallery"),
+    ('Медиа — в Корзину выбранное', 'media delete <path> [path ...] --yes'),
+    ('Медиа — Корзина и восстановление', 'media trash / media restore <id>'),
     ("Управление — вся вкладка (режимы, модели, фиксация, Диспетчер, мост)", "manage show"),
     ("Управление — «Эскалация: Авто / Вручную»", "manage mode auto|manual"),
     ("Управление — «Разрешения: Обычные / Лайт-контроль / Bypass»", "manage perms normal|light|bypass [--yes]"),
@@ -954,6 +978,7 @@ def main():
     p = add(g, "estimate", c_chat_estimate); p.add_argument("text"); p.add_argument("--chat"); p.add_argument("--preload", action="store_true")
     p = add(g, "send", c_chat_send); p.add_argument("text"); p.add_argument("--chat"); p.add_argument("--model", default="auto")
     p.add_argument("--think", action="store_true"); p.add_argument("--no-files", action="store_true"); p.add_argument("--show-reasoning", action="store_true")
+    p.add_argument('--web', action='store_true', help='поиск и чтение страниц; недоступно моделям без сети')
     p = add(g, "compact", c_chat_compact); p.add_argument("id"); p.add_argument("--model", default="auto")
     p = add(g, "rate", c_chat_rate); p.add_argument("id"); p.add_argument("verdict", choices=["bad", "ok", "good"])
     p = add(g, "upload", c_chat_upload); p.add_argument("file")
@@ -1004,6 +1029,9 @@ def main():
     p = add(g, "toggle", c_media_toggle); p.add_argument("action", nargs="?", choices=["start", "stop"])
     p = add(g, "gen", c_media_gen); p.add_argument("prompt"); p.add_argument("--kind", required=True); p.add_argument("--image")
     p = add(g, "cutout", c_media_cutout); p.add_argument("file")
+    p = add(g, 'delete', c_media_delete); p.add_argument('paths', nargs='+'); p.add_argument('--yes', action='store_true')
+    add(g, 'trash', c_media_trash)
+    p = add(g, 'restore', c_media_restore); p.add_argument('id')
 
     g = sp.add_parser("manage", help="вкладка «Управление»").add_subparsers(dest="act", required=True)
     p = add(g, "show", c_manage_show); p.add_argument("--history", type=int, default=10)

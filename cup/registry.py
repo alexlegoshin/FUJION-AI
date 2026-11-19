@@ -1,7 +1,7 @@
 """Реестр ЦУП (01.10): разговоры чата и запуски агентов — чтобы из пульта продолжать одной кнопкой с теми же параметрами.
 sqlite cup/cup.db. Ничего не удаляется: «скрыть» — флаг hidden. Транскрипт агента — в Диспетчере (/admin/transcript), здесь —
 что, где и как запускали (агент, проект, профиль, фиксация), и цепочка «продолжено из»."""
-import json, os, sqlite3, threading, time, uuid
+import hashlib, json, os, sqlite3, threading, time, uuid
 
 DB = os.environ.get("CUP_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cup.db"))
 LOCK = threading.Lock()
@@ -13,6 +13,30 @@ if "perms" not in {r[1] for r in db.execute("PRAGMA table_info(launches)")}:
 if "title_src" not in {r[1] for r in db.execute("PRAGMA table_info(chats)")}:
     db.execute("ALTER TABLE chats ADD COLUMN title_src TEXT")      # 07.10: first (первое сообщение) | auto (придумала модель) | manual (человек)
 db.commit()
+db.execute('CREATE TABLE IF NOT EXISTS chat_evidence (id INTEGER PRIMARY KEY, cid TEXT, hash TEXT, message TEXT, UNIQUE(cid,hash))')
+db.commit()
+
+
+def archive_chat(cid, messages):
+    """Original messages and tool results, append-only until explicit conversation deletion."""
+    with LOCK, db:
+        for m in messages:
+            if m.get('role') not in ('user', 'assistant', 'tool'):
+                continue
+            data = json.dumps({k: m[k] for k in ('role', 'content', 'tool_calls', 'tool_call_id') if k in m}, ensure_ascii=False, sort_keys=True)
+            db.execute('INSERT OR IGNORE INTO chat_evidence(cid,hash,message) VALUES (?,?,?)',
+                       (cid, hashlib.sha256(data.encode()).hexdigest(), data))
+
+
+def evidence(cid):
+    with LOCK:
+        return [json.loads(r[0]) for r in db.execute('SELECT message FROM chat_evidence WHERE cid=? ORDER BY id', (cid,))]
+
+
+def compare_messages(cid, old, new):
+    with LOCK, db:
+        return db.execute('UPDATE chats SET messages=? WHERE id=? AND messages=?',
+            (json.dumps(new, ensure_ascii=False), cid, json.dumps(old, ensure_ascii=False))).rowcount == 1
 
 
 def new_id(prefix=""):
@@ -51,6 +75,7 @@ def set_messages(cid, messages):
 
 
 def save_chat(cid, messages, title=None, project=None):
+    archive_chat(cid, messages)
     now = time.time()
     first = next((m.get("content", "") for m in messages if m.get("role") == "user"), "") or "Новый разговор"
     with LOCK:
@@ -66,6 +91,7 @@ def save_chat(cid, messages, title=None, project=None):
 def delete_chat(cid):
     """насовсем (Алексей 01.10: разговоры чата удалять с концами)"""
     with LOCK:
+        db.execute('DELETE FROM chat_evidence WHERE cid=?', (cid,))
         db.execute("DELETE FROM chats WHERE id=?", (cid,)); db.commit()
 
 
