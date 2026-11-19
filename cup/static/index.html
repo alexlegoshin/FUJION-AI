@@ -281,11 +281,13 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
         <div id="a-list"></div>
       </section>
       <section>
-        <div class="row"><h2 style="margin:0">Ночной консультант</h2><span class="pill" id="q-night"></span></div>
+        <div class="row"><h2 style="margin:0">Консультант</h2><span class="pill" id="q-night"></span></div>
         <div class="card row" style="gap:12px">
+          <span class="row" id="q-window">
           <span class="muted" style="font-size:.86rem">Работает ночью с</span><select id="q-start" class="hours"></select>
           <span class="seg" id="q-mode"><button data-qm="hours">до часа</button><button data-qm="done" title="с начала окна — пока не разберёт всю очередь">до победного</button></span>
           <select id="q-end" class="hours"></select>
+          </span>
           <span class="grow"></span>
           <button id="q-drain">Выполнить очередь сейчас</button>
         </div>
@@ -293,7 +295,7 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
         <div class="card row">
           <input id="q-proj" class="grow" placeholder="папка проекта (путь в WSL)">
           <input id="q-text" class="grow" style="flex:2" placeholder="Вопрос: что не получается и что уже пробовали">
-          <button id="q-add">В очередь на ночь</button>
+          <button id="q-add">В очередь</button>
         </div>
       </section>
     </div>
@@ -331,7 +333,7 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
         <h2>Режимы агентов</h2>
         <div class="modes">
           <div class="card">
-            <div class="row"><b style="font-weight:400">Выбор модели</b><span class="seg" id="g-mode"><button data-mode="manual">Вручную</button></span></div>
+            <div class="row"><b style="font-weight:400">Выбор модели</b><span class="pill">Вручную</span></div>
             <p id="g-mode-txt"></p>
             <label class="row"><input type="checkbox" id="g-pair"> автоматически использовать два слота одной модели (x2)</label>
           </div>
@@ -808,7 +810,7 @@ $("a-pick").onclick = e => {
 function consultPill(x){
   const c = x.consult; if(!c) return "";
   const rep = `<button class="ghost" data-rep="${c.id}">Показать</button>`;
-  if(c.status === "queued") return `<span class="pill p-warn" title="вопрос ждёт ночного окна или кнопки «Сейчас» в Консультанте">консультант: в очереди №${c.id}</span>`;
+  if(c.status === "queued") return `<span class="pill p-warn" title="Запуск — кнопкой «Сейчас» в Консультанте">консультант: в очереди №${c.id}</span>`;
   if(c.status === "running") return `<span class="pill p-warn">консультант думает №${c.id}</span>`;
   if(c.status === "failed") return `<span class="pill p-bad">консультант: сбой №${c.id}</span>`;
   if(c.status !== "done") return "";
@@ -831,23 +833,17 @@ async function launches(){
   const ae = document.activeElement;
   if(UI.drag || (ae && $("a-list").contains(ae) && ["SELECT", "INPUT"].includes(ae.tagName))) return;
   if(Date.now() - (UI.pinDirty || 0) < 60000) return;      // выбрал фиксацию, но ещё не нажал — не сбрасывать выбор
-  const [L, S] = await Promise.all([j("/api/agent/launches"), j("/api/d/settings")]);
+  const L = await j("/api/agent/launches");
   if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
   if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
-  const manual = S && !S.manual_selection && S.mode === "manual";
   $("a-list").innerHTML = L.map(x => {
-    const v = x.live, lad = v ? v.ladder || [] : [], cur = v ? lad[v.rung] : null, pin = (v && v.pin) || x.pin_addr || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
+    const v = x.live, pin = (v && v.pin) || x.pin_addr || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
     const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
         ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err != null ? `<span class="pill" title="${esc(st.triage_err || "ошибка оценки")}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
       <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(st.id, st.user_score)}${cxBox(st.id, st.user_complexity)}<button class="ghost" data-steps="${x.rid}">Все шаги</button></div>` : "";
-    const rungSel = manual && v && lad.length && !pin ? `<label class="row" style="font-size:.84rem">ступень (вручную)
-        <select data-rung="${esc(v.session)}">${lad.map((s, i) => `<option value="${i}" ${i === v.rung ? "selected" : ""}>${i}: ${esc(rungLabel(s))}</option>`).join("")}</select></label>` : "";
-    // зафиксировано руками — лестница не работает, её не рисуем (01.10 вечер: сбивало с толку)
-    const steps = pin || (S && S.manual_selection) ? "" : lad.map((_, i) => `<i class="${i < v.rung ? "past" : i === v.rung ? "cur" : ""}" title="${i}: ${esc(rungLabel(lad[i]))}"></i>`).join("");
     const pinTxt = p => `${p.model || AGENT_DEFAULTS.model} · ${p.think ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""} · скиллов ${(p.skills || []).length}${p.once ? " · только один шаг" : ""}`;
-    const state = pin ? `<span class="pill p-warn">фиксация: ${esc(pinTxt(pin))}</span>` : !v ? '<span class="pill">ещё не обращался к моделям</span>' :
-      `<span class="pill ${v.rung > 0 ? "p-warn" : "p-ok"}">ступень ${v.rung}/${lad.length - 1}: ${esc(rungLabel(cur))}</span>`;
+    const state = `<span class="pill p-ok">${pin ? esc(pinTxt(pin)) : "по умолчанию: " + esc(pinTxt(AGENT_DEFAULTS))}</span>`;
     const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
     const n = (x.chain || []).length;
     // 07.10: идущий сейчас запрос (Диспетчер /admin/ladder → now): фаза, модель, прогресс слота, сколько длится
@@ -861,8 +857,7 @@ async function launches(){
       : (Date.now() / 1000 - x.created > 90 && v && v.seen && Date.now() / 1000 - v.seen < 600) ? '<span class="pill p-warn" title="MCP-сервер моста не отдал агенту инструменты: Windows-команды агенту недоступны (проверь пакет mcp / конфиг агента)">мост не подключён</span>' : "";
     return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}${brP}${loopLamp}
         <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${w ? " · работает сейчас" : v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
-      ${steps ? `<div class="steps">${steps}</div>` : ""}${rungSel}${nowHtml}
-      ${!pin && v && v.tried && v.tried.length ? `<div class="prev">пробовали: ${esc(v.tried.slice(-2).join("; "))}</div>` : ""}
+      ${nowHtml}
       ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
         ${consultPill(x)}</div>
@@ -891,11 +886,7 @@ document.addEventListener("click", async e => {
   if(ak) askDraft(ak.dataset.ask);
   const sp = t.closest("[data-steps]"); if(sp) stepsDrawer(sp.dataset.steps);
 });
-document.addEventListener("change", async e => {
-  const s = e.target.closest("[data-rung]"); if(!s) return;
-  const r = await post("/api/d/rung", {session: s.dataset.rung, rung: +s.value});
-  toast(r && r.ok ? `Ступень ${r.rung}: ${r.label} — со следующего запроса агента` : (r && r.error) || "не вышло"); s.blur(); launches();
-});
+
 /* все шаги сессии (цепочки «Продолжить»): что просил, как модель оценила, на чём шло, сколько стоило, твоя оценка */
 async function stepsDrawer(rid){
   $("drawer").hidden = false; $("d-title").textContent = "Шаги сессии"; $("d-body").innerHTML = '<div class="empty">загружаю…</div>';
@@ -916,8 +907,8 @@ async function stepsDrawer(rid){
       · контекст Диспетчера ${fmt(s.ctx_score)}/10 (запрос ~${fmt(per(s.ctx_request, 1000))}K, проект ~${fmt(per(s.project_tokens, 1000))}K)<br>
       время ${fmt(per(s.dur_s, 60), 1)} мин (модель ${fmt(per(s.model_s, 60), 1)}) · запросов ${fmt(s.requests)} · вызовов ${fmt(s.tool_calls)} (ошибок ${fmt(s.tool_errors)})
       · токены ${fmt(per(s.tokens_in, 1000), 1)}K ввод + ${fmt(per(s.tokens_cached, 1000), 1)}K из кэша, ${fmt(s.tokens_out)} вывод · ${fmt(s.tps_in)} / ${fmt(s.tps_out)} ток/с</div>
-    ${s.open ? `<div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div>`
-      : `<div class="faint" style="font-size:.82rem">шаг закрыт · оценка: ${s.user_score ? esc(s.user_label) : "NaN"} · твоя сложность: ${s.user_complexity ?? "NaN"}</div>`}</div>`).join("");
+    ${!s.open ? '<div class="faint" style="font-size:.82rem">шаг завершён · оценку можно изменить</div>' : ""}
+    <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(s.id, s.user_score)}${cxBox(s.id, s.user_complexity)}</div></div>`).join("");
 }
 /* вопрос консультанту (02.10): досье по сессии готовит ЗАГРУЖЕННАЯ модель (цель, что не получается и почему, подозрения, что пробовали);
    человек правит — это вход монстру вместе с папкой проекта и перепиской. Ответ вернётся в сессию и ляжет в F:\Documents\Agents_Utilities\Monster */
@@ -1034,8 +1025,9 @@ async function clRun(){
 }
 async function consults(){
   const c = await j("/api/d/consults"); if(!c || c.error){ $("q-list").innerHTML = '<div class="empty">Диспетчер недоступен.</div>'; return; }
-  const live = c.force ? " · выполняет очередь сейчас" : c.draining ? " · до победного" : c.in_night ? " · окно открыто" : "";
-  $("q-night").textContent = `окно ${c.night}${live}${c.running ? " · идёт №" + c.running : ""}`;
+  const live = c.force ? " · выполняет очередь сейчас" : c.manual_invocation ? "" : c.draining ? " · до победного" : c.in_night ? " · окно открыто" : "";
+  $("q-night").textContent = `${c.manual_invocation ? "ручной запуск" : "окно " + c.night}${live}${c.running ? " · идёт №" + c.running : ""}`;
+  $("q-window").hidden = !!c.manual_invocation;
   const s = c.settings || {};
   // окно: начало и конец — одинаковые списки часов; «до победного» — отдельный переключатель (конец тогда не нужен)
   document.querySelectorAll("select.hours").forEach(sel => { if(!sel.options.length)
@@ -1053,7 +1045,7 @@ async function consults(){
   $("q-drain").disabled = !c.force && !queued; $("q-drain").dataset.on = c.force ? "1" : "";
   const S = {queued: "в очереди", running: "думает", done: "готово", failed: "сбой"}, P = {queued: "p-warn", running: "p-warn", done: "p-ok", failed: "p-bad"};
   const items = c.items.filter(x => x.status !== "cancelled");
-  $("q-list").innerHTML = !items.length ? '<div class="empty">Вопросов нет. Монстр отвечает ночью: смотрит файлы проекта и переписку агента, ничего не меняет, пишет диагноз, план и риски.</div>' :
+  $("q-list").innerHTML = !items.length ? '<div class="empty">Вопросов нет. Консультант запускается вручную: смотрит файлы проекта и переписку агента, ничего не меняет, пишет диагноз, план и риски.</div>' :
     `<div class="card tbl"><table><thead><tr><th>№</th><th>Статус</th><th>Вопрос</th><th></th></tr></thead><tbody>${items.slice(0, 15).map(x =>
       `<tr><td>${x.id}</td><td><span class="pill ${P[x.status]}">${S[x.status] || x.status}</span>${x.status === "running" ? `<div class="faint">шагов ${x.steps || 0}</div>` : ""}${x.delivery ? `<div class="faint">${{pending: "ответ ждёт — уйдёт агенту", delivered: "доставлен агенту", skipped: "агенту не отправлен"}[x.delivery] || ""}</div>` : ""}</td>
        <td>${esc((x.question || "").split("\n--- Контекст")[0].slice(0, 200))}${x.question && x.question.includes("--- Контекст") ? ' <span class="faint">+ переписка</span>' : ""}<div class="faint mono">${esc(x.project)}</div></td>
@@ -1168,7 +1160,6 @@ setInterval(() => { if(!document.hidden && !$("m-gallery").closest("[hidden]")) 
 
 /* ---------- УПРАВЛЕНИЕ ---------- */
 const MODE_TXT = {
-  auto: "Ступень поднимает Диспетчер: застревание, просьба модели (escalate), твоя оценка шага «Плохо» и ниже. Всё пишется в таблицу шагов.",
   manual: "Модель, рассуждение, полноту агента и скиллы выбираешь ты. Изменения действуют со следующего хода. Оценка задачи, телеметрия и твои оценки сохраняются; на выбор модели они не влияют."};
 // 07.10: «bypass» до 07.10 = нынешний лайт-контроль (в старых записях запусков/шагов perms=bypass — это он)
 const PERM_NAME = {light: "лайт-контроль", bypass: "bypass"};
@@ -1179,13 +1170,10 @@ const PERMS_TXT = {
   light: "Лайт-контроль: не проверять за агентами обычное. Windows: обычные команды — сразу; удаление, перенос, перезапись, установка, git push — спросит; реестр, системные папки, службы, безопасность, питание, WSL — запрещено. В песочнице агенты не спрашивают, rm/unlink переносят в корзину проекта .fujion-trash. Мост — сразу; агенты — с нового запуска или «Продолжить»."};
 async function modes(){
   const S = await j("/api/d/settings"); if(!S || S.error) return;
-  document.querySelectorAll("#g-mode button").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
   $("g-pair").checked = S.pair_x2 !== false;
   document.querySelectorAll("#g-perms button").forEach(b => { b.classList.toggle("on", b.dataset.perms === S.perms); b.classList.toggle("danger", b.dataset.perms === "bypass"); delete b.dataset.sure; b.textContent = PERM_BTN[b.dataset.perms]; });
-  $("g-mode-txt").textContent = MODE_TXT[S.mode]; $("g-perms-txt").textContent = PERMS_TXT[S.perms];
+  $("g-mode-txt").textContent = MODE_TXT.manual; $("g-perms-txt").textContent = PERMS_TXT[S.perms];
 }
-$("g-mode").onclick = async e => { const b = e.target.closest("[data-mode]"); if(!b) return;
-  const r = await post("/api/d/settings", {mode: b.dataset.mode}); toast(r && r.ok ? (r.mode === "manual" ? "Эскалация: вручную" : "Эскалация: авто") : (r && r.error) || "не вышло"); modes(); };
 const PERM_BTN = {normal: "Обычные", light: "Лайт-контроль", bypass: "Bypass"};
 $("g-perms").onclick = async e => { const b = e.target.closest("[data-perms]"); if(!b) return;
   if(b.dataset.perms === "bypass" && !b.classList.contains("on") && !b.dataset.sure){ b.dataset.sure = 1; b.textContent = "Полный доступ к ПК — точно? Нажми ещё раз"; $("g-perms-txt").textContent = PERMS_TXT.bypass; return; }
@@ -1259,7 +1247,7 @@ async function manage(){
     if(!$("g-skills").contains(document.activeElement)) $("g-skills").innerHTML = skillPicker((gp || AGENT_DEFAULTS).skills); }
   if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
     <span class="muted" style="font-size:.84rem">загружена: ${esc(st.running || "—")} · сессий ${Object.keys(st.sessions || {}).length}
-    · ${st.yielding_to_windows ? "УСТУПИЛ WINDOWS" : "Windows хватает памяти"} · консультант: ${st.consult_running ? "работает" : "ждёт ночи"}</span></div>`;
+    · ${st.yielding_to_windows ? "УСТУПИЛ WINDOWS" : "Windows хватает памяти"} · консультант: ${st.consult_running ? "работает" : "ручной запуск"}</span></div>`;
   else $("g-disp").innerHTML = '<div class="empty">Диспетчер недоступен.</div>';
   $("g-bridge").innerHTML = !b || !b.up ? '<div class="empty">Мост к Windows не запущен.</div>' : !b.history.length ? '<div class="empty">Команд ещё не было.</div>' :
     `<table><thead><tr><th>Время</th><th>Агент</th><th>Команда</th><th>Решение</th><th>Код</th></tr></thead><tbody>${b.history.map(h =>

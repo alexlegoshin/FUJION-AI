@@ -122,11 +122,23 @@ consult:
 
 # Оценка задачи как совет (ТЗ §5, B3): только новый ход, только если загружен профиль с ≥ 2 слотами (второй слот),
 # в фоне, в журнал (таблица advice). На маршрут пока НЕ влияет — сначала замерить предсказательную силу (AUC) по журналу.
+# Preloading and short-lived agent-window leases (stage 2.4).
+preload:
+  lease_s: 75          # terminal heartbeat every 20s; a crashed/closed window cannot hold the model forever
+  heartbeat_s: 20     # no-generation health request; never autoload on a heartbeat
+
 triage:
   enabled: true
   prompt: skills/triage.md
   timeout_s: 20
   max_chars: 12000
+
+# Stage 2.7: keep working-model assessment until the separate GTX 960 server exists.
+steps:
+  triage: true
+  assessment:
+    preferred: null   # stage 6: {url: "http://127.0.0.1:<port>", model: "<local-model>", timeout_s: 2}
+    fallback_self: true
 
 # Адаптеры агентов (ТЗ §4а, B2). default — для всех; поля агента дополняют/заменяют.
 adapters:

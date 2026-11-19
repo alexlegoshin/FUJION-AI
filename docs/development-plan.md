@@ -1,6 +1,6 @@
 # Development plan and checkpoint
 
-Status verified on 2026-11-18. This file is a condensed implementation ledger, not a verbatim copy of the original plan. The [full numbered plan](rework-plan.md) preserves stages 0–12, their substeps, acceptance criteria, the original twelve requests and later user corrections. That full plan governs the order of work. Planned features below are not marked complete merely because they appear here.
+Status verified on 2026-11-19. This file is a condensed implementation ledger, not a verbatim copy of the original plan. The [full numbered plan](rework-plan.md) preserves stages 0–12, their substeps, acceptance criteria, the original twelve requests and later user corrections. That full plan governs the order of work. Planned features below are not marked complete merely because they appear here.
 
 ## Current checkpoint
 
@@ -9,13 +9,13 @@ Status verified on 2026-11-18. This file is a condensed implementation ledger, n
 - Selecting a model no longer injects a false previous-attempt-failed note.
 - The skill catalogue reports estimated token costs. Selected SKILL.md contents are injected into the prompt; the permanent skill list is removed.
 - The new manual-mode tests are part of the default Dispatcher test list. Tests of default prompts now check that skills are absent unless explicitly enabled.
-- Stage 2 is in progress. CUP now exposes model/reasoning/form/skill choices at launch and in session cards, the skill catalogue and its token estimates, and the x2 setting. Choice errors propagate instead of silently launching with a different configuration. A choice remains fixed across tool continuations and changes on the next human turn. Live model acceptance is still pending.
+- Stage 2 is implemented and its planned three-agent live acceptance passed on 2026-11-19. CUP exposes model/reasoning/form/skill choices, token estimates, x2 pairing and ratings for closed steps. Native terminal activity triggers preloading and maintains a short-lived model lease. Assessment follows the local-assistant/working-model/skip order. See [acceptance evidence](stage2-acceptance.md).
 - Queueing, Windows memory priority, context-fit checks and emergency relief must remain active when automatic escalation is retired.
 - Verification of the CUP/manual-controls checkpoint on 2026-11-18: all 161 Dispatcher tests, 8 profile tests and 5 isolated CUP API tests pass. JavaScript syntax is checked with Node. CUP API tests use a temporary registry and a mock Dispatcher; they never open terminals or run Windows commands. This is not the live three-agent acceptance required by stage 2.
 
 ## Stage 2: complete manual operation
 
-Follow the original substep numbers in [the full plan](rework-plan.md#stage-2-manual-operation--original-requests-5-3-6-and-11-plus-task-assessment): 2.1–2.3 are being verified; 2.4 preloading/active-session retention comes next, followed by 2.5 ratings, the remaining 2.6 skill acceptance, and 2.7 assessment fallback. Do not infer completion of these later requirements from the presence of their controls or backend helpers.
+The original substeps 2.1–2.7 and their three-agent acceptance are covered by [the implementation and verification record](stage2-acceptance.md). Existing legacy policy code is retained for regression/bench reproduction; production CUP no longer exposes ladder controls. The list below is the requirement checklist, not the next-work queue. **Next: stage 3.**
 
 1. Add model, reasoning, agent form (core/slim/full), and skill selection to the launch form and session card. Changes apply on the next model request.
 2. Expose and use the skill catalogue in CUP, display estimated token costs, and keep all skills off by default.

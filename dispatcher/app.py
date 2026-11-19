@@ -122,6 +122,12 @@ import done_check as DC         # noqa: E402  (H4, 01.10)
 import shape as SH              # noqa: E402  (форма агента core ↔ полный, 01.10)
 import loops as LP              # noqa: E402  (повторы вызовов: сворачивание и «петля», 12.11)
 import skills as SK             # noqa: E402  (skills по выбору человека, 12.11)
+from warmup import Leases, family  # noqa: E402
+from assessment import assess  # noqa: E402
+
+ACTIVITY = Leases(ttl=(CFG.get("preload") or {}).get("lease_s", 75))
+PRELOAD_TASKS = {}
+PRELOAD_STATE = {}
 
 
 def load_policy(cfg):
@@ -373,10 +379,19 @@ def preempt_consult(why):
 
 
 async def unload_all():
+    tasks = list(PRELOAD_TASKS.values())
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
     try:
         await CLIENT.get(UP + "/unload", timeout=30)
     except Exception:
         pass
+
+
+def consultant_requested(idle):
+    return CONS.force or (not POL.get("manual") and CONS.in_night() and idle)
 
 
 async def night_loop():
@@ -392,7 +407,7 @@ async def night_loop():
             if not CONS.next_queued():
                 CONS.queue_empty(); continue
             idle = time.time() - LAST_AGENT[0] >= cc.get("idle_min", 20) * 60
-            go = CONS.force or (CONS.in_night() and idle)
+            go = consultant_requested(idle)
             if go and not CONS.running and not GUARD.yielding and GUARD.relief() is None:
                 await asyncio.wait({start_consult(manual=CONS.force)})    # wait: прерывание консультации не роняет сам цикл
                 CONS_WAKE.set()          # следующий вопрос — без паузы
@@ -470,10 +485,14 @@ async def lifespan(_app):
         # не успел), и она оставалась выключенной навсегда. При старте консультация не идёт — подкачка должна быть включена
         await consult_swap("on")
     tasks = [] if TEST else [asyncio.create_task(GUARD.poll_forever(unload_all)), asyncio.create_task(night_loop()),
-                             asyncio.create_task(state_loop())]   # в тестах память — /admin/_fake_mem
+                             asyncio.create_task(state_loop()), asyncio.create_task(warmup_loop())]   # в тестах память — /admin/_fake_mem
     yield
     for t in tasks:
         t.cancel()
+    preload_tasks = list(PRELOAD_TASKS.values())
+    for t in preload_tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, *preload_tasks, return_exceptions=True)
     if not TEST:
         save_state()
 
@@ -687,6 +706,7 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
         STEPS.update(step_id, project_files=scan["files"], project_tokens=scan["tokens"],
                      ctx_score=ST.ctx_score((s.get("ctx_request") or 0) + scan["tokens"]))
     if not (CFG.get("steps") or {}).get("triage", True):
+        STEPS.set_triage(step_id, None, None, 0, "пропущена: оценка задачи выключена")
         return
     to = (CFG.get("steps") or {}).get("triage_timeout_s", 120)
     if model != await running_model():
@@ -704,11 +724,13 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
     # (запрос агента, уже взявший свою модель, ждёт оценку — взаимная блокировка): видеокарта занята ДРУГОЙ моделью с идущими
     # запросами — оценка пропускается
     run = await running_model() or await running_model("starting")
-    if run and run != model and GUARD.active.get(run, 0) > 0:
-        STEPS.set_triage(step_id, None, model, 0, f"пропущена: загружена {run}, в ней идут запросы — не выгоняем")
-        return
-    j, ms, err = await ST.triage(CLIENT, UP, model, user, prev, scan, to)
-    STEPS.set_triage(step_id, j, model, ms, err)
+    busy_other = run and run != model and GUARD.active.get(run, 0) > 0
+    assessment = (CFG.get("steps") or {}).get("assessment") or {}
+    j, assessor, ms, err = await assess(CLIENT, UP, model, user, prev, scan, to,
+                                      preferred=assessment.get("preferred"), fallback_self=assessment.get("fallback_self", True),
+                                      allow_self=not busy_other and model in PROFILES,
+                                      skip_reason=f"пропущена: загружена {run}, в ней идут запросы — не выгоняем" if busy_other else None)
+    STEPS.set_triage(step_id, j, assessor, ms, err)
     if not background:
         STEPS.update(step_id, ts_start=time.time())   # время шага — без оценки (она отдельно: triage_ms)
     publish("step", {"id": step_id, "types": (j or {}).get("types"), "complexity": (j or {}).get("complexity"), "err": err})
@@ -1094,7 +1116,8 @@ async def admin_state():
             "shapes_agents": bool(POL.get("manual") or (POL["ladder"] == "full+agent" and POL["escalation"] and not POL["passive"])), "pins": PINS,
             "consult_running": CONS.running,
             "memory": GUARD.mem, "yielding_to_windows": GUARD.yielding, "relief_age_s": GUARD.relief(), "active": GUARD.active,
-            "current": GUARD.current, "last": JOURNAL.tail(5)}
+            "current": GUARD.current, "last": JOURNAL.tail(5),
+            "warmup": {"sessions": ACTIVITY.snapshot(), "models": dict(PRELOAD_STATE)}}
 
 
 @app.get("/admin/loops")
@@ -1528,7 +1551,7 @@ async def admin_step_rate(request: Request):
         return JSONResponse({"error": "score 1–7, complexity 0–10"}, status_code=400)
     s = s or step.get("session")
     # 01.10 вечер (Алексей): оценка шага — только ДО следующего шага; написал агенту новое сообщение — шаг закрыт, пусто = NaN
-    if step["kind"] == "agent" and STEP_OF.get(step.get("session")) != sid:
+    if not POL.get("manual") and step["kind"] == "agent" and STEP_OF.get(step.get("session")) != sid:
         return JSONResponse({"error": "шаг закрыт: оценивать можно до следующего сообщения агенту"}, status_code=409)
     STEPS.rate(sid, score, cx, j.get("note"))
     effect = "записано"
@@ -1536,7 +1559,7 @@ async def admin_step_rate(request: Request):
     # 07.10 (живой прогон TutorScope): шаг шёл под РАЗОВОЙ фиксацией — после шага вернётся снимок лестницы (pin["esc"]), и эффект
     # оценки, применённый к живому состоянию, пропадал: «Хорошо» → «память провала сброшена», а следующий шаг начинался со ступени 6.
     # Теперь оценка применяется к снимку — к тому, что вернётся
-    once = next((p for p in PINS.values() if p.get("once") and p.get("sess") == s and p.get("turn") == step.get("turn") and p.get("esc")), None)
+    once = None if POL.get("manual") else next((p for p in PINS.values() if p.get("once") and p.get("sess") == s and p.get("turn") == step.get("turn") and p.get("esc")), None)
     if once and score is not None:
         live_st = ESC.st.get(s)
         ESC.st[s] = json.loads(json.dumps(once["esc"], default=list))
@@ -1706,38 +1729,100 @@ async def admin_pin(request: Request):
     # 02.10: модель фиксации — грузим сразу (остальные выгружает llama-swap), если агенты сейчас не работают: иначе
     # текущий ход потянул бы обратно свою модель, и они бы гоняли друг друга
     loading = False
-    if m and p["once"] and time.time() - LAST_AGENT[0] > 30:
-        loading = await start_preload(m)
+    if m and (POL.get("manual") or (p["once"] and time.time() - LAST_AGENT[0] > 30)):
+        loading = await start_preload(m, owner=ADDR.get(key, key) if key != "global" else None)
     return {"ok": True, "pin": p, "preloading": loading}
 
 
-async def start_preload(model):
-    """сразу начать загрузку модели (llama-swap сам выгружает прежнюю). 01.10: не перебивает чужую загрузку (иначе llama-swap
-    рвёт её: «starting gen failed: aborted») и не выгоняет тяжёлую модель, которую загрузили руками (gen / monster) —
-    её сменит только сам запрос"""
+async def start_preload(model, owner=None):
+    """Prepare a model without generating tokens or evicting another live agent's model."""
+    if model not in PROFILES or not PROFILES[model].get("agents", True) or warmup_blocked():
+        return False
+    if model in PRELOAD_TASKS and not PRELOAD_TASKS[model].done():
+        return True
     cur = await running_model()
-    if model == cur or await running_model("starting") or cur in ("gen", "monster"):
+    if family(model) == family(cur) or await running_model("starting"):
         return False
-    # 07.10 (живой прогон, opencode + hermes): запуск второго агента предзагрузил omni-q4x2 и выгнал omni-q4, на которой opencode работал
-    # между запросами, — тот потерял кэш и перечитывал 54K заново (~2.5 мин), а hermes ждал. На модели, где кто-то работает
-    # (запрос идёт или был за последние 60 с), предзагрузку не делаем: переход сделает первый настоящий запрос через очередь
-    if cur and (LIVE or any(time.time() - t < 60 for t in SEEN.values())):
+    if cur and (LIVE or sum(GUARD.active.values()) or ACTIVITY.owns(cur, except_addr=owner)):
         return False
-    ok, free = GUARD.fits(model, cur)
+    if cur and (owner is None or not POL.get("manual")) and (cur in ("gen", "monster") or any(time.time() - t < 60 for t in SEEN.values())):
+        return False
+    ok, _ = GUARD.fits(model, cur)
     if not ok:
         return False
 
     async def _pre(m=model):
+        acquired = False
+        epoch = GUARD.unloads
         try:
-            await GUARD.acquire(m, 600)
-            try:
-                await CLIENT.post(UP + "/v1/chat/completions", json={"model": m, "messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}, timeout=600)
-            finally:
+            await GUARD.acquire(m, 1)
+            acquired = True
+            current = await running_model()
+            fits, _ = GUARD.fits(m, current)
+            if warmup_blocked() or GUARD.unloads != epoch or not fits or (current and family(current) != family(m) and ACTIVITY.owns(current, except_addr=owner)):
+                PRELOAD_STATE[m] = {"state": "deferred", "owner": owner}
+                return
+            PRELOAD_STATE[m] = {"state": "loading", "owner": owner}
+            r = await CLIENT.get(f"{UP}/upstream/{m}/props", timeout=600)
+            r.raise_for_status()
+            PRELOAD_STATE[m] = {"state": "ready", "owner": owner}
+        except asyncio.CancelledError:
+            PRELOAD_STATE[m] = {"state": "cancelled", "owner": owner}
+            raise
+        except Exception as e:
+            PRELOAD_STATE[m] = {"state": "failed", "owner": owner, "error": (str(e) or type(e).__name__)[:160]}
+        finally:
+            if acquired:
                 await GUARD.release(m)
+            PRELOAD_TASKS.pop(m, None)
+    PRELOAD_STATE[model] = {"state": "queued", "owner": owner}
+    PRELOAD_TASKS[model] = asyncio.create_task(_pre())
+    return True
+
+
+def warmup_blocked():
+    return GUARD.yielding or GUARD.pending_unload or GUARD.relief() is not None or bool(CONS.running)
+
+
+async def keep_model_alive():
+    """A no-generation heartbeat. ignorePaths in llama-swap prevents this request from loading a stopped model."""
+    if not ACTIVITY.active() or warmup_blocked():
+        return False
+    cur = await running_model()
+    if not cur or not ACTIVITY.owns(cur) or sum(GUARD.active.values()):
+        return False
+    r = await CLIENT.get(f"{UP}/upstream/{cur}/health", timeout=3)
+    return r.is_success
+
+
+async def warmup_loop():
+    while True:
+        await asyncio.sleep((CFG.get("preload") or {}).get("heartbeat_s", 20))
+        try:
+            await keep_model_alive()
         except Exception:
             pass
-    asyncio.create_task(_pre())
-    return True
+
+
+@app.post("/admin/activity")
+async def admin_activity(request: Request):
+    j = await request.json()
+    agent, rid, event = j.get("agent"), j.get("rid"), j.get("event")
+    if agent not in ("opencode", "hermes", "kimi", "prime", "claude") or not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", rid) or event not in ("alive", "typing", "closed"):
+        return JSONResponse({"error": "agent, rid and event (alive/typing/closed) are required"}, status_code=400)
+    addr = f"{agent}:{rid}"
+    if event == "closed":
+        ACTIVITY.close(addr)
+        for model, task in list(PRELOAD_TASKS.items()):
+            if PRELOAD_STATE.get(model, {}).get("owner") == addr and not ACTIVITY.owns(model):
+                task.cancel()
+        return {"ok": True}
+    sess = session_of(addr=addr) or ALIAS.get(addr)
+    pin = active_pin(sess, addr) or {}
+    selected = pin.get("model") or LAST_MODEL.get(sess) or SETTINGS["defaults"]["model"]
+    ACTIVITY.touch(addr, selected, LAST_MODEL.get(sess))
+    loading = await start_preload(selected, owner=addr) if event == "typing" else False
+    return {"ok": True, "model": selected, "preloading": loading}
 
 
 @app.post("/admin/estimate")
@@ -1777,7 +1862,7 @@ async def admin_estimate(request: Request):
                 model, why = m, f"продолжение: память провала — ступень {fr} ({m})"
     if j.get("rid"):
         HINTS[f"{agent}:{j['rid']}"] = {"model": normal, "ts": time.time(), "need": need}
-    loading = await start_preload(model) if j.get("preload") else False
+    loading = await start_preload(model, owner=f"{agent}:{j['rid']}" if j.get("rid") else None) if j.get("preload") else False
     res = {"need_tokens": need, "message_tokens": msg_t, "agent_prompt_tokens": OVERHEAD.get(agent, 5000), "project": scan,
            "parallel": parallel, "model": model, "why": why, "preloading": loading, "pin_note": pin_note,
            "gen_reachable": need <= PROFILES["gen"]["ctx"] - CFG.get("max_tokens_cap", 8192)}
@@ -1937,7 +2022,8 @@ async def admin_consult_edit(request: Request):
 @app.get("/admin/consults")
 async def admin_consults(n: int = 50):
     return {"running": CONS.running, "items": CONS.list(n), "night": CONS.night, "settings": CONS.settings,
-            "in_night": CONS.in_night(), "force": CONS.force, "draining": CONS.draining}
+            "in_night": CONS.in_night(), "force": CONS.force, "draining": CONS.draining,
+            "manual_invocation": bool(POL.get("manual"))}
 
 
 @app.get("/admin/consult/{cid}")

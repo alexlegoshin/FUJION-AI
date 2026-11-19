@@ -1,10 +1,10 @@
 # Снятые и снимаемые механики
 
-## Manual-policy checkpoint (2026-11-18)
+## Production manual operation (2026-11-19)
 
 The production `manual` policy disables automatic escalation and failure hysteresis. Its settings API rejects switching back to automatic escalation and its rung API is retired. CUP exposes direct model, reasoning, agent-form and skill choices; changes are fixed for a human turn and apply to the next one. Queueing, Windows memory priority, fit checks and emergency relief remain active. The launcher must delegate form selection to the Dispatcher in manual mode too, so switching from core to full does not require restarting an agent with a different native tool set.
 
-Legacy policy code and regression tests still exist for historical behavior; the stage-2 code cleanup is not marked complete by this checkpoint. Task assessment is retained: the user's 11.11 decision supersedes the older undecided triage section below. The manual consultant remains available; no real consultant or model was started to verify this source change.
+Legacy policy code and regression fixtures are retained for historical bench reproduction; CUP's unused ladder rendering and controls are removed. They are not part of production manual selection. Task assessment is retained: the user's 11.11 decision supersedes the older undecided triage section below. The consultant requires an explicit run request in manual mode; a night schedule cannot start it. See [stage-2 acceptance](stage2-acceptance.md) for the real model runs; a live large-consultant run is still reserved for stage 5.
 
 Чтобы ничего не потерять при упрощении: что было, зачем, почему снимается и где искать код. Состояние до упрощения — метка
 `snapshot-2026-11-05` (последний коммит перед ней — «Окружения проектов — в папке проекта…»).

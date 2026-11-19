@@ -134,6 +134,12 @@ async def bridge_decide(iid: str, request: Request):
 
 @app.post("/api/unload")
 async def unload():
+    try:
+        r = await HC.post(f"{DISP}/admin/unload", timeout=35)
+        if r.is_success:
+            return r.json()
+    except Exception:
+        pass
     await asyncio.to_thread(cup.get, cup.SWAP + "/unload", 30)
     return {"ok": True}
 
@@ -905,6 +911,13 @@ async def agent_say(rid: str, request: Request):
     t = tmux_target(rid)
     if not t:
         return JSONResponse({"error": "окна агента нет (закрыто или запущено без tmux)"}, status_code=404)
+
+    launch = registry.launch(t)
+    if launch and text:
+        try:
+            await HC.post(f"{DISP}/admin/activity", json={"agent": launch["agent"], "rid": t, "event": "typing"}, timeout=2)
+        except Exception:
+            pass
 
     def go():
         if text:

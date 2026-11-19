@@ -3,6 +3,11 @@
 healthCheckTimeout: 600   # холодная загрузка MoE 21 ГБ с D: ~250–270 с, под нагрузкой диска дольше (30.09: 240 не хватило)
 logLevel: info
 startPort: 5800
+# A heartbeat may extend TTL only for a loaded process; it must never undo an unload.
+upstream:
+  ignorePaths:
+    - '.*\.(js|json|css|png|gif|jpg|jpeg|ico|txt)$'
+    - '^/health$'
 macros:
   srv: /home/phoenix/engines/llama.cpp/build/bin/llama-server --host 127.0.0.1 --port ${PORT} -ngl 99 -fa on --jinja --reasoning-budget 4096
   fast: --chat-template-kwargs '{"enable_thinking":false}' --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5

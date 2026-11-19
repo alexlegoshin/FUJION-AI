@@ -132,6 +132,35 @@ class Manual(unittest.TestCase):
         finally:
             httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "clear": True})
 
+    def test_closed_step_rating_is_statistics_only(self):
+        sid = "closed-rating"
+        post(sid, "first task")
+        old = httpx.get(U + "/admin/steps", params={"addr": f"opencode:{sid}"}).json()[0]
+        post(sid, "second task")
+        r = httpx.post(U + "/admin/step/rate", json={"step_id": old["id"], "score": 1, "complexity": 8})
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = httpx.get(U + "/admin/steps", params={"addr": f"opencode:{sid}"}).json()
+        saved = next(x for x in rows if x["id"] == old["id"])
+        self.assertFalse(saved["open"])
+        self.assertEqual((saved["user_score"], saved["user_complexity"]), (1, 8))
+        post(sid, "third task")
+        self.assertEqual(fam(last_body()["model"]), "omni-q4")
+        self.assertFalse(last_body()["chat_template_kwargs"]["enable_thinking"])
+
+    def test_rating_keeps_single_turn_choice_temporary(self):
+        sid = "once-rating"
+        httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "omni-q6", "once": True})
+        try:
+            post(sid, "first task")
+            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+            step = httpx.get(U + "/admin/steps", params={"addr": f"opencode:{sid}"}).json()[0]
+            r = httpx.post(U + "/admin/step/rate", json={"step_id": step["id"], "score": 1})
+            self.assertEqual(r.status_code, 200, r.text)
+            post(sid, "second task")
+            self.assertEqual(fam(last_body()["model"]), "omni-q4")
+        finally:
+            httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "clear": True})
+
 
 if __name__ == "__main__":
     unittest.main()
