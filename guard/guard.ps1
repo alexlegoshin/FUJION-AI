@@ -26,12 +26,13 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 
 # --- пороги (раздел 12 блокнота; ступень 2 = пороги Алексея) ---
 $T = @{
-  SocketWarn = 80;  SocketOff = 90
+  SocketWarn = 85;  SocketReliefOff = 90; SocketOff = 95
+  SocketCheckSec = 5
   TctlWarn   = 85;  TctlOff   = 96
   GpuWarn    = 90;  GpuOff    = 96
   V12Warn    = 11.0; V12Off   = 10.65
   NeedTemp   = 3;    NeedVolt = 2      # замеров подряд
-  EscalateSec = 20                     # ступень 1 держится дольше — выключаем
+  EscalateSec = 20                     # затяжная тревога Tctl/GPU/+12V; сокет выключает только SocketOff
   StaleSec    = 45                     # LHM молчит дольше — тревога (короткие провалы под нагрузкой — норма, 30.09)
 }
 $StressProcs = 'occt','occtbenchmark','furmark','furmark_gui','prime95','p95','aida64','y-cruncher','linpack','heavyload'
@@ -55,7 +56,7 @@ function Step-LogRotate() {
   } catch {}
 }
 # сбой → отдельная папка, которую ничто не трогает: журнал, последние архивы, снимок LHM и nvidia-smi, причина
-function Save-Incident([string]$kind, [string]$why) {
+function Save-Incident([string]$kind, [string]$why, [bool]$Quick = $false) {
   if ($Sim) { Write-Log "  (dry-run: архив сбоя $kind не создан)"; return }
   try {
     $d = Join-Path $IncidentDir ((Get-Date -Format 'yyyy-MM-dd_HHmmss') + '_' + $kind)
@@ -63,8 +64,10 @@ function Save-Incident([string]$kind, [string]$why) {
     Set-Content -LiteralPath "$d\reason.txt" -Value ("{0}`r`n{1}" -f (Get-Date -Format s), $why) -Encoding UTF8
     if (Test-Path -LiteralPath $LogPath) { Copy-Item -LiteralPath $LogPath "$d\guard.log" }
     Get-ChildItem -LiteralPath $ArchiveDir -Filter 'guard_*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | Copy-Item -Destination $d
-    try { (Invoke-WebRequest -Uri $LhmUrl -UseBasicParsing -TimeoutSec 3).Content | Set-Content -LiteralPath "$d\lhm_data.json" -Encoding UTF8 } catch {}
-    try { $q = Invoke-Timed 'nvidia-smi.exe' '-q -d TEMPERATURE,POWER,CLOCK,PERFORMANCE' 8000; Set-Content -LiteralPath "$d\nvidia-smi.txt" -Value $(if ($null -ne $q) { $q } else { 'nvidia-smi не ответил за 8 с' }) -Encoding UTF8 } catch {}
+    if (-not $Quick) {
+      try { (Invoke-WebRequest -Uri $LhmUrl -UseBasicParsing -TimeoutSec 3).Content | Set-Content -LiteralPath "$d\lhm_data.json" -Encoding UTF8 } catch {}
+      try { $q = Invoke-Timed 'nvidia-smi.exe' '-q -d TEMPERATURE,POWER,CLOCK,PERFORMANCE' 8000; Set-Content -LiteralPath "$d\nvidia-smi.txt" -Value $(if ($null -ne $q) { $q } else { 'nvidia-smi не ответил за 8 с' }) -Encoding UTF8 } catch {}
+    }
     Write-Log "  архив сбоя: $d"
   } catch { Write-Log "  архив сбоя не записан: $($_.Exception.Message)" }
 }
@@ -146,12 +149,12 @@ function Get-NvGpu() {
   try { return @($o -split "`r?`n" | Where-Object { $_ } | ForEach-Object { Parse-Num $_ } | Where-Object { Is-Temp $_ }) } catch { return @() }
 }
 
-$cnt = @{}; $state = @{ Stage1At = $null; Off = $false; Stale = $false }
+$cnt = @{}; $state = @{ Stage1At = $null; EscalateAt = $null; Off = $false; Stale = $false; SocketRelief = $false; SocketShutdown = $false; SocketCheckAt = $null; SocketChecks = 0 }
 function Bump([string]$k, [bool]$cond) { if ($cond) { $cnt[$k] = 1 + [int]$cnt[$k] } else { $cnt[$k] = 0 }; return [int]$cnt[$k] }
 function Max0($a) { if ($a.Count) { return ($a | Measure-Object -Maximum).Maximum } else { return $null } }
 function Min0($a) { if ($a.Count) { return ($a | Measure-Object -Minimum).Minimum } else { return $null } }
 
-function Invoke-Stage1([string]$why) {
+function Invoke-Stage1([string]$why, [bool]$Timed = $true) {
   if ($state.Stage1At) { return }
   $state.Stage1At = Get-Date
   $killed = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $StressProcs -contains $_.ProcessName.ToLower() })
@@ -160,35 +163,94 @@ function Invoke-Stage1([string]$why) {
     try { Set-Content -LiteralPath $FlagPath -Value ("{0}  {1}" -f (Get-Date -Format s), $why) -Encoding UTF8 } catch { Write-Log "флаг WSL не записан: $($_.Exception.Message)" }
   }
   Write-Log ("СТУПЕНЬ 1: $why | стресс-тесты {0}: {1} | флаг WSL {2}" -f $(if ($Sim) {'(не трогаю, dry-run)'} else {'закрыты'}), (($killed | ForEach-Object ProcessName) -join ','), $(if ($Sim) {'(dry-run)'} else {'записан'}))
-  Save-Incident 'stage1' $why
-  Send-Msg "FUJION guard: $why. Стресс-тесты и нейросети в WSL закрыты. Если за $($T.EscalateSec) с не придёт в норму — ПК выключится."
+  Save-Incident 'stage1' $why -Quick (-not $Timed)
+  $next = if ($Timed) { "Если за $($T.EscalateSec) с не придёт в норму — ПК выключится." } else { "По сокету: выключение при $($T.SocketReliefOff) °C после разгрузки или при $($T.SocketOff) °C безусловно; отмена при остывании ниже $($T.SocketWarn) °C." }
+  Send-Msg "FUJION guard: $why. Стресс-тесты и нейросети в WSL закрыты. $next"
 }
-function Invoke-Stage2([string]$why) {
-  if ($state.Off) { return }
+function Invoke-Stage2([string]$why, [bool]$SocketOnly = $false) {
+  if ($state.Off) {
+    if ($state.SocketShutdown -and -not $SocketOnly) {
+      $state.SocketShutdown = $false; $state.SocketCheckAt = $null
+      Write-Log "дополнительная авария: $why; отмена выключения по остыванию сокета запрещена"
+    }
+    return
+  }
   $state.Off = $true
+  $state.SocketShutdown = $SocketOnly
+  $state.SocketChecks = 1
+  $state.SocketCheckAt = if ($SocketOnly) { (Get-Date).AddSeconds($T.SocketCheckSec) } else { $null }
   Write-Log "СТУПЕНЬ 2 — ВЫКЛЮЧЕНИЕ: $why"
-  Save-Incident 'stage2' $why
-  Send-Msg "FUJION guard: $why. ВЫКЛЮЧАЮ ПК через $ShutdownDelaySec секунд."
-  if (-not $Sim) { & shutdown.exe /s /f /t $ShutdownDelaySec /c "FUJION guard: $why"; Write-Log "  shutdown /s /f /t $ShutdownDelaySec выполнен, код $LASTEXITCODE" }
+  if (-not $Sim) {
+    & shutdown.exe /s /f /t $ShutdownDelaySec /c "FUJION guard: $why"
+    $shutdownCode = $LASTEXITCODE
+    if ($shutdownCode -ne 0) { $state.SocketShutdown = $false; $state.SocketCheckAt = $null }
+    Write-Log "  shutdown /s /f /t $ShutdownDelaySec выполнен, код $shutdownCode"
+  }
   else { Write-Log "  (dry-run: shutdown /s /f /t $ShutdownDelaySec НЕ выполнен)" }
+  Save-Incident 'stage2' $why -Quick $SocketOnly
+  $cancel = if ($SocketOnly) { " Отмена только при температуре сокета ниже $($T.SocketWarn) °C." } else { '' }
+  Send-Msg "FUJION guard: $why. ВЫКЛЮЧАЮ ПК через $ShutdownDelaySec секунд.$cancel"
+}
+function Cancel-SocketShutdown {
+  if (-not $state.SocketShutdown) { return }
+  if (-not $Sim) {
+    & shutdown.exe /a
+    if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1116) { Write-Log "отменить выключение не удалось: код $LASTEXITCODE"; return }
+  }
+  Write-Log "выключение отменено: сокет остыл ниже $($T.SocketWarn) °C"
+  Send-Msg "FUJION guard: сокет остыл ниже $($T.SocketWarn) °C, выключение отменено."
+  $state.Off = $false; $state.SocketShutdown = $false; $state.SocketRelief = $false; $state.SocketCheckAt = $null; $state.SocketChecks = 0
+}
+function Get-GuardSleepMs {
+  if ($state.SocketShutdown -and $state.SocketCheckAt) {
+    return [int][Math]::Max(1, [Math]::Min($IntervalMs, [Math]::Ceiling(($state.SocketCheckAt - (Get-Date)).TotalMilliseconds)))
+  }
+  return $IntervalMs
 }
 function Evaluate($s, $nv) {
   $sock = Max0 $s.Socket; $tctl = Max0 $s.Tctl; $gpu = Max0 (@($s.Gpu) + @($nv)); $v12 = Min0 $s.V12
   $o = @()
-  if ($sock -ne $null -and (Bump 'sOff' ($sock -ge $T.SocketOff)) -ge $T.NeedTemp) { $o += "сокет $sock °C" }
   if ($tctl -ne $null -and (Bump 'tOff' ($tctl -ge $T.TctlOff))   -ge $T.NeedTemp) { $o += "CPU Tctl $tctl °C" }
   if ($gpu  -ne $null -and (Bump 'gOff' ($gpu  -ge $T.GpuOff))    -ge $T.NeedTemp) { $o += "видеокарта $gpu °C" }
   if ($v12  -ne $null -and (Bump 'vOff' ($v12  -lt $T.V12Off))    -ge $T.NeedVolt) { $o += "+12V $v12 В" }
   if ($o.Count) { Invoke-Stage2 ($o -join ', '); return }
-  $w = @()
-  if ($sock -ne $null -and (Bump 'sW' ($sock -ge $T.SocketWarn)) -ge $T.NeedTemp) { $w += "сокет $sock °C" }
-  if ($tctl -ne $null -and (Bump 'tW' ($tctl -ge $T.TctlWarn))   -ge $T.NeedTemp) { $w += "CPU Tctl $tctl °C" }
-  if ($gpu  -ne $null -and (Bump 'gW' ($gpu  -ge $T.GpuWarn))    -ge $T.NeedTemp) { $w += "видеокарта $gpu °C" }
-  if ($v12  -ne $null -and (Bump 'vW' ($v12  -lt $T.V12Warn))    -ge $T.NeedVolt) { $w += "+12V $v12 В" }
+  if ($sock -ne $null -and $sock -lt $T.SocketWarn) {
+    $state.SocketRelief = $false
+    Cancel-SocketShutdown
+  }
+  if ($state.SocketShutdown -and (Get-Date) -ge $state.SocketCheckAt) {
+    $state.SocketChecks++
+    Write-Log "контроль сокета $($state.SocketChecks): $sock °C; отмена только ниже $($T.SocketWarn) °C"
+    $state.SocketCheckAt = $state.SocketCheckAt.AddSeconds($T.SocketCheckSec)
+  }
+  if (-not $state.Off -and $sock -ne $null -and ($sock -ge $T.SocketOff -or ($state.SocketRelief -and $sock -ge $T.SocketReliefOff))) {
+    Invoke-Stage1 "сокет $sock °C" $false
+    $state.SocketRelief = $true
+    Invoke-Stage2 "сокет $sock °C" $true
+    return
+  }
+  $w = @(); $timed = @()
+  if ($sock -ne $null -and $sock -ge $T.SocketWarn) { $w += "сокет $sock °C"; $state.SocketRelief = $true }
+  if ($tctl -ne $null -and (Bump 'tW' ($tctl -ge $T.TctlWarn))   -ge $T.NeedTemp) { $timed += "CPU Tctl $tctl °C" }
+  if ($gpu  -ne $null -and (Bump 'gW' ($gpu  -ge $T.GpuWarn))    -ge $T.NeedTemp) { $timed += "видеокарта $gpu °C" }
+  if ($v12  -ne $null -and (Bump 'vW' ($v12  -lt $T.V12Warn))    -ge $T.NeedVolt) { $timed += "+12V $v12 В" }
+  $w += $timed
+  if (-not $timed.Count) { $state.EscalateAt = $null; $cnt['esc'] = 0 }
   if ($w.Count) {
-    Invoke-Stage1 ($w -join ', ')
-    if ($state.Stage1At -and ((Get-Date) - $state.Stage1At).TotalSeconds -ge $T.EscalateSec -and -not $Replay) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($w -join ', ')) }
-    if ($Replay) { $cnt['esc'] = 1 + [int]$cnt['esc']; if ($cnt['esc'] -ge ($T.EscalateSec / 2)) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($w -join ', ')) } }
+    $alreadyWarned = [bool]$state.Stage1At
+    Invoke-Stage1 ($w -join ', ') ($timed.Count -gt 0)
+    if ($timed.Count) {
+      if (-not $state.EscalateAt) {
+        $state.EscalateAt = Get-Date
+        if ($alreadyWarned) {
+          $reason = $timed -join ', '
+          Write-Log "дополнительная тревога: $reason; отсчёт $($T.EscalateSec) с"
+          Send-Msg "FUJION guard: $reason. Если за $($T.EscalateSec) с не придёт в норму — ПК выключится."
+        }
+      }
+      if (((Get-Date) - $state.EscalateAt).TotalSeconds -ge $T.EscalateSec -and -not $Replay) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($timed -join ', ')) }
+      if ($Replay) { $cnt['esc'] = 1 + [int]$cnt['esc']; if ($cnt['esc'] -ge ($T.EscalateSec / 2)) { Invoke-Stage2 ("не пришло в норму за $($T.EscalateSec) с: " + ($timed -join ', ')) } }
+    }
   } else {
     if ($state.Stage1At) {
       Write-Log 'норма восстановлена'
@@ -212,7 +274,7 @@ if ($Replay) {
 }
 
 # ===== Боевой цикл =====
-Write-Log ("старт guard{0}, пороги: сокет {1}/{2}, Tctl {3}/{4}, GPU {5}/{6}, +12V {7}/{8}" -f $(if ($DryRun) {' (DRY-RUN)'}), $T.SocketWarn, $T.SocketOff, $T.TctlWarn, $T.TctlOff, $T.GpuWarn, $T.GpuOff, $T.V12Warn, $T.V12Off)
+Write-Log ("старт guard{0}, пороги: сокет {1}/{2} после разгрузки/{3} безусловно, Tctl {4}/{5}, GPU {6}/{7}, +12V {8}/{9}" -f $(if ($DryRun) {' (DRY-RUN)'}), $T.SocketWarn, $T.SocketReliefOff, $T.SocketOff, $T.TctlWarn, $T.TctlOff, $T.GpuWarn, $T.GpuOff, $T.V12Warn, $T.V12Off)
 
 # >>> FIX 2: при старте убираем осиротевший флаг от прошлого запуска (падение / перезагрузка / отменённый shutdown).
 # Если сторож только что поднялся, а на диске лежит флаг «аварии» — он заведомо устарел, иначе ЦУП снова покажет
@@ -248,7 +310,7 @@ while ($true) {
       if (-not $state.Stale -and -not $grace -and ((Get-Date) - $firstFail).TotalSeconds -ge $T.StaleSec) { $state.Stale = $true; Write-Log 'НЕТ ДАННЫХ LHM — сокет/+12V не под наблюдением, видеокарты — через nvidia-smi'; Save-Incident 'sensors' 'LHM не отвечает'; Send-Msg 'FUJION guard: LibreHardwareMonitor не отвечает — сокет и +12V без контроля.' }
       if ($nv.Count) { Evaluate @{ Socket=@(); Tctl=@(); Gpu=@(); V12=@() } $nv }
     }
-    [Threading.Thread]::Sleep($IntervalMs); continue
+    [Threading.Thread]::Sleep((Get-GuardSleepMs)); continue
   }
   $csv = Get-ChildItem -LiteralPath $CsvDir -Filter *.csv -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
   $nv = if ($tick % 3 -eq 0) { Get-NvGpu } else { @() }
@@ -260,5 +322,5 @@ while ($true) {
     if (-not $state.Stale) { $state.Stale = $true; Write-Log 'НЕТ СВЕЖИХ ДАННЫХ HWiNFO — CPU/+12V не под наблюдением, видеокарты — через nvidia-smi'; Send-Msg 'FUJION guard: HWiNFO не пишет журнал — сокет и +12V без контроля. Запусти HWiNFO.' }
     if ($nv.Count) { Evaluate @{ Socket=@(); Tctl=@(); Gpu=@(); V12=@() } $nv }
   }
-  [Threading.Thread]::Sleep($IntervalMs)
+  [Threading.Thread]::Sleep((Get-GuardSleepMs))
 }
