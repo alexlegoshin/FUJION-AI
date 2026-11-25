@@ -46,7 +46,7 @@ The goal is to make an old machine work as a full "AI office": agents write code
 | [`agents/`](agents/) | **Agent code** — four MIT agents with full history (git subtree) and claude-code as a submodule. See [`agents/UPSTREAM.md`](agents/UPSTREAM.md) |
 | [`config/`](config/) | Agent configs, stock / slim / core profiles, our core system prompt, the shared `AGENTS.md` template, and **`paths.env` — the single file that names every folder of the station** |
 | [`skills/`](skills/) | Skills: shared (a submodule on a fork of anthropics/skills) and the ones extracted from agents, catalogues for the prompt |
-| [`models/`](models/) | llama-swap model profiles (OmniCoder Q4/Q6, two-slot variants, generalist Qwen3.6-35B-A3B, the "monster" 122B, uncensored models) |
+| [`models/`](models/) | llama-swap model profiles (OmniCoder Q4 with one or two slots, Inkling 2 Mini, Qwen3.6-35B-A3B, the "monster" 122B, offline models) |
 | [`bench/`](bench/) | Test bench: token meter, agent runs on tasks, agent-less batteries, reports (Wilson intervals) |
 | [`guard/`](guard/) | **Hardware watchdog** (Windows, v2.1 as installed): LibreHardwareMonitor sensors, thresholds, incident archive, tests on recorded CSVs. The WSL side is the `fujion-relief` service (`wsl/system/relief/`), which unloads models on the watchdog's flag |
 | [`comfy/`](comfy/) | ComfyUI on Pascal: patches (triton, LayerDiffuse), test workflows, transparent backgrounds |

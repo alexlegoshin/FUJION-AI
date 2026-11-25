@@ -1131,6 +1131,10 @@ class NoEvictParallel(unittest.TestCase):
         import importlib, sys, time
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         app = importlib.import_module("app")
+        from unittest.mock import patch
+        legacy = patch.object(app, "OMNI", (*app.OMNI, "omni-q6", "omni-q6x2"))
+        legacy.start()
+        self.addCleanup(legacy.stop)
         A, B = "opencode:sa", "hermes:sb"
         app.ADDR.update({A: "opencode:ra", B: "hermes:rb"})
         app.SEEN.update({A: time.time(), B: time.time()})

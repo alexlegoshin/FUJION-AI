@@ -17,6 +17,19 @@ CFG = yaml.safe_load(open(os.environ.get("DISPATCHER_CONFIG", os.path.join(os.pa
 UP = os.environ.get("DISPATCHER_UPSTREAM", CFG["upstream"]).rstrip("/")
 KA = float(os.environ.get("DISPATCHER_KEEPALIVE", CFG.get("keepalive_s", 10)))
 PROFILES = CFG["profiles"]
+
+
+def current_model(model):
+    replacements = {"omni-q6": "omni-q4", "omni-q6x2": "omni-q4x2"}
+    return model if model in PROFILES else replacements.get(model, model)
+
+
+def migrate_pin(pin):
+    while isinstance(pin, dict):
+        if pin.get("model"):
+            pin["model"] = current_model(pin["model"])
+        pin = pin.get("prev")
+
 LLM_PATHS = ("/chat/completions", "/messages", "/completions")
 
 
@@ -167,6 +180,8 @@ PIN = {}           # (сессия, ход) -> модель (route_scope: turn �
 PINS_PATH = os.path.join(os.path.dirname(os.environ.get("DISPATCHER_JOURNAL", CFG["journal"])) or ".", "pins.json")
 try:
     PINS = json.load(open(PINS_PATH))
+    for saved_pin in PINS.values():
+        migrate_pin(saved_pin)
 except Exception:
     PINS = {}          # "global" | <сессия> -> {model, think, agent, until, scope}
 
@@ -248,6 +263,7 @@ PERMS = ("normal", "light", "bypass")
 try:
     _s = json.load(open(SETTINGS_PATH))
     SETTINGS.update({k: v for k, v in _s.items() if k in SETTINGS})
+    migrate_pin(SETTINGS["defaults"])
     if SETTINGS["perms"] == "bypass" and _s.get("v", 1) < 2:
         SETTINGS["perms"] = "light"               # старый «bypass» — это нынешний лайт-контроль, полный доступ сам не включаем
 except Exception:
@@ -461,8 +477,10 @@ def load_state():
     ALIAS.update({a: s for a, s in (d.get("alias") or {}).items() if fresh(s)})
     # 07.10: размер контекста и модель последнего запроса сессий — для решений x2/«не выгонять» сразу после перезапуска
     LAST_EST.update({s: v for s, v in (d.get("last_est") or {}).items() if fresh(s)})
-    LAST_MODEL.update({s: v for s, v in (d.get("last_model") or {}).items() if fresh(s)})
+    LAST_MODEL.update({s: current_model(v) for s, v in (d.get("last_model") or {}).items() if fresh(s)})
     TURN_CHOICES.update({s: v for s, v in (d.get("turn_choices") or {}).items() if fresh(s)})
+    for choice in TURN_CHOICES.values():
+        migrate_pin(choice.get("pin"))
 
 
 SESS_KEEP = ("turn", "last_user", "n_msgs", "n_msgs_turn0", "requests", "agent", "how", "parent")
@@ -832,12 +850,13 @@ async def route(model_req, est, client, service=None, session=None):
             m, why = choose_base(est, False)
             return m, f"сжатие истории: {why}"
     if model_req and model_req != "auto":
-        prof = PROFILES.get(model_req)
+        name = current_model(model_req)
+        prof = PROFILES.get(name)
         if client == "offline" and not (prof and prof.get("uncensored")):
             raise Blocked(f"адрес /offline — только модели без цензуры, а не «{model_req}»")
         if client != "offline" and prof and not prof.get("agents", True):
             raise Blocked(f"модель «{model_req}» доступна только чату без сети (/offline); агентам — нельзя (правило 27.09)")
-        return model_req, "задано клиентом"
+        return name, f"прежняя модель {model_req} → {name}" if name != model_req else "задано клиентом"
     if client == "offline":
         return "free-qwen", "offline: по умолчанию"
     if est > R["refuse_tokens"]:
@@ -847,7 +866,7 @@ async def route(model_req, est, client, service=None, session=None):
     cur = await running_model()
     if cur in R.get("keep_loaded", []) and PROFILES[cur]["ctx"] - CFG["max_tokens_cap"] >= est:
         return cur, f"инерция: {cur} уже загружена"
-    return choose_base(est, parallel_now(session))           # по контексту: Q6 / Q4, двойные — если параллельно
+    return choose_base(est, parallel_now(session))
 
 
 # ---------------------------------------------------------------- начальный выбор модели до загрузки (01.10, идея Алексея)
@@ -896,7 +915,10 @@ def parallel_now(session=None):
 
 
 LAST_EST = {}                     # сессия -> оценка контекста последнего запроса (для решения «одинарная ↔ двойная»)
-SIBLING = {"omni-q4": "omni-q4x2", "omni-q4x2": "omni-q4", "omni-q6": "omni-q6x2", "omni-q6x2": "omni-q6"}
+SIBLING = {}
+for _model in PROFILES:
+    if _model.startswith("omni-") and _model + "x2" in PROFILES:
+        SIBLING.update({_model: _model + "x2", _model + "x2": _model})
 
 
 def sibling_choice(model, running, est, session):
@@ -931,7 +953,7 @@ def sibling_choice(model, running, est, session):
     return (running, f"брат {running} уже загружен — без перезагрузки" + ("" if others else " (параллельной работы нет)")) if fits(running, est) else (model, None)
 
 
-OMNI = ("omni-q4", "omni-q4x2", "omni-q6", "omni-q6x2")
+OMNI = tuple(SIBLING)
 LAST_MODEL = {}                   # сессия -> модель её последнего запроса
 
 
@@ -979,7 +1001,7 @@ def choose_base(need, parallel):
     (01.10 вечер: старт с Q4, Q6 — ступень эскалации; было Q6 → Q4)"""
     reserve = CFG.get("max_tokens_cap", 8192)
     R = CFG["route"]
-    order = list(R.get("start_order_parallel") or ["omni-q6x2", "omni-q4x2", "omni-q6", "omni-q4"]) if parallel else list(R.get("start_order") or ["omni-q6", "omni-q4"])
+    order = (R.get("start_order_parallel") or ["omni-q4x2", "omni-q4"]) if parallel else (R.get("start_order") or ["omni-q4"])
     for m in order:
         if PROFILES[m]["ctx"] - reserve >= need:
             return m, f"~{need // 1000}K → {m}" + (" (параллельно с другим агентом)" if m.endswith("x2") else "")
@@ -992,6 +1014,14 @@ def clamp_tokens(body):
     for k in ("max_tokens", "max_completion_tokens"):
         if isinstance(body.get(k), int) and body[k] > cap:
             body[k] = cap
+
+
+def set_profile_reasoning(body):
+    effort = PROFILES.get(body.get("model"), {}).get("thinking_effort")
+    options = body.get("chat_template_kwargs") or {}
+    enabled = options.get("enable_thinking")
+    if effort and isinstance(enabled, bool):
+        body["chat_template_kwargs"] = dict(options, reasoning_effort=effort if enabled else "none")
 
 
 Y_TXT = "СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится."
@@ -1497,6 +1527,7 @@ async def admin_settings(request: Request):
         return JSONResponse({"error": "mode: auto|manual, perms: normal|light|bypass"}, status_code=400)
     d = j.get("defaults")
     if d is not None:                      # ручной режим (12.11): чем идёт сессия, где человек ничего не выбрал
+        migrate_pin(d)
         err = check_choice(d)
         if err:
             return JSONResponse({"error": err}, status_code=400)
@@ -1733,6 +1764,7 @@ async def admin_pin(request: Request):
         else:
             PINS.pop(key, None); save_pins(); publish("pin", {"session": key, "pin": None})
         return {"ok": True, "cleared": key}
+    migrate_pin(j)
     m = j.get("model")
     err = check_choice(j)
     if err:
@@ -2421,9 +2453,9 @@ async def proxy(full: str, request: Request):
             est = est_tokens(body)
             rec["est_tokens"] = est
     orig = body
-    # ---- 02.10: картинки в запросе — только gen (единственная модель с зрением); явная фиксация человека сильнее
+    # Use the default vision profile when the selected model cannot accept images.
     if agent_turn and not console and (not pin or pin.get("scope") == "default") and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
-        model, rule = "gen", rule + " · картинки в запросе → gen (зрение только у него)"
+        model, rule = "gen", rule + " · картинки в запросе → gen"
     # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
     lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
     if client == "agent" and not console and not rec.get("service") and lim > 0 and est > lim:
@@ -2513,8 +2545,9 @@ async def proxy(full: str, request: Request):
             await asyncio.to_thread(GUARD.refresh_vram)
             running = await running_model()
             ok, free = GUARD.fits(model, running or await running_model("starting"))
-        if not ok and model == "omni-q6" and GUARD.fits("omni-q4", running)[0]:
-            model, rule = "omni-q4", rule + f" → omni-q4: omni-q6 не влезает (свободно {free} МиБ)"
+        fallback = (_gcfg.get("vram_fallback") or {}).get(model)
+        if not ok and fallback in PROFILES and GUARD.fits(fallback, running)[0]:
+            model, rule = fallback, rule + f" → {fallback}: свободно {free} МиБ"
         elif not ok:
             return stop(f"СТОП: модель {model} не влезает в видеопамять (свободно {free} МиБ) — её занимают не наши модели (игра, браузер, "
                         "ComfyUI?). Попробуй позже.", f"не влезает: свободно {free} МиБ")
@@ -2570,6 +2603,7 @@ async def proxy(full: str, request: Request):
                                                    # 07.10: какие инструменты модель реально видела (после формы агента) — hermes звал мост как shell-команду
                                                    "tools": [t.get("name") or (t.get("function") or {}).get("name") for t in body.get("tools") or []]})
         rec["_tr"] = time.time()          # 07.10: ответ модели допишется в этот транскрипт (save_reply в JOURNAL.write)
+    set_profile_reasoning(body)
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)

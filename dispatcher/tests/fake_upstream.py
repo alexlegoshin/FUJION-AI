@@ -67,7 +67,7 @@ DRIP = {}   # 08.10: модель «пишет» медленно — N куск
 async def drip(model: str, sec: float = 0, n: int = 10):
     DRIP[model] = (sec, n)
     return DRIP
-MODELS = ["omni-q6", "omni-q6x2", "omni-q4", "omni-q4x2", "gen", "monster", "free-qwen", "free-gemma"]
+MODELS = json.loads(os.environ.get("FAKE_MODELS", '["omni-q4", "omni-q4x2", "gen", "inkling-mini", "monster", "free-qwen", "free-gemma"]'))
 TIMINGS = {"prompt_n": 120, "cache_n": 900, "predicted_n": 3, "prompt_ms": 50.0, "predicted_ms": 30.0}
 
 

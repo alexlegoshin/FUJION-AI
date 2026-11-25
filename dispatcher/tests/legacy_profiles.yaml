@@ -1,0 +1,12 @@
+# Synthetic model profiles for the historical escalation and routing tests.
+profiles:
+  omni-q6: {ctx: 131072, slots: 1, agents: true}
+  omni-q6x2: {ctx: 65536, slots: 2, agents: true}
+vram_mib: {omni-q6: 10700, omni-q6x2: 10650}
+vram_fallback: {omni-q6: omni-q4}
+wider: {omni-q6x2: [omni-q6, omni-q4], omni-q6: [omni-q4]}
+spans:
+  omni-q4: [[omni-q4, false], [omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
+  omni-q4x2: [[omni-q4x2, false], [omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]
+  omni-q6: [[omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
+  omni-q6x2: [[omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]

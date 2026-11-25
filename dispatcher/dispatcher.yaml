@@ -9,11 +9,10 @@ max_tokens_cap_think: 12288
 
 # Профили llama-swap (ТЗ §6). ctx — окно одного слота; agents — можно ли агентам (free-* — только через /offline)
 profiles:
-  omni-q6:    {ctx: 131072, slots: 1, agents: true}
-  omni-q6x2:  {ctx: 65536,  slots: 2, agents: true}
   omni-q4:    {ctx: 163840, slots: 1, agents: true}
   omni-q4x2:  {ctx: 81920,  slots: 2, agents: true}
-  gen:        {ctx: 65536,  slots: 1, agents: true, vision: true}   # 02.10: единственная модель с зрением (mmproj) — запросы с картинками идут только сюда
+  gen:        {ctx: 65536,  slots: 1, agents: true, vision: true}
+  inkling-mini: {ctx: 24576, slots: 1, agents: true, vision: true, thinking_effort: medium}
   monster:    {ctx: 16384,  slots: 1, agents: true, night: true}
   free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
   free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
@@ -39,11 +38,10 @@ guard:
   drop_cache_settle_s: 8
   vram_total_mib: 12288
   vram_mib:                   # VRAM профиля целиком (замер sanity 30.09, МиБ, с рабочим столом ~0.5 ГБ сверху)
-    omni-q6: 10700
-    omni-q6x2: 10650
     omni-q4: 10450
     omni-q4x2: 10420
     gen: 10300
+    inkling-mini: 11200
     monster: 9550
     free-qwen: 9800
     free-gemma: 10400
@@ -69,10 +67,8 @@ escalation:
   # Без формы агента (консоль, prime) формы сливаются — 6 ступеней. Контекст — фильтр (gen 64K пропускается при > ~56K).
   forms: [core, slim, full]
   spans:
-    omni-q4:   [[omni-q4, false], [omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
-    omni-q4x2: [[omni-q4x2, false], [omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]
-    omni-q6:   [[omni-q6, false], [omni-q4, true], [omni-q6, true], [gen, false], [gen, true]]
-    omni-q6x2: [[omni-q6x2, false], [omni-q4x2, true], [omni-q6x2, true], [gen, false], [gen, true]]
+    omni-q4:   [[omni-q4, false], [omni-q4, true], [gen, false], [gen, true]]
+    omni-q4x2: [[omni-q4x2, false], [omni-q4x2, true], [gen, false], [gen, true]]
     gen:       [[gen, false], [gen, true]]
   think_params: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, presence_penalty: 0}
 
@@ -230,10 +226,10 @@ adapters:
 
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:
-  default: omni-q4                # 01.10 вечер: старт — Q4 (Q6 — эскалация); было omni-q6
+  default: omni-q4
   long_context_tokens: 120000     # запрос длиннее -> omni-q4 (1×160K)
   # переход вбок, когда контекст перерос слот (не ступень лестницы): двойные -> одинарные -> Q4
-  wider: {omni-q6x2: [omni-q6, omni-q4], omni-q4x2: [omni-q4], omni-q6: [omni-q4]}
+  wider: {omni-q4x2: [omni-q4]}
   parallel_window_s: 300          # «работают параллельно»: другая сессия агента слала запросы за последние N с
   refuse_tokens: 150000           # длиннее -> честный отказ «разбей задачу»
   keep_loaded: [omni-q4, omni-q4x2]   # инерция: уже загружена и влезает -> она (01.10 вечер: только Q4 — новый шаг всегда с Q4)

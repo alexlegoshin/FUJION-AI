@@ -106,7 +106,7 @@ class Warmup(unittest.IsolatedAsyncioTestCase):
     async def test_other_agent_and_x2_cache_are_not_evicted(self):
         self.running = "omni-q4x2"
         self.leases.touch("hermes:r2", "omni-q4")
-        self.assertFalse(await self.app.start_preload("omni-q6", owner="opencode:r1"))
+        self.assertFalse(await self.app.start_preload("inkling-mini", owner="opencode:r1"))
         self.assertFalse(await self.app.start_preload("omni-q4", owner="opencode:r1"))
         self.assertFalse(self.calls("/props"))
 
@@ -127,8 +127,8 @@ class Warmup(unittest.IsolatedAsyncioTestCase):
         self.app.CONS.running = 1
         self.assertFalse(await self.app.start_preload("omni-q4"))
         self.app.CONS.running = None
-        self.running = "omni-q6"
-        self.guard.active["omni-q6"] = 1
+        self.running = "gen"
+        self.guard.active["gen"] = 1
         self.assertFalse(await self.app.start_preload("omni-q4", owner="opencode:r1"))
         self.guard.active.clear()
         self.guard.fits.return_value = (False, 0)

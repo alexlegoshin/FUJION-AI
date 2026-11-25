@@ -101,6 +101,17 @@ def hide_chat(cid):
 
 
 # ---------------- агенты
+def current_model(model):
+    return {"omni-q6": "omni-q4", "omni-q6x2": "omni-q4x2"}.get(model, model)
+
+
+def decode_pin(raw):
+    pin = json.loads(raw) if raw else None
+    if pin and pin.get("model"):
+        pin["model"] = current_model(pin["model"])
+    return pin
+
+
 def add_launch(rid, agent, project, profile, pin=None, parent=None, perms=None):
     with LOCK:
         db.execute("INSERT INTO launches (rid, agent, project, profile, pin, created, parent, perms) VALUES (?,?,?,?,?,?,?,?)",
@@ -111,7 +122,7 @@ def add_launch(rid, agent, project, profile, pin=None, parent=None, perms=None):
 def launches(n=60):
     with LOCK:
         rows = db.execute("SELECT rid, agent, project, profile, pin, created, parent, perms FROM launches WHERE hidden=0 ORDER BY created DESC LIMIT ?", (n,)).fetchall()
-    return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6],
+    return [{"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": decode_pin(r[4]), "created": r[5], "parent": r[6],
              "perms": r[7]} for r in rows]
 
 
@@ -119,7 +130,7 @@ def launch(rid, hidden=False):
     if hidden:     # и скрытые — для цепочек «Продолжить» (начало цепочки могли скрыть)
         with LOCK:
             r = db.execute("SELECT rid, agent, project, profile, pin, created, parent FROM launches WHERE rid=?", (rid,)).fetchone()
-        return {"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": json.loads(r[4]) if r[4] else None, "created": r[5], "parent": r[6]} if r else None
+        return {"rid": r[0], "agent": r[1], "project": r[2], "profile": r[3], "pin": decode_pin(r[4]), "created": r[5], "parent": r[6]} if r else None
     return next((x for x in launches(10000) if x["rid"] == rid), None)
 
 

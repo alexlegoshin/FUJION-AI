@@ -407,7 +407,7 @@ const post = (u, b) => j(u, {method: "POST", headers: {"Content-Type": "applicat
 const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
 function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 4000); }
 const ago = ts => { const s = Date.now()/1000 - ts; return s < 90 ? `${Math.round(s)} с назад` : s < 5400 ? `${Math.round(s/60)} мин назад` : s < 129600 ? `${Math.round(s/3600)} ч назад` : new Date(ts*1000).toLocaleDateString("ru"); };
-const MODELS = ["omni-q6", "omni-q4", "omni-q6x2", "omni-q4x2", "gen"];
+const MODELS = ["omni-q4", "omni-q4x2", "gen", "inkling-mini"];
 const rungLabel = s => s ? `${s.model} · ${s.think ? "думает" : "быстро"}${s.agent ? " · " + s.agent : ""}` : "вершина: нужен человек";
 
 /* ---------- тема и панель ---------- */
@@ -507,7 +507,7 @@ const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span clas
 let C = null;
 const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
 const MCTX = {};                                // окно модели (токены) — для автосжатия
-j("/api/chat/models").then(L => { if(!L) return; const keep = store.get("c-mdl") || "auto"; L.forEach(m => MCTX[m.id] = m.ctx);
+j("/api/chat/models").then(L => { if(!L) return; const saved = store.get("c-mdl"); const keep = ({"omni-q6":"omni-q4","omni-q6x2":"omni-q4x2"})[saved] || saved || "auto"; L.forEach(m => MCTX[m.id] = m.ctx);
   $("c-mdl").innerHTML = L.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(""); $("c-mdl").value = keep; if(!$("c-mdl").value) $("c-mdl").value = "auto"; chatWebMode(); });
 ["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
 ["c-think", "c-files", "c-web"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });

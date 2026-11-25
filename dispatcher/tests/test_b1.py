@@ -2,6 +2,7 @@
 import json, os, sqlite3, subprocess, sys, tempfile, time, unittest
 
 import httpx
+import yaml
 
 D = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = os.path.join(D, ".venv", "bin", "python")
@@ -28,13 +29,23 @@ class B1(unittest.TestCase):
             p.terminate(); p.wait()
         cls.procs = []
         cls.jdb = os.path.join(tempfile.mkdtemp(prefix="dispatcher-test-"), "journal.db")
-        if config:
-            os.environ["DISPATCHER_CONFIG"] = config
-        else:
-            os.environ.pop("DISPATCHER_CONFIG", None)
+        with open(config or os.path.join(D, "dispatcher.yaml"), encoding="utf-8") as file:
+            cfg = yaml.safe_load(file)
+        if os.environ.get("DISPATCHER_POLICY") != "manual":
+            with open(os.path.join(D, "tests", "legacy_profiles.yaml"), encoding="utf-8") as file:
+                legacy = yaml.safe_load(file)
+            cfg["profiles"].update(legacy["profiles"])
+            cfg["guard"]["vram_mib"].update(legacy["vram_mib"])
+            cfg["guard"]["vram_fallback"] = legacy["vram_fallback"]
+            cfg["route"]["wider"].update(legacy["wider"])
+            cfg["escalation"]["spans"].update(legacy["spans"])
+        config_path = os.path.join(os.path.dirname(cls.jdb), "dispatcher.yaml")
+        with open(config_path, "w", encoding="utf-8") as file:
+            yaml.safe_dump(cfg, file, allow_unicode=True)
         env = dict(os.environ, FAKE_PORT=str(FP), FAKE_RUNNING=running, DISPATCHER_UPSTREAM=f"http://127.0.0.1:{FP}",
                    DISPATCHER_PORT=str(DP), DISPATCHER_JOURNAL=cls.jdb, DISPATCHER_KEEPALIVE="0.5", DISPATCHER_TEST="1",
-                   DISPATCHER_RELIEF_FLAG=cls.relief if hasattr(cls, "relief") else "/nonexistent/flag")
+                   DISPATCHER_RELIEF_FLAG=cls.relief if hasattr(cls, "relief") else "/nonexistent/flag",
+                   DISPATCHER_CONFIG=config_path, FAKE_MODELS=json.dumps(list(cfg["profiles"])))
         # 08.10: копии ответов консультанта — во временную папку для ЛЮБОГО запуска тестов (раньше только test_system; тест
         # монстра в test_b4 насорил 14 файлов в настоящую F:\Documents\Agents_Utilities\Monster)
         env.setdefault("DISPATCHER_MIRROR_DIR", tempfile.mkdtemp(prefix="mirror_"))

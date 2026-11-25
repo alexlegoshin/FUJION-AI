@@ -61,25 +61,56 @@ class Manual(unittest.TestCase):
         self.assertNotIn("escalate", [t["function"]["name"] for t in b["tools"]])        # самоотчёта нет
         self.assertFalse((b.get("chat_template_kwargs") or {}).get("enable_thinking"))
 
-    def test_change_defaults_to_q6_thinking(self):
-        self.assertEqual(set_defaults(model="omni-q6", think=True).status_code, 200)
+    def test_change_defaults_to_gen_thinking(self):
+        self.assertEqual(set_defaults(model="gen", think=True).status_code, 200)
         try:
             post("m2")
             b = last_body()
-            self.assertEqual(fam(b["model"]), "omni-q6")
+            self.assertEqual(fam(b["model"]), "gen")
             self.assertTrue(b["chat_template_kwargs"]["enable_thinking"])
         finally:
             set_defaults()
 
+    def test_inkling_manual_thinking_reaches_its_template(self):
+        for enabled, effort in ((False, "none"), (True, "medium")):
+            with self.subTest(enabled=enabled):
+                sid = f"inkling-effort-{enabled}"
+                url = U + "/admin/pin"
+                pin = {"session": f"opencode:{sid}", "model": "inkling-mini", "think": enabled}
+                self.assertEqual(httpx.post(url, json=pin).status_code, 200)
+                try:
+                    response = post(sid)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    body = last_body()
+                    self.assertEqual(body["model"], "inkling-mini")
+                    self.assertEqual(body["chat_template_kwargs"]["reasoning_effort"], effort)
+                finally:
+                    httpx.post(url, json={"session": pin["session"], "clear": True})
+
+    def test_retired_models_are_absent_and_old_ids_resume_on_q4(self):
+        models = httpx.get(U + "/v1/models").json()["data"]
+        self.assertFalse({"omni-q6", "omni-q6x2"} & {entry["id"] for entry in models})
+        for old, new in (("omni-q6", "omni-q4"), ("omni-q6x2", "omni-q4x2")):
+            response = httpx.post(U + "/v1/chat/completions",
+                                  json={"model": old, "messages": [{"role": "user", "content": "continue"}]})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(last_body()["model"], new)
+            try:
+                result = httpx.post(U + "/admin/pin", json={"session": "opencode:retired", "model": old})
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(result.json()["pin"]["model"], new)
+            finally:
+                httpx.post(U + "/admin/pin", json={"session": "opencode:retired", "clear": True})
+
     def test_session_choice_beats_default(self):
-        self.assertEqual(set_defaults(model="omni-q6").status_code, 200)
+        self.assertEqual(set_defaults(model="gen").status_code, 200)
         try:
             self.assertEqual(httpx.post(U + "/admin/pin", json={"session": "opencode:m3", "model": "omni-q4", "think": True}).status_code, 200)
             post("m3")
             b = last_body()
             self.assertEqual(fam(b["model"]), "omni-q4"); self.assertTrue(b["chat_template_kwargs"]["enable_thinking"])
             post("m3b")                                           # другая сессия — по умолчанию
-            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+            self.assertEqual(fam(last_body()["model"]), "gen")
         finally:
             httpx.post(U + "/admin/pin", json={"session": "opencode:m3", "clear": True})
             set_defaults()
@@ -128,12 +159,12 @@ class Manual(unittest.TestCase):
         post(sid, "implement the first task")
         self.assertEqual(fam(last_body()["model"]), "omni-q4")
         try:
-            r = httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "omni-q6", "think": True})
+            r = httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "gen", "think": True})
             self.assertEqual(r.status_code, 200)
             post(sid, "implement the first task")
             self.assertEqual(fam(last_body()["model"]), "omni-q4")
             post(sid, "now implement the second task")
-            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+            self.assertEqual(fam(last_body()["model"]), "gen")
             self.assertTrue(last_body()["chat_template_kwargs"]["enable_thinking"])
         finally:
             httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "clear": True})
@@ -155,10 +186,10 @@ class Manual(unittest.TestCase):
 
     def test_rating_keeps_single_turn_choice_temporary(self):
         sid = "once-rating"
-        httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "omni-q6", "once": True})
+        httpx.post(U + "/admin/pin", json={"session": f"opencode:{sid}", "model": "gen", "once": True})
         try:
             post(sid, "first task")
-            self.assertEqual(fam(last_body()["model"]), "omni-q6")
+            self.assertEqual(fam(last_body()["model"]), "gen")
             step = httpx.get(U + "/admin/steps", params={"addr": f"opencode:{sid}"}).json()[0]
             r = httpx.post(U + "/admin/step/rate", json={"step_id": step["id"], "score": 1})
             self.assertEqual(r.status_code, 200, r.text)

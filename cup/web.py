@@ -197,16 +197,16 @@ CHAT_SYS = ("У тебя есть папка пользователя с фай�
 FREE = ("free-qwen", "free-gemma")
 # выбор модели в чате (01.10): авто — лестница; остальные — напрямую. Двойные (x2) — два слота одной модели: два чата
 # параллельно или чат рядом с агентом без перезагрузки модели
-CHAT_MODELS = {"auto": "По умолчанию", "omni-q4": "OmniCoder 9B · Q4", "omni-q6": "OmniCoder 9B · Q6",
+CHAT_MODELS = {"auto": "По умолчанию", "omni-q4": "OmniCoder 9B · Q4",
                "omni-q4x2": "OmniCoder 9B · Q4 x2 (2 слота по 80K — чат + агент / два чата)",
-               "omni-q6x2": "OmniCoder 9B · Q6 x2 (2 слота по 64K — чат + агент / два чата)",
-               "gen": "Генералист Qwen3.6-35B", "monster": "Монстр 122B (очень медленно, ~0.15 ток/с)",
+               "gen": "Генералист Qwen3.6-35B", "inkling-mini": "Inkling 2 Mini · IQ4",
+               "monster": "Монстр 122B (очень медленно, ~0.15 ток/с)",
                "free-qwen": "без цензуры · Qwen3.6-35B", "free-gemma": "без цензуры · Gemma-4-26B"}
 
 
 # окно модели (токены) — чат сжимает историю сам, когда она подходит к ~60 % окна (07.10). auto — по самой узкой ступени лестницы
-CHAT_CTX = {"auto": 65536, "omni-q4": 163840, "omni-q6": 131072, "omni-q4x2": 81920, "omni-q6x2": 65536,
-            "gen": 65536, "monster": 16384, "free-qwen": 65536, "free-gemma": 65536}
+CHAT_CTX = {"auto": 65536, "omni-q4": 163840, "omni-q4x2": 81920,
+            "gen": 65536, "inkling-mini": 24576, "monster": 16384, "free-qwen": 65536, "free-gemma": 65536}
 
 # 07.10: «навык транскрипта» — после сжатия модель видит сводку, а полный разговор (пока его не удалили) ищет и читает инструментами
 HIST_TOOLS = [
@@ -294,6 +294,7 @@ async def ask_model(cid, model, messages, max_tokens=600, compaction=False):
 
 
 async def service_model(chat_model):
+    chat_model = registry.current_model(chat_model)
     """чем делать название и сжатие (07.10, Алексей: «загруженной же моделью»): разговор без цензуры — той же моделью (содержание может
     не пройти цензуру); иначе — тем, что уже загружено (без перезагрузки), если это рабочая модель (не монстр, не без цензуры);
     ничего подходящего — моделью разговора (авто → omni-q4)"""
@@ -336,7 +337,7 @@ async def chat(sid: str, request: Request):
     auto — Диспетчер /a/cup/<sid>/v1 (лестница, эскалация кнопками); free-* — /offline/v1 (без цензуры, без сети).
     Инструменты (01.10 вечер): только чтение папки Offline — сюда же падают файлы, перетащенные в чат. Цикл вызовов — здесь."""
     body = await request.json()
-    model = body.get("model") or "auto"
+    model = registry.current_model(body.get("model") or "auto")
     if model not in CHAT_MODELS:
         model = "auto"
     # auto — лестница Диспетчера (/a/cup/…); явная модель — напрямую (/v1, без лестницы); без цензуры — /offline (без сети).
@@ -661,6 +662,8 @@ async def current_perms():
 async def put_pin(agent, rid, pin):
     """фиксация по адресу запуска «агент:rid» — действует с первого запроса"""
     if pin and any(k in pin for k in ("model", "think", "agent", "skills")):
+        if pin.get("model"):
+            pin["model"] = registry.current_model(pin["model"])
         try:
             r = await HC.post(f"{DISP}/admin/pin", json={"session": f"{agent}:{rid}", **pin}, timeout=10)
             if r.status_code >= 400:
