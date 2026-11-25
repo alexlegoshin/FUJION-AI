@@ -52,7 +52,7 @@ The goal is to make an old machine work as a full "AI office": agents write code
 | [`comfy/`](comfy/) | ComfyUI on Pascal: patches (triton, LayerDiffuse), test workflows, transparent backgrounds |
 | [`tools/`](tools/) | Big-file downloaders (HF, Civitai), offline chat, monster stub, utilities |
 | [`wsl/`](wsl/) | WSL-side install steps in order (`wsl/install/01…17`) and system services |
-| [`apps/`](apps/) | **Third-party programs of the station** with full history (git subtree): [`apps/digup`](apps/digup) — DigUp, content search on EmbeddingGemma 2 (MIT, v0.7.0-beta.3, no code changes). Origin — [`apps/UPSTREAM.md`](apps/UPSTREAM.md), our setup — [`windows/digup/`](windows/digup/) |
+| [`apps/`](apps/) | **Third-party programs of the station** with full history: [DigUp](apps/digup) for content search and [Roomy](apps/roomy) for disk space inspection. See [upstream sources and versions](apps/UPSTREAM.md). |
 | [`windows/`](windows/) | Windows side: CUP launcher and splash screen, WSL disk compaction at boot, browsers on the GTX 960, models-disk mounting, admin steps (`cmd/`, `steps/`, numbered in the order they were run), small tools, early WSL scripts. Steps 24–27 (a game-modding experiment) are left out on purpose |
 | [`docs/`](docs/) | Dispatcher spec, decision history, machine notes, retired mechanics |
 
