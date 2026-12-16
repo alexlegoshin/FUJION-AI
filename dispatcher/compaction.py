@@ -9,6 +9,8 @@ import time
 import zlib
 from contextlib import asynccontextmanager
 
+import anyio
+
 from sessions import human_text, text_of
 
 
@@ -49,6 +51,27 @@ async def post(client, url, body, headers, retry=None):
         if smaller is not None:
             response = await client.post(url, json=smaller, headers=headers)
     return response
+
+
+async def while_connected(receive, operation):
+    result = None
+    error = None
+    async with anyio.create_task_group() as group:
+        async def watch():
+            while (await receive())["type"] != "http.disconnect":
+                pass
+            group.cancel_scope.cancel()
+
+        group.start_soon(watch)
+        try:
+            result = await operation()
+        except Exception as exc:
+            error = exc
+        finally:
+            group.cancel_scope.cancel()
+    if error is not None:
+        raise error
+    return result
 
 
 @asynccontextmanager

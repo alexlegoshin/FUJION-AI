@@ -11,24 +11,87 @@ function between(start, end){
   return html.slice(a, b);
 }
 function context(extra = {}){
-  const elements = {'c-mdl': {value: 'omni-q4'}, 'c-web': {checked: true}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400}, 'm-gallery': {children: [], innerHTML: ''}};
+  const elements = {'c-mdl': {value: 'omni-q4'}, 'c-web': {checked: true, parentElement: {}},
+    'c-think': {checked: false, parentElement: {}}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400}, 'm-gallery': {children: [], innerHTML: ''}};
   const ctx = vm.createContext({$: id => elements[id], elements, C: {id: 'own', msgs: []}, GSIG: '',
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
-    ago: () => 'now', rateBox: () => '', ...extra});
+    ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, ...extra});
   return ctx;
 }
 test('offline model disables and clears the opt-in Internet switch', () => {
-  const c = context();
-  vm.runInContext(between('function chatWebMode(){', '$("c-mdl").addEventListener("change", chatWebMode);'), c);
+  const c = context({reasoningRequired: model => model === 'inkling-mini', store: {get: () => null}});
+  vm.runInContext(between('function chatModelMode(){', '$("c-mdl").addEventListener("change", chatModelMode);'), c);
   for(const model of ['free-qwen', 'free-gemma']){
     c.elements['c-mdl'].value = model; c.elements['c-web'].checked = true;
-    c.chatWebMode();
+    c.chatModelMode();
     assert.equal(c.elements['c-web'].disabled, true);
     assert.equal(c.elements['c-web'].checked, false);
   }
-  c.elements['c-mdl'].value = 'omni-q4'; c.chatWebMode();
+  c.elements['c-mdl'].value = 'omni-q4'; c.chatModelMode();
   assert.equal(c.elements['c-web'].disabled, false);
   assert.equal(c.elements['c-web'].checked, false);
+});
+test('switching away from Inkling restores the previous reasoning preference', () => {
+  const c = context({reasoningRequired: model => model === 'inkling-mini', AGENT_DEFAULTS: {model: 'omni-q4'}});
+  vm.runInContext(between('function syncThinkingControl(', 'document.addEventListener("change", e => {\n  const row = e.target.closest?.(".pins");'), c);
+  for(const previous of ['', '1']){
+    const think = {value: previous, disabled: false, dataset: {}};
+    c.syncThinkingControl({value: 'inkling-mini'}, think);
+    assert.equal(think.disabled, true);
+    assert.equal(think.value, '1');
+    c.syncThinkingControl({value: 'omni-q4'}, think);
+    assert.equal(think.disabled, false);
+    assert.equal(think.value, previous);
+  }
+});
+test('live agent phase advances while its pin controls are being edited', async () => {
+  const input = {tagName: 'SELECT', value: 'inkling-mini'};
+  const status = {dataset: {agentLive: 'agent1'}, hidden: true};
+  const list = {innerHTML: 'unsaved editor', contains: el => el === input, querySelectorAll: () => [status]};
+  let now = {model: 'inkling-mini', phase: 'думает', decoded: 21, age_s: 61};
+  const c = context({document: {activeElement: input}, UI: {}, loadChoices: async () => {},
+    j: async () => [{rid: 'agent1', live: {now}}]});
+  c.elements['a-list'] = list;
+  vm.runInContext(between('function agentLiveHtml(', 'document.addEventListener("click", async e => {\n  const t = e.target;\n  const rs'), c);
+  await c.launches();
+  assert.equal(list.innerHTML, 'unsaved editor');
+  assert.equal(input.value, 'inkling-mini');
+  assert.equal(status.hidden, false);
+  assert.match(status.innerHTML, /думает · 21 ток. · 1:01/);
+  now = null;
+  await c.launches();
+  assert.equal(status.hidden, true);
+});
+test('stopping an answer aborts its request and saves the received text', async () => {
+  let signal;
+  let waiting;
+  const ready = new Promise(resolve => { waiting = resolve; });
+  const saved = [], posts = [];
+  const c = context({AbortController, TextDecoder, MODEL_CATALOG: new Map(), store: {get: () => null},
+    SAY: {reset() {}}, chatsList() {}, renderConv() {},
+    post: async (url, body) => { posts.push(url); if(body.messages) saved.push(JSON.parse(JSON.stringify(body.messages))); },
+    fetch: async (_url, req) => {
+      signal = req.signal;
+      let first = true;
+      return {ok: true, body: {getReader: () => ({read: async () => {
+        if(first){ first = false; return {value: Buffer.from('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')}; }
+        waiting();
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+      }})}};
+    }});
+  Object.assign(c.elements, {'c-send': {}, 'c-stop': {}, 'c-compact': {}, 'c-text': {value: 'test'}, 'c-files': {}, 'c-tts': {value: 'off'}});
+  vm.runInContext(between('const chatRuns = new Map();', 'const newConv ='), c);
+  vm.runInContext(between('$("c-stop").onclick =', 'const chatBox ='), c);
+  const sending = c.send();
+  await ready;
+  assert.equal(c.elements['c-stop'].hidden, false);
+  c.elements['c-stop'].onclick();
+  await sending;
+  assert.equal(signal.aborted, true);
+  assert.equal(c.elements['c-stop'].hidden, true);
+  assert.equal(saved.at(-1)[1].content, 'partial');
+  assert.match(saved.at(-1)[1].meta, /остановлено/);
+  assert.equal(posts.some(url => url.endsWith('/autotitle')), false);
 });
 test('literal UI element references resolve to declared elements', () => {
   const ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map(m => m[1]));

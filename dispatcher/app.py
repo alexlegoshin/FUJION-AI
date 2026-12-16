@@ -9,7 +9,7 @@ B1: пропуск обычных и потоковых запросов (OpenAI
 import asyncio, hashlib, json, os, re, sqlite3, threading, time
 from contextlib import asynccontextmanager
 
-import httpx, yaml
+import anyio, httpx, yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
@@ -716,7 +716,7 @@ def sys_text(body):
     return s or ""
 
 
-async def step_prelude(step_id, model, user, prev, project, background=False):
+async def step_prelude(step_id, model, user, prev, project, background=False, allow_self=True):
     """перед шагом: скан папки проекта (оценка контекста Диспетчером) + оценка задачи текущей моделью -> agent_steps.
     background (07.10): модель занята чужим запросом — оценка идёт в фоне, запрос агента её не ждёт (и время шага не сдвигаем)"""
     scan = None
@@ -737,13 +737,6 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
     if not (CFG.get("steps") or {}).get("triage", True):
         STEPS.set_triage(step_id, None, None, 0, "пропущена: оценка задачи выключена")
         return
-    to = (CFG.get("steps") or {}).get("triage_timeout_s", 120)
-    if model != await running_model():
-        # 07.10: модель оценки ещё не загружена (разовая фиксация gen выгрузила Q6, gen грузится ~2.5 мин) — 120 с не хватало:
-        # оценка падала по таймауту, хотя ничего не сломалось. Загрузка в таймаут не входит
-        to += (CFG.get("steps") or {}).get("triage_load_s", 300)
-    if background:
-        to += 600                                     # стоит в очереди слота за чужими запросами
     if GUARD.yielding and POL["guard"]:
         # 08.10: оценка ходит в llama-swap напрямую — во время уступки Windows она снова грузила бы выгруженную модель
         STEPS.set_triage(step_id, None, model, 0, "пропущена: уступил Windows")
@@ -752,13 +745,24 @@ async def step_prelude(step_id, model, user, prev, project, background=False):
     # (или чата с моделью без цензуры) запрашивал omni-q4, и llama-swap выгонял монстра посреди ответа. В очередь оценку не ставим
     # (запрос агента, уже взявший свою модель, ждёт оценку — взаимная блокировка): видеокарта занята ДРУГОЙ моделью с идущими
     # запросами — оценка пропускается
-    run = await running_model() or await running_model("starting")
+    to = (CFG.get("steps") or {}).get("triage_timeout_s", 120)
+    run = await running_model() if allow_self else None
+    if allow_self and model != run:
+        to += (CFG.get("steps") or {}).get("triage_load_s", 300)
+        run = run or await running_model("starting")
+    if allow_self and background:
+        to += 600
     busy_other = run and run != model and GUARD.active.get(run, 0) > 0
     assessment = (CFG.get("steps") or {}).get("assessment") or {}
+    skip_reason = None
+    if not allow_self:
+        skip_reason = "пропущена: слот нужен для ответа агента с обязательным рассуждением"
+    elif busy_other:
+        skip_reason = f"пропущена: в {run} идут запросы"
     j, assessor, ms, err = await assess(CLIENT, UP, model, user, prev, scan, to,
                                       preferred=assessment.get("preferred"), fallback_self=assessment.get("fallback_self", True),
-                                      allow_self=not busy_other and model in PROFILES,
-                                      skip_reason=f"пропущена: загружена {run}, в ней идут запросы — не выгоняем" if busy_other else None)
+                                      allow_self=allow_self and not busy_other and model in PROFILES,
+                                      skip_reason=skip_reason)
     STEPS.set_triage(step_id, j, assessor, ms, err)
     if not background:
         STEPS.update(step_id, ts_start=time.time())   # время шага — без оценки (она отдельно: triage_ms)
@@ -837,7 +841,7 @@ def overflow_reply(anthropic, need, limit):
 async def route(model_req, est, client, service=None, session=None):
     R = CFG["route"]
     if service == "compaction" and client == "agent":
-        return "omni-q4", "сжатие истории: максимальное окно Q4 (160K)"
+        return "omni-q4", "сжатие истории: максимальное окно Q4"
     if service and (not model_req or model_req == "auto"):     # служебное (заголовок, сводка) — в то, что уже загружено (ТЗ §4 ур. 3)
         # 07.10 (живой прогон, «gen на первый шаг»): заголовок opencode пришёл, пока gen ГРУЗИЛСЯ, — «загруженной» не нашлось, он ушёл
         # в omni-q4, и llama-swap оборвал загрузку gen (основной запрос — 502 через 3 мин, потом gen грузился заново).
@@ -846,7 +850,7 @@ async def route(model_req, est, client, service=None, session=None):
         fits = cur and PROFILES.get(cur, {}).get("ctx", 0) - CFG["max_tokens_cap"] >= est
         if cur and PROFILES.get(cur, {}).get("agents", True) and (fits or service != "compaction"):
             return cur, f"служебный ({service}): уже загружена {cur}"
-        if service == "compaction":       # сжатие истории — вся история целиком: в модель, которая её вмещает (Q4 160K)
+        if service == "compaction":
             m, why = choose_base(est, False)
             return m, f"сжатие истории: {why}"
     if model_req and model_req != "auto":
@@ -859,10 +863,11 @@ async def route(model_req, est, client, service=None, session=None):
         return name, f"прежняя модель {model_req} → {name}" if name != model_req else "задано клиентом"
     if client == "offline":
         return "free-qwen", "offline: по умолчанию"
-    if est > R["refuse_tokens"]:
+    limit = R.get("refuse_tokens", PROFILES[R["default"]]["ctx"] - CFG["max_tokens_cap_think"])
+    if est > limit:
         if client == "agent":            # агент сожмёт историю сам по стандартной ошибке
-            raise Overflow(est, R["refuse_tokens"])
-        raise Refuse(f"СТОП: запрос ~{est // 1000}K токенов — больше, чем влезает в любую модель ({R['refuse_tokens'] // 1000}K). Разбей задачу на части.")
+            raise Overflow(est, limit)
+        raise Refuse(f"СТОП: запрос ~{est // 1000}K токенов — больше доступного окна ({limit // 1000}K). Разбей задачу на части.")
     cur = await running_model()
     if cur in R.get("keep_loaded", []) and PROFILES[cur]["ctx"] - CFG["max_tokens_cap"] >= est:
         return cur, f"инерция: {cur} уже загружена"
@@ -1016,12 +1021,12 @@ def clamp_tokens(body):
             body[k] = cap
 
 
-def set_profile_reasoning(body):
-    effort = PROFILES.get(body.get("model"), {}).get("thinking_effort")
-    options = body.get("chat_template_kwargs") or {}
-    enabled = options.get("enable_thinking")
-    if effort and isinstance(enabled, bool):
-        body["chat_template_kwargs"] = dict(options, reasoning_effort=effort if enabled else "none")
+def set_profile_reasoning(body, model):
+    effort = PROFILES.get(model, {}).get("thinking_effort")
+    if effort:
+        options = body.get("chat_template_kwargs") or {}
+        body["chat_template_kwargs"] = dict(options, enable_thinking=True, reasoning_effort=effort)
+    return bool(effort)
 
 
 Y_TXT = "СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится."
@@ -1111,10 +1116,10 @@ def gen_phase_kind(obj):
     ch = (obj.get("choices") or [None])[0]
     if ch:
         d = ch.get("delta") or {}
-        if d.get("reasoning_content") or d.get("reasoning"):
-            return "думает"
         if d.get("content") or d.get("tool_calls"):
             return "пишет ответ"
+        if d.get("reasoning_content") or d.get("reasoning"):
+            return "думает"
         return None
     t = obj.get("type")
     if t in ("content_block_start", "content_block_delta"):
@@ -1128,10 +1133,18 @@ def gen_phase_kind(obj):
 
 
 def gen_phase_absorb(obj, rec):
-    """12.11 (правки 05.11, п. 2): карточка ЦУП различает «читает контекст» / «думает» / «пишет ответ»: фазу генерации берём из самого потока"""
+    live = LIVE.get(rec.get("session"))
+    if not rec.get("_live") or not live or live.get("rq") != rec["_live"]:
+        return
+    progress = obj.get("prompt_progress")
+    if isinstance(progress, dict):
+        total, cache, processed = (progress.get(k) for k in ("total", "cache", "processed"))
+        if all(isinstance(n, int) for n in (total, cache, processed)) and total > 0:
+            cache = max(0, min(cache, total))
+            live["prompt_progress"] = (total, cache, max(0, min(processed, total) - cache))
     k = gen_phase_kind(obj)
-    if k and rec.get("_live") and LIVE.get(rec.get("session"), {}).get("rq") == rec["_live"]:
-        LIVE[rec["session"]]["gen_phase"] = k
+    if k:
+        live["gen_phase"] = k
 
 
 def absorb(obj, rec):
@@ -1334,32 +1347,30 @@ async def add_live(out, snap):
             continue
         v = dict(LIVE[k], sub=child, age_s=round(now - LIVE[k]["since"]))
         v.pop("rq", None)
-        if str(v.get("phase", "")).startswith("очередь"):
-            pass                                            # ждёт свою модель, пока на другой идут чужие запросы
-        elif v.get("model") and running and v["model"] != running:
-            v["phase"] = "загрузка модели"
-        # 09.10: служебные запросы (сжатие, название) в LIVE не попадают — считаем и их (GUARD.active); иначе карточка kimi
-        # показывала «читает 54.6K из 89.2K» — прогресс сжатия claude, пока сам kimi ждал слот
-        elif (v.get("phase") == "запрос" and v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1
-              and GUARD.active.get(running, 0) <= 1):
-            sl = slots[0]
-            tot, done = sl.get("n_prompt_tokens") or 0, sl.get("n_prompt_tokens_processed") or 0
-            dec = sum((t.get("n_decoded") or 0) for t in sl.get("next_token") or [])
-            # 12.11 (правки 05.11, п. 2): llama-server считает n_prompt_tokens_processed только по ДОЧИТЫВАЕМОМУ — часть контекста берётся из
-            # кэша слота (n_prompt_tokens_cache). Делили «дочитано» на весь контекст, и при кэше прогресс не доходил до 100 %, а «пишет ответ»
-            # включался поздно. Теперь: нужно дочитать = всего − из кэша; прогресс — от этого числа
-            cache = min(sl.get("n_prompt_tokens_cache") or 0, tot)
-            need = max(tot - cache, 0)
-            v.update(prompt_total=tot, prompt_cached=cache, prompt_need=need, prompt_done=min(done, need), decoded=dec, cached=cache)
-            if dec or v.get("gen_phase"):
-                v["phase"] = v.get("gen_phase") or "пишет ответ"           # «думает» / «пишет ответ» — по тому, что идёт в потоке (см. absorb)
-            elif need and done >= need:
-                v["phase"] = "ждёт первый токен"
-            else:
-                v["phase"] = "читает контекст"
-        elif v.get("phase") == "запрос" and v.get("gen_phase"):
-            v["phase"] = v["gen_phase"]                      # слот не опознан (несколько запросов к модели) — но поток уже идёт, и мы видим какой
-        v.pop("gen_phase", None)
+        progress = v.pop("prompt_progress", None)
+        generation = v.pop("gen_phase", None)
+        if v.get("phase") == "запрос":
+            # Данные слота пригодны только для одного запроса, включая служебные.
+            if (v.get("model") == running and len(slots) == 1 and by_model.get(running) == 1
+                    and GUARD.active.get(running, 0) <= 1):
+                sl = slots[0]
+                v["decoded"] = sum((t.get("n_decoded") or 0) for t in sl.get("next_token") or [])
+                if progress is None:
+                    total = sl.get("n_prompt_tokens") or 0
+                    cache = min(sl.get("n_prompt_tokens_cache") or 0, total)
+                    progress = (total, cache, sl.get("n_prompt_tokens_processed") or 0)
+            if progress:
+                total, cache, done = progress
+                need = total - cache
+                v.update(prompt_total=total, prompt_cached=cache, prompt_need=need, prompt_done=min(done, need), cached=cache)
+            if generation:
+                v["phase"] = generation
+            elif v.get("decoded"):
+                v["phase"] = "генерирует"
+            elif progress and total:
+                v["phase"] = "ждёт первый токен" if done >= need else "читает контекст"
+            elif v.get("model") and v["model"] != running:
+                v["phase"] = "загрузка модели"
         x["now"] = v
 
 
@@ -1514,7 +1525,9 @@ async def admin_cleanup(request: Request):
 
 @app.get("/admin/settings")
 async def admin_settings_get():
-    return dict(SETTINGS, mode="manual" if POL.get("manual") else SETTINGS["mode"], manual_selection=bool(POL.get("manual")))
+    chat_model = (active_pin(None) or {}).get("model") or SETTINGS["defaults"]["model"]
+    return dict(SETTINGS, mode="manual" if POL.get("manual") else SETTINGS["mode"],
+                manual_selection=bool(POL.get("manual")), chat_model=chat_model)
 
 
 @app.post("/admin/settings")
@@ -2403,9 +2416,12 @@ async def proxy(full: str, request: Request):
     if pin:
         spec = {"model": pin.get("model") or ((SETTINGS.get("defaults") or {}).get("model") if POL.get("manual") else None) or model,
                 "think": bool(pin.get("think")), "agent": pin.get("agent")}
+        chat_think = (raw_body.get("chat_template_kwargs") or {}).get("enable_thinking") if console else None
+        if isinstance(chat_think, bool):
+            spec["think"] = chat_think
         # tried=[]: раньше сюда шло ["фиксация в ЦУП"], и модели в системный промпт попадала заметка «Предыдущая попытка не удалась
         # (фиксация в ЦУП). Подойди к задаче иначе» — выбор человека не неудача
-        body = build(spec, 1 if (pin.get("model") or pin.get("think")) else 0, [])
+        body = build(spec, 1 if (pin.get("model") or pin.get("think") or isinstance(chat_think, bool)) else 0, [])
         if pin.get("skills"):                       # skills, включённые человеком: текст — в системный промпт (dispatcher/skills.py)
             sk = SK.text(pin["skills"])
             if sk:
@@ -2456,6 +2472,7 @@ async def proxy(full: str, request: Request):
     # Use the default vision profile when the selected model cannot accept images.
     if agent_turn and not console and (not pin or pin.get("scope") == "default") and not PROFILES.get(model, {}).get("vision") and needs_vision(body):
         model, rule = "gen", rule + " · картинки в запросе → gen"
+    set_profile_reasoning(body, model)
     # ---- переполнение: модель запроса не вмещает историю — агенту стандартная ошибка (сжимает сам), а не обрезка и не «СТОП»
     lim = PROFILES.get(model, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192)
     if client == "agent" and not console and not rec.get("service") and lim > 0 and est > lim:
@@ -2498,9 +2515,12 @@ async def proxy(full: str, request: Request):
             # 07.10 (живой прогон): модель занята чужим запросом (однослотовая omni-q6, opencode читает 70K) — оценка ждала очереди
             # 120 с, падала по таймауту, а запрос claude всё это время стоял. Теперь — в фоне, запрос агента не ждёт
             busy = sum(GUARD.active.values()) > 0 and PROFILES.get(tri_m, {}).get("slots", 1) == 1
+            # Служебная оценка уступает слот ответу агента с обязательным рассуждением.
+            allow_self = not any(PROFILES.get(name, {}).get("thinking_effort") for name in (model, tri_m))
+            background = busy or not allow_self
             task = asyncio.create_task(step_prelude(STEP_OF[s_], tri_m, u, prev_user(body, SESS.adapter(agent).get("continue_markers", [])),
-                                                    info.get("project"), background=busy))
-            pre = None if busy else task
+                                                    info.get("project"), background=background, allow_self=allow_self))
+            pre = None if background else task
         rec["step_id"] = STEP_OF.get(s_)
         if s_ in DELIVER and rec["step_id"]:
             CONS.set(DELIVER[s_]["cid"], delivered_step=rec["step_id"])
@@ -2588,14 +2608,20 @@ async def proxy(full: str, request: Request):
     # ответа (заголовки ушли, keep-alive идут); целый ответ (не поток) — как раньше
     acq = asyncio.create_task(take(model))
     acq_wait = None
-    if (await asyncio.wait({acq}, timeout=0.3))[0] or not body.get("stream"):
+    if not body.get("stream") or (await asyncio.wait({acq}, timeout=0.3))[0]:
         try:
-            took(await acq)
+            acquired = await acq if body.get("stream") else await CP.while_connected(request.receive, lambda: acq)
+            if acquired is None:
+                rec.update(status=499, note="клиент закрыл запрос в очереди", sec=0); JOURNAL.write(rec)
+                return Response(status_code=499)
+            took(acquired)
         except asyncio.TimeoutError:
             return stop(queue_stop_text(), "таймаут очереди")
     else:
         acq_wait = acq
         body["model"] = model
+    if set_profile_reasoning(body, model) and body.get("stream") and not anthropic:
+        body["return_progress"] = True
     rec["think"] = int((body.get("chat_template_kwargs") or {}).get("enable_thinking") is True)
     if agent_turn and not rec.get("service"):
         save_transcript(rec.get("session"), body, {"agent": agent, "addr": f"{agent}:{sid}" if sid else None, "model": model,
@@ -2603,7 +2629,6 @@ async def proxy(full: str, request: Request):
                                                    # 07.10: какие инструменты модель реально видела (после формы агента) — hermes звал мост как shell-команду
                                                    "tools": [t.get("name") or (t.get("function") or {}).get("name") for t in body.get("tools") or []]})
         rec["_tr"] = time.time()          # 07.10: ответ модели допишется в этот транскрипт (save_reply в JOURNAL.write)
-    set_profile_reasoning(body)
     clamp_tokens(body)
     rec.update(model=model, rule=rule)
     # ---- B3: оценка-совет в фоне (только новый ход, только многослотовый загруженный профиль, второй слот)
@@ -2892,7 +2917,11 @@ async def proxy(full: str, request: Request):
                     return stop(y, "служебный запрос: уступил Windows")
                 rec.update(status=200, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
                 return JSONResponse(stop_reply(y, anthropic, model))
-            r = await CP.post(CLIENT, url, body, hdrs, recovery)
+            r = await CP.while_connected(request.receive, lambda: CP.post(CLIENT, url, body, hdrs, recovery))
+            if r is None:
+                rec.update(status=499, note="клиент закрыл запрос", sec=round(time.monotonic() - t0, 3))
+                JOURNAL.write(rec)
+                return Response(status_code=499)
             if r.status_code >= 400 and cut_by_guard():
                 if rec.get("service"):
                     return stop(Y_TXT, "служебный запрос прерван сторожем")
@@ -2998,10 +3027,16 @@ async def proxy(full: str, request: Request):
                         rec["note"] = buf.decode("utf-8", "replace")[:300]
                         yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode()
                     break
+        except asyncio.CancelledError:
+            status = 499
+            rec["note"] = "клиент закрыл поток"
+            raise
         finally:
-            if task:
-                task.cancel()
-            await release_held()
+            with anyio.CancelScope(shield=True):
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                await release_held()
             rec.update(status=status or 499, sec=round(time.monotonic() - t0, 3)); JOURNAL.write(rec)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

@@ -247,6 +247,7 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
             <select id="c-voice" title="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
             <button class="ghost" id="c-saystop" hidden title="Остановить озвучку (до конца этого ответа)">■ стоп</button>
             <button class="ghost" id="c-compact" title="Сжать контекст. Полная история сохранится.">Сжать</button>
+            <button id="c-stop" hidden>Остановить</button>
             <button id="c-send">Отправить</button>
           </div>
           <div class="est" id="c-est"></div>
@@ -408,6 +409,9 @@ const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { r
 function toast(t){ const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 4000); }
 const ago = ts => { const s = Date.now()/1000 - ts; return s < 90 ? `${Math.round(s)} с назад` : s < 5400 ? `${Math.round(s/60)} мин назад` : s < 129600 ? `${Math.round(s/3600)} ч назад` : new Date(ts*1000).toLocaleDateString("ru"); };
 const MODELS = ["omni-q4", "omni-q4x2", "gen", "inkling-mini"];
+const MODEL_CATALOG = new Map();
+const modelLabel = id => MODEL_CATALOG.get(id)?.name || id;
+const reasoningRequired = id => id === "inkling-mini" || MODEL_CATALOG.get(id)?.reasoning_required === true;
 const rungLabel = s => s ? `${s.model} · ${s.think ? "думает" : "быстро"}${s.agent ? " · " + s.agent : ""}` : "вершина: нужен человек";
 
 /* ---------- тема и панель ---------- */
@@ -427,6 +431,7 @@ function tab(name){
   document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
   document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== "v-" + name);
   store.set("tab", name); location.hash = name;
+  if(name === "chat" || !MODEL_CATALOG.size) refreshChatModels();
   ({chat: chatsList, agents: () => { launches(); consults(); }, media: () => { media(); gallery(); }, manage: () => { manage(); stepsAdmin(); }}[name] || (() => {}))();
 }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dataset.tab));
@@ -505,14 +510,53 @@ const typePills = t => (t || "").split(",").filter(Boolean).map(x => `<span clas
 
 /* ---------- ЧАТ ---------- */
 let C = null;
+const chatRuns = new Map();
+function updateChatActions(){
+  const run = chatRuns.get(C.id);
+  $("c-stop").hidden = !run;
+  $("c-stop").disabled = !!run?.run.signal.aborted;
+  $("c-send").disabled = !!run;
+  $("c-compact").disabled = !!run;
+}
+function beginChatRun(cv){
+  const run = new AbortController();
+  chatRuns.set(cv.id, {run, cv});
+  updateChatActions();
+  return run;
+}
 const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
-const MCTX = {};                                // окно модели (токены) — для автосжатия
-j("/api/chat/models").then(L => { if(!L) return; const saved = store.get("c-mdl"); const keep = ({"omni-q6":"omni-q4","omni-q6x2":"omni-q4x2"})[saved] || saved || "auto"; L.forEach(m => MCTX[m.id] = m.ctx);
-  $("c-mdl").innerHTML = L.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(""); $("c-mdl").value = keep; if(!$("c-mdl").value) $("c-mdl").value = "auto"; chatWebMode(); });
+let chatModelsRequest = 0;
+async function refreshChatModels(){
+  const request = ++chatModelsRequest;
+  const models = await j("/api/chat/models");
+  if(request !== chatModelsRequest || !Array.isArray(models)) return;
+  const first = !MODEL_CATALOG.size;
+  const optionsChanged = models.length !== MODEL_CATALOG.size || models.some(m => MODEL_CATALOG.get(m.id)?.name !== m.name);
+  if(optionsChanged){
+    const picker = $("c-mdl"), saved = first ? store.get("c-mdl") : picker.value;
+    const keep = ({"omni-q6":"omni-q4","omni-q6x2":"omni-q4x2"})[saved] || saved || "auto";
+    picker.innerHTML = models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    picker.value = models.some(m => m.id === keep) ? keep : "auto";
+  }
+  MODEL_CATALOG.clear();
+  models.forEach(model => MODEL_CATALOG.set(model.id, model));
+  chatModelMode();
+  if(first) fillAgentModelOptions();
+}
 ["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
 ["c-think", "c-files", "c-web"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });
-function chatWebMode(){ const offline = ["free-qwen", "free-gemma"].includes($("c-mdl").value); $("c-web").disabled = offline; $("c-web").parentElement?.setAttribute("title", offline ? "Для этой модели интернет недоступен" : "Поиск и чтение страниц"); if(offline) $("c-web").checked = false; }
-$("c-mdl").addEventListener("change", chatWebMode);
+function chatModelMode(){
+  const model = $("c-mdl").value;
+  const offline = ["free-qwen", "free-gemma"].includes(model);
+  $("c-web").disabled = offline;
+  $("c-web").parentElement.title = offline ? "Для этой модели интернет недоступен" : "Поиск и чтение страниц";
+  if(offline) $("c-web").checked = false;
+  const think = $("c-think"), required = reasoningRequired(model);
+  if(required || think.disabled) think.checked = required || store.get("c-think") === "1";
+  think.disabled = required;
+  think.parentElement.title = required ? "Для Inkling рассуждение всегда включено" : "Модель рассуждает перед ответом (дольше)";
+}
+$("c-mdl").addEventListener("change", chatModelMode);
 async function chatsList(){
   const L = await j("/api/chats") || [];
   $("c-list").innerHTML = L.length ? L.map(c => `<li data-c="${c.id}" class="${C && C.id === c.id ? "on" : ""}"><span class="ct">${esc(c.title)}</span><small>${ago(c.updated)} · ${c.n} сообщ.${c.compacted ? " · сжат" : ""}</small>
@@ -536,6 +580,7 @@ $("c-list").onclick = async e => {
   if(ren){ renameChat(ren.closest("li")); return; }
   const del = e.target.closest("[data-cdel]");
   if(del){                                     // удаление насовсем — вторым нажатием
+    if(chatRuns.has(del.dataset.cdel)){ toast("Сначала останови запрос в этом разговоре"); return; }
     if(!del.dataset.sure){ del.dataset.sure = 1; del.textContent = "удалить?"; setTimeout(() => { if(del.isConnected){ delete del.dataset.sure; del.textContent = "×"; } }, 4000); return; }
     const fr = await j(`/api/chats/${del.dataset.cdel}`, {method: "DELETE"});
     if(C && C.id === del.dataset.cdel){ C = newConv(); renderConv(); }
@@ -543,9 +588,10 @@ $("c-list").onclick = async e => {
     chatsList(); return;
   }
   const li = e.target.closest("[data-c]"); if(!li) return;
-  const c = await j(`/api/chats/${li.dataset.c}`); if(!c) return;
+  const active = chatRuns.get(li.dataset.c)?.cv;
+  const c = active || await j(`/api/chats/${li.dataset.c}`); if(!c) return;
   SAY.reset();
-  C = {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, busy: false, titled: true};
+  C = active || {id: c.id, msgs: c.messages.map(m => Object.assign({done: true}, m)), estimated: true, titled: true};
   renderConv(true); chatsList();
 };
 $("c-new").onclick = () => { SAY.reset(); C = newConv(); $("c-est").textContent = ""; renderConv(); chatsList(); };
@@ -560,6 +606,7 @@ function sourceLinks(tools){
   return [...unique.values()].slice(0, 12).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a>`).join(" · ");
 }
 function renderConv(force){
+  updateChatActions();
   const el = $("c-msgs");
   const atBottom = force || el.scrollHeight - el.scrollTop - el.clientHeight < 90;   // читаешь выше — не дёргаем вниз
   if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор</div>'; return; }
@@ -588,39 +635,49 @@ $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTime
 ["c-mdl", "c-files"].forEach(id => $(id).addEventListener("change", () => estimate(false)));
 $("c-text").addEventListener("keydown", e => { if(e.key === "Enter" && e.ctrlKey) send(); });
 $("c-send").onclick = send;
+$("c-stop").onclick = () => { chatRuns.get(C.id)?.run.abort(); SAY.reset(); updateChatActions(); };
 const saveConv = (cv = C) => post(`/api/chats/${cv.id}`, {messages: cv.msgs.map(({role, content, reasoning, meta, tools, model, covers, ts}) => ({role, content, reasoning, meta, tools, model, covers, ts}))});
 function payload(exclude, cv = C){
   const k = cv.msgs.map(m => m.role).lastIndexOf("summary"), out = [];
   if(k >= 0) out.push({role: "assistant", content: "Сводка предыдущего состояния (выполненное не повторять):\n" + cv.msgs[k].content});
-  cv.msgs.slice(k + 1).forEach(m => { if(m !== exclude && (m.role === "user" || m.role === "assistant")) out.push({role: m.role, content: m.content}); });
+  cv.msgs.slice(k + 1).forEach(m => { if(m !== exclude && (m.role === "user" || (m.role === "assistant" && m.content))) out.push({role: m.role, content: m.content}); });
   return {messages: out, compacted: k >= 0};
 }
-async function compactNow(auto){
-  const n = C.msgs.filter(m => m.role === "user" || m.role === "assistant").length;
+async function compactNow(auto, cv, model, signal){
+  const n = cv.msgs.filter(m => m.role === "user" || m.role === "assistant").length;
   if(n < 4){ if(!auto) toast("Сжимать нечего — разговор короткий"); return false; }
-  $("c-est").textContent = auto ? "история подходит к окну модели — сжимаю…" : "сжимаю историю…"; $("c-compact").disabled = true;
-  const cv = C;
-  const r = await post(`/api/chats/${cv.id}/compact`, {model: $("c-mdl").value, keep: 6});
-  $("c-compact").disabled = false;
+  $("c-est").textContent = "Сжимаю историю…";
+  const r = await j(`/api/chats/${cv.id}/compact`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({model, keep: 6}), signal});
+  if(signal.aborted){ if(C === cv) $("c-est").textContent = "Сжатие остановлено"; return false; }
   if(r && r.ok && r.messages && !r.skipped){ cv.msgs = r.messages.map(m => Object.assign({done: true}, m)); if(C === cv) renderConv(true); chatsList();
-    $("c-est").textContent = `история сжата (${r.covers} сообщ.) · ${r.model}`; return true; }
-  $("c-est").textContent = ""; toast(r ? (r.error || r.skipped || "не вышло") : "пульт недоступен"); return false;
+    if(C === cv) $("c-est").textContent = `история сжата (${r.covers} сообщ.) · ${r.model}`; return true; }
+  if(C === cv){ $("c-est").textContent = ""; toast(r ? (r.error || r.skipped || "не вышло") : "пульт недоступен"); } return false;
 }
-$("c-compact").onclick = async () => { if(C.busy) return; const cv = C; cv.busy = true; try{ await compactNow(false); } finally{ cv.busy = false; } };
+$("c-compact").onclick = async () => {
+  const cv = C; if(chatRuns.has(cv.id)) return;
+  const run = beginChatRun(cv);
+  try { await compactNow(false, cv, $("c-mdl").value, run.signal); }
+  finally { chatRuns.delete(cv.id); updateChatActions(); }
+};
 async function send(){
-  const text = $("c-text").value.trim(); if(!text || C.busy) return;
+  const text = $("c-text").value.trim(); if(!text || chatRuns.has(C.id)) return;
   const model = $("c-mdl").value, myC = C;
-  const options = {model, think: $("c-think").checked, files: $("c-files").checked, web: $("c-web").checked && !$("c-web").disabled};
-  C.busy = true; $("c-send").disabled = true; $("c-text").value = ""; SAY.reset();
+  const think = $("c-think");
+  const options = {model, think: think.disabled ? store.get("c-think") === "1" : think.checked,
+    files: $("c-files").checked, web: $("c-web").checked && !$("c-web").disabled};
+  const run = beginChatRun(myC);
+  $("c-text").value = ""; SAY.reset();
   const chars = payload().messages.reduce((s, m) => s + (m.content || "").length, 0) + text.length;
-  if(chars / 3.3 > 0.6 * (MCTX[model] || 65536)) await compactNow(true);
+  if(chars / 3.3 > 0.6 * (MODEL_CATALOG.get(model)?.ctx || 65536)) await compactNow(true, myC, model, run.signal);
   myC.msgs.push({role: "user", content: text, done: true});
   await saveConv(myC);
   const a = {role: "assistant", content: "", reasoning: "", meta: "жду модель…", done: false, tools: [], model}; myC.msgs.push(a); if(C === myC) renderConv(true);
-  const t0 = Date.now(); let mname = "";
+  const t0 = Date.now(); let mname = "", phase = "жду модель…";
   try{
+    run.signal.throwIfAborted();
     const r = await fetch(`/api/chat/${myC.id}`, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(Object.assign(options, payload(a, myC)))});
+      body: JSON.stringify(Object.assign(options, payload(a, myC))), signal: run.signal});
     if(!r.ok){ const e = await r.json(); throw new Error(typeof e.error === "string" ? e.error : JSON.stringify(e)); }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
     for(;;){                                   // поток — по мере генерации (буфер Диспетчера для чата снят)
@@ -632,23 +689,33 @@ async function send(){
         try{
           const o = JSON.parse(line.slice(5));
           if(o.error){ a.content += `\n[ошибка: ${o.error.message}]`; continue; }
-          if(o.fujion_tool){ a.tools.push(o.fujion_tool); continue; }
+          if(o.fujion_tool){ a.tools.push(o.fujion_tool); phase = "инструмент ответил"; continue; }
           if(o.fujion_compacted){ myC.msgs = o.fujion_compacted.messages.map(m => Object.assign({done: true}, m)); myC.msgs.push(a); continue; }
           mname = (o.model || "").split("/").pop().replace(/\.gguf$/, "") || mname;
           const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
-          a.content += d.content || ""; a.reasoning += d.reasoning_content || "";
+          const progress = o.prompt_progress, reasoning = d.reasoning_content || d.reasoning || "";
+          if(progress?.total > 0){
+            const need = progress.total - progress.cache;
+            const done = Math.max(0, progress.processed - progress.cache);
+            phase = need > done ? `читает контекст · ${Math.floor(100 * done / need)} %` : "ждёт первый токен";
+          }
+          if(d.content) phase = "пишет ответ";
+          else if(reasoning) phase = "думает";
+          a.content += d.content || ""; a.reasoning += reasoning;
         }catch(_){}
       }
-      a.meta = `${mname || "…"} · ${((Date.now() - t0)/1000).toFixed(0)} с`;
+      a.meta = `${mname ? mname + " · " : ""}${phase} · ${((Date.now() - t0)/1000).toFixed(0)} с`;
       if($("c-tts").value === "live" && C === myC) SAY.feed(a.content, false, a);
       if(C === myC) renderConv();
     }
-  }catch(e){ a.content += `\n[ошибка связи: ${e}]`; }
-  a.done = true; myC.busy = false; $("c-send").disabled = false;
-  if(C === myC && !a.mute){ if($("c-tts").value === "live") SAY.feed(a.content, true, a); else if($("c-tts").value === "after") SAY.say(a.content, a); }
+  }catch(e){ if(!run.signal.aborted) a.content += `\n[ошибка связи: ${e}]`; }
+  const stopped = run.signal.aborted;
+  a.meta = `${mname ? mname + " · " : ""}${stopped ? "остановлено · " : ""}${((Date.now() - t0)/1000).toFixed(0)} с`;
+  a.done = true;
+  if(C === myC && !a.mute && !stopped){ if($("c-tts").value === "live") SAY.feed(a.content, true, a); else if($("c-tts").value === "after") SAY.say(a.content, a); }
   if(C === myC) renderConv();
-  await saveConv(myC); chatsList();
-  if(!myC.titled && myC.msgs.filter(m => m.role === "user").length === 1){ myC.titled = true; const cid = myC.id;
+  await saveConv(myC); chatRuns.delete(myC.id); updateChatActions(); chatsList();
+  if(!stopped && !myC.titled && myC.msgs.filter(m => m.role === "user").length === 1){ myC.titled = true; const cid = myC.id;
     post(`/api/chats/${cid}/autotitle`, {model}).then(r => { if(r && r.ok && !r.skipped) chatsList(); }); }
 }
 const chatBox = document.querySelector("#v-chat .chat");
@@ -728,7 +795,20 @@ $("c-mic").onclick = async () => {
 };
 
 /* ---------- АГЕНТЫ ---------- */
-$("a-pin").innerHTML += MODELS.map(m => `<option value="${m}">${m} · быстро</option><option value="${m}|1">${m} · думает</option>`).join("");
+function fillAgentModelOptions(){
+  const launch = $("a-pin"), global = $("g-pm");
+  const launchChoice = launch.value, globalChoice = global.value;
+  launch.innerHTML = '<option value="">по умолчанию</option>' + MODELS.flatMap(m => {
+    const name = esc(modelLabel(m));
+    const thinking = `<option value="${m}|1">${name} · думает</option>`;
+    return reasoningRequired(m) ? [thinking] : [`<option value="${m}">${name} · быстро</option>`, thinking];
+  }).join("");
+  global.innerHTML = '<option value="">модель по умолчанию</option>' + MODELS.map(m =>
+    `<option value="${m}">${esc(modelLabel(m))}</option>`).join("");
+  launch.value = launchChoice;
+  global.value = globalChoice;
+}
+fillAgentModelOptions();
 const pinOf = v => v ? {model: v.split("|")[0], think: v.endsWith("|1")} : null;
 let SKILLS = [], CHOICES_READY = null, BASE_DEFAULTS = {model: "omni-q4", think: false, agent: "core", skills: []}, AGENT_DEFAULTS = {...BASE_DEFAULTS}, LAUNCH_SKILLS_DIRTY = false;
 function skillPicker(selected = []){
@@ -742,7 +822,8 @@ async function loadChoices(){
     const [catalog, settings, state] = await Promise.all([j("/api/d/skills"), j("/api/d/settings"), j("/api/d/state")]);
     if(!catalog || !Array.isArray(catalog.skills) || !settings || settings.error || !state || state.error){ CHOICES_READY = null; return false; }
     SKILLS = catalog.skills; BASE_DEFAULTS = {...BASE_DEFAULTS, ...settings.defaults};
-    AGENT_DEFAULTS = {...BASE_DEFAULTS, ...((state.pins || {}).global || {})};
+    const global = state.pins?.global;
+    AGENT_DEFAULTS = {...BASE_DEFAULTS, ...global, model: global?.model || BASE_DEFAULTS.model};
     $("a-skills").innerHTML = skillPicker(AGENT_DEFAULTS.skills);
     $("g-skills").innerHTML = skillPicker();
     return true;
@@ -757,6 +838,7 @@ document.addEventListener("change", e => {
 });
 function launchPin(){        // модель и/или форма на фиксации; «только первый шаг» — разовая
   const p = pinOf($("a-pin").value) || {...AGENT_DEFAULTS};
+  if(reasoningRequired(p.model)) p.think = true;
   p.agent = $("a-pf").value || AGENT_DEFAULTS.agent;
   p.skills = selectedSkills($("a-skills"));
   if($("a-once").checked) p.once = true;
@@ -818,42 +900,61 @@ document.addEventListener("click", async e => {
 document.addEventListener("toggle", e => {          // «Ещё» не должно схлопываться при обновлении списка
   const d = e.target; if(d.matches && d.matches("details.more[data-rid]")){ d.open ? UI.open.add(d.dataset.rid) : UI.open.delete(d.dataset.rid); }
 }, true);
+function agentLiveHtml(w){
+  if(!w) return "";
+  const kk = t => t >= 1000 ? (t / 1000).toFixed(1) + "K" : String(t);
+  const age = w.age_s || 0, clock = `${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}`;
+  const prompt = w.prompt_total && ["читает контекст", "ждёт первый токен"].includes(w.phase)
+    ? ` — контекст ${kk(w.prompt_total)}${w.prompt_cached ? `: ${kk(w.prompt_cached)} из кэша, ` : ": "}дочитано ${kk(w.prompt_done)} из ${kk(w.prompt_need ?? w.prompt_total)}${w.prompt_need ? ` (${Math.round(100 * w.prompt_done / w.prompt_need)} %)` : ""}` : "";
+  const decoded = ["пишет ответ", "думает", "генерирует"].includes(w.phase) && w.decoded > 0 ? ` · ${w.decoded} ток.` : "";
+  return `● сейчас${w.sub ? " (подагент)" : ""}: ${esc(w.model || "модель выбирается")} — ${esc(w.phase)}${prompt}${decoded} · ${clock}`;
+}
+function updateAgentProgress(list, launches){
+  const current = new Map(launches.map(x => [x.rid, x.live?.now]));
+  for(const el of list.querySelectorAll("[data-agent-live]")){
+    const now = current.get(el.dataset.agentLive);
+    el.innerHTML = agentLiveHtml(now);
+    el.hidden = !now;
+  }
+}
 async function launches(){
   await loadChoices();
-  const ae = document.activeElement;
-  if(UI.drag || (ae && $("a-list").contains(ae) && ["SELECT", "INPUT"].includes(ae.tagName))) return;
-  if(Date.now() - (UI.pinDirty || 0) < 60000) return;      // выбрал фиксацию, но ещё не нажал — не сбрасывать выбор
   const L = await j("/api/agent/launches");
-  if(!L){ $("a-list").innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
-  if(!L.length){ $("a-list").innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
-  $("a-list").innerHTML = L.map(x => {
+  const list = $("a-list"), ae = document.activeElement;
+  if(UI.drag || (ae && list.contains(ae) && ["SELECT", "INPUT"].includes(ae.tagName)) || Date.now() - (UI.agentPinDirty || 0) < 60000){
+    if(Array.isArray(L)) updateAgentProgress(list, L);
+    return;
+  }
+  if(!L){ list.innerHTML = '<div class="empty">Пульт недоступен.</div>'; return; }
+  if(!L.length){ list.innerHTML = '<div class="empty">Запусков ещё не было.</div>'; return; }
+  list.innerHTML = L.map(x => {
     const v = x.live, pin = (v && v.pin) || x.pin_addr || (x.pin && !x.pin.once ? x.pin : null), st = v && v.step;
     const stepHtml = st ? `<div class="stepinfo"><span class="label">шаг ${st.n || ""}</span><span class="q">${esc((st.user_preview || "").slice(0, 160))}</span>
         ${typePills(st.types)}${st.complexity ? `<span class="pill" title="оценка модели">сложность ${st.complexity}/10</span>` : st.triage_err != null ? `<span class="pill" title="${esc(st.triage_err || "ошибка оценки")}">оценки нет</span>` : '<span class="pill">оценивает…</span>'}
         <span class="faint mono">${st.dur_s != null ? Math.round(st.dur_s / 60 * 10) / 10 + " мин · " : ""}${st.requests || 0} запросов</span></div>
       <div class="row" style="gap:18px;align-items:flex-end">${scoreBox(st.id, st.user_score)}${cxBox(st.id, st.user_complexity)}<button class="ghost" data-steps="${x.rid}">Все шаги</button></div>` : "";
-    const pinTxt = p => `${p.model || AGENT_DEFAULTS.model} · ${p.think ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""} · скиллов ${(p.skills || []).length}${p.once ? " · только один шаг" : ""}`;
+    const pinnedModel = pin?.model || AGENT_DEFAULTS.model;
+    const forcedThink = reasoningRequired(pinnedModel);
+    const preferredThink = !forcedThink && (pin?.think ?? AGENT_DEFAULTS.think);
+    const pinTxt = p => `${p.model || AGENT_DEFAULTS.model} · ${p.think || reasoningRequired(p.model || AGENT_DEFAULTS.model) ? "думает" : "быстро"}${p.agent ? " · " + p.agent : ""} · скиллов ${(p.skills || []).length}${p.once ? " · только один шаг" : ""}`;
     const state = `<span class="pill p-ok">${pin ? esc(pinTxt(pin)) : "по умолчанию: " + esc(pinTxt(AGENT_DEFAULTS))}</span>`;
     const sel = (a, b) => (a ?? "") === (b ?? "") ? "selected" : "";
     const n = (x.chain || []).length;
-    const w = v && v.now, kk = t => t >= 1000 ? (t / 1000).toFixed(1) + "K" : String(t), mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    const nowHtml = w ? `<div class="prev" title="запрос агента к модели, идёт прямо сейчас">● сейчас${w.sub ? " (подагент)" : ""}: ${esc(w.model || "модель выбирается")} — ${esc(w.phase)}${
-        w.prompt_total && ["читает контекст", "ждёт первый токен"].includes(w.phase) ? ` — контекст ${kk(w.prompt_total)}${w.prompt_cached ? `: ${kk(w.prompt_cached)} из кэша, ` : ": "}дочитано ${kk(w.prompt_done)} из ${kk(w.prompt_need ?? w.prompt_total)}${w.prompt_need ? ` (${Math.round(100 * w.prompt_done / w.prompt_need)} %)` : ""}` : ""}${
-        ["пишет ответ", "думает"].includes(w.phase) ? ` · ${w.decoded || 0} ток.` : ""} · ${mmss(w.age_s || 0)}</div>` : "";
+    const w = v?.now;
     const loopLamp = (x.loop) ? `<span class="pill p-warn" title="агент ${esc(x.loop.how)}: «${esc(x.loop.what)}», ${x.loop.n} раз подряд — зациклился; ему уже подсказали остановиться">петля</span>` : "";
     const brP = x.agent === "prime" ? "" : x.bridge_hello ? '<span class="pill p-ok" title="агент получил инструменты моста к Windows">мост ✓</span>'
       : (Date.now() / 1000 - x.created > 90 && v && v.seen && Date.now() / 1000 - v.seen < 600) ? '<span class="pill p-warn" title="MCP-сервер моста не отдал агенту инструменты: Windows-команды агенту недоступны (проверь пакет mcp / конфиг агента)">мост не подключён</span>' : "";
     return `<div class="card ses" style="margin-bottom:8px"><div class="hd"><b>${esc(x.agent)} · ${esc(x.project)}</b>${state}${permPill(x.perms, "запущен в режиме ")}${brP}${loopLamp}
-        <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${w ? " · работает сейчас" : v && v.seen ? " · активен " + ago(v.seen) : ""}</span></div>
-      ${nowHtml}
+        <span class="faint mono" title="${esc((x.chain || []).join(" ← "))}">${esc(x.rid)} · начат ${ago(x.created_first || x.created)}${n > 1 ? ` · продолжений ${n - 1}, последнее ${ago(x.created)}` : ""}${v?.seen ? " · активен " + ago(v.seen) : ""}</span></div>
+      <div class="prev" data-agent-live="${esc(x.rid)}" ${w ? "" : "hidden"}>${agentLiveHtml(w)}</div>
       ${stepHtml}
       <div class="row"><button data-resume="${x.rid}">Продолжить</button><button data-tr="${x.rid}">Транскрипт</button>
         ${consultPill(x)}</div>
       <details class="more" data-rid="${esc(x.rid)}" ${UI.open.has(x.rid) ? "open" : ""}><summary>Параметры</summary>
       <div class="row"><button class="ghost" data-ask="${x.rid}">Консультанту</button>
         <button class="ghost" data-hide="${x.rid}">Скрыть</button></div>
-      <div class="row pins"><select data-pm><option value="">модель по умолчанию</option>${MODELS.map(m => `<option ${sel(pin && pin.model, m)}>${m}</option>`).join("")}</select>
-        <select data-pt><option value="">быстро</option><option value="1" ${pin && pin.think ? "selected" : ""}>думает</option></select>
+      <div class="row pins"><select data-pm><option value="">модель по умолчанию</option>${MODELS.map(m => `<option value="${m}" ${sel(pin && pin.model, m)}>${esc(modelLabel(m))}</option>`).join("")}</select>
+        <select data-pt data-preferred="${preferredThink ? "1" : ""}" ${forcedThink ? "disabled" : ""}><option value="">быстро</option><option value="1" ${forcedThink || preferredThink ? "selected" : ""}>думает</option></select>
         <select data-pa><option value="">полнота по умолчанию</option>${["core", "slim", "full"].map(f => `<option ${sel(pin && pin.agent, f)}>${f}</option>`).join("")}</select>
         <label class="row" style="font-size:.8rem;gap:.3rem"><input type="checkbox" data-po ${pin && pin.once ? "checked" : ""}> только следующий ход</label>
         <div style="width:100%">${skillPicker((pin || AGENT_DEFAULTS).skills)}</div>
@@ -1180,7 +1281,6 @@ $("g-pair").onchange = async () => {
   const r = await post("/api/d/settings", {pair_x2: $("g-pair").checked});
   toast(r && r.ok ? "Настройка двух слотов сохранена" : (r && r.error) || "не вышло"); modes();
 };
-$("g-pm").innerHTML = '<option value="">модель по умолчанию</option>' + MODELS.map(m => `<option>${m}</option>`).join("");
 
 async function stepsAdmin(){
   const L = await j("/api/d/steps?n=80") || [];
@@ -1235,11 +1335,13 @@ async function manage(){
       : `<button data-load="${esc(x.id)}" ${busy ? `disabled title="Ждём ${esc(busy.id)}"` : ""}>Загрузить</button>`}</div>`).join("");
   clearTimeout(manage.t); if(busy && store.get("tab") === "manage") manage.t = setTimeout(() => { manage(); status(); }, 3000);
   const gp = L && L.global_pin;
-  AGENT_DEFAULTS = {...BASE_DEFAULTS, ...(gp || {})};
+  AGENT_DEFAULTS = {...BASE_DEFAULTS, ...gp, model: gp?.model || BASE_DEFAULTS.model};
   if(!LAUNCH_SKILLS_DIRTY) $("a-skills").innerHTML = skillPicker(AGENT_DEFAULTS.skills);
-  $("g-pinstate").textContent = gp ? `сейчас: ${gp.model || AGENT_DEFAULTS.model} · ${gp.think ? "думает" : "быстро"}${gp.agent ? " · " + gp.agent : ""} · скиллов ${(gp.skills || []).length}` : `по умолчанию: ${AGENT_DEFAULTS.model} · ${AGENT_DEFAULTS.agent}`;
-  if(Date.now() - (UI.pinDirty || 0) >= 60000){             // списки = текущая фиксация (если не выбираешь сейчас)
-    $("g-pm").value = (gp && gp.model) || ""; $("g-pt").value = gp && gp.think ? "1" : ""; $("g-pa").value = (gp && gp.agent) || "";
+  $("g-pinstate").textContent = gp ? `сейчас: ${gp.model || AGENT_DEFAULTS.model} · ${gp.think || reasoningRequired(gp.model || AGENT_DEFAULTS.model) ? "думает" : "быстро"}${gp.agent ? " · " + gp.agent : ""} · скиллов ${(gp.skills || []).length}` : `по умолчанию: ${AGENT_DEFAULTS.model} · ${AGENT_DEFAULTS.agent}`;
+  if(Date.now() - (UI.globalPinDirty || 0) >= 60000){
+    $("g-pm").value = gp?.model || ""; $("g-pa").value = gp?.agent || "";
+    const preferred = !reasoningRequired(gp?.model || BASE_DEFAULTS.model) && (gp?.think ?? BASE_DEFAULTS.think) ? "1" : "";
+    syncThinkingControl($("g-pm"), $("g-pt"), preferred);
     if(!$("g-skills").contains(document.activeElement)) $("g-skills").innerHTML = skillPicker((gp || AGENT_DEFAULTS).skills); }
   if(st && !st.error) $("g-disp").innerHTML = `<div class="row"><span class="pill p-ok">политика ${esc(st.policy)}</span>
     <span class="muted" style="font-size:.84rem">загружена: ${esc(st.running || "—")} · сессий ${Object.keys(st.sessions || {}).length}
@@ -1263,8 +1365,24 @@ $("g-pin").onclick = async () => {
   toast(r && r.ok ? "Выбор сохранён — со следующего хода" : (r && r.error) || "не вышло"); manage();
 };
 $("g-unpin").onclick = async () => { await post("/api/d/pin", {clear: true}); toast("Фиксация снята"); manage(); };
-document.addEventListener("change", e => { if(e.target.closest && e.target.closest(".pins")) UI.pinDirty = Date.now(); });
-document.addEventListener("click", e => { if(e.target.closest && e.target.closest("[data-pin],[data-unpin],#g-pin,#g-unpin")) UI.pinDirty = 0; }, true);
+function syncThinkingControl(model, think, preferred = think.disabled ? think.dataset.preferred : think.value){
+  const required = reasoningRequired(model.value || AGENT_DEFAULTS.model);
+  think.dataset.preferred = preferred || "";
+  think.value = required ? "1" : think.dataset.preferred;
+  think.disabled = required;
+}
+document.addEventListener("change", e => {
+  const row = e.target.closest?.(".pins");
+  if(!row) return;
+  if(row.closest("#a-list")) UI.agentPinDirty = Date.now();
+  else UI.globalPinDirty = Date.now();
+  if(e.target === $("g-pm")) syncThinkingControl(e.target, $("g-pt"));
+  else if(e.target.matches("[data-pm]")) syncThinkingControl(e.target, row.querySelector("[data-pt]"));
+});
+document.addEventListener("click", e => {
+  if(e.target.closest?.("[data-pin],[data-unpin]")) UI.agentPinDirty = 0;
+  if(e.target.closest?.("#g-pin,#g-unpin")) UI.globalPinDirty = 0;
+}, true);
 $("g-sok-clear").onclick = async () => { const r = await post("/api/bridge/clear"); toast(r && r.ok ? `Отозвано разрешений: ${r.cleared} — каждая команда снова спросит` : (r && r.error) || "не вышло"); manage(); };
 
 /* ---------- старт ---------- */
@@ -1274,7 +1392,11 @@ status(); bridge();
 setInterval(status, 4000); setInterval(bridge, 2000);
 setInterval(() => { const t = store.get("tab"); if(t === "agents"){ launches(); consults(); } if(t === "manage") manage(); }, 5000);
 let evT; try{ const es = new EventSource("/api/events");
-  es.onmessage = () => { clearTimeout(evT); evT = setTimeout(() => { if(store.get("tab") === "agents") launches(); }, 800); }; }catch(_){}
+  es.onopen = () => { if(store.get("tab") === "chat") refreshChatModels(); };
+  es.onmessage = e => {
+    if(["pin", "settings"].includes(JSON.parse(e.data).kind)) refreshChatModels();
+    clearTimeout(evT); evT = setTimeout(() => { if(store.get("tab") === "agents") launches(); }, 800);
+  }; }catch(_){}
 </script>
 </body>
 </html>

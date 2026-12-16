@@ -6,12 +6,12 @@
 param([switch]$DryRun, [switch]$Rollback, [switch]$Startup)
 $ErrorActionPreference = 'Stop'
 $root   = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs'
-$srcWrap = 'F:\Documents\Agents_Utilities\Claude Code\_outside\tools\gpu960.ps1'
+$srcWrap = Join-Path $PSScriptRoot '..\tools\gpu960.ps1'
 $wrap   = 'C:\ProgramData\FUJION\gpu960.ps1'          # копия в ProgramData: туда без админа не записать — ярлыки на неё безопаснее
 $vbs    = 'C:\ProgramData\FUJION\run_hidden.vbs'
 $bkRoot = 'F:\Documents\Agents_Utilities\Claude Code\_startmenu_backup'
 $log    = if ($Startup) { 'C:\ProgramData\FUJION\gpu960_shortcuts.log' } else { 'F:\Documents\Agents_Utilities\Claude Code\_outside\logs\14_gpu960_shortcuts.log' }
-$names  = 'Google Chrome', 'Microsoft Edge', 'Zettlr', 'Dopamine 3'
+$names  = 'Google Chrome', 'Microsoft Edge', 'Zettlr', 'Dopamine 3', 'DigUp', 'PDFgear', 'ImageGlass', 'Happ'
 function Log($m) { Write-Host $m; Add-Content -Path $log -Value ("{0:yyyy-MM-dd HH:mm:ss}  {1}" -f (Get-Date), $m) -Encoding UTF8 }
 $sh = New-Object -ComObject WScript.Shell
 Log "=== шаг 14: ярлыки на GTX 960 (DryRun=$DryRun, Rollback=$Rollback)"

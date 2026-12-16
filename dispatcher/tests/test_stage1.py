@@ -147,7 +147,7 @@ class LiveProgress(unittest.TestCase):
     def test_thinking_and_writing(self):
         slot = {"is_processing": True, "n_prompt_tokens": 1000, "n_prompt_tokens_cache": 900, "n_prompt_tokens_processed": 100, "next_token": [{"n_decoded": 40}]}
         self.assertEqual(self.card(slot, "думает")["phase"], "думает")
-        self.assertEqual(self.card(slot)["phase"], "пишет ответ")
+        self.assertEqual(self.card(slot)["phase"], "генерирует")
 
     def test_phase_from_stream_chunks(self):
         k = self.app.gen_phase_kind

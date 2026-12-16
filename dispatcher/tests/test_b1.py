@@ -107,7 +107,7 @@ class B1(unittest.TestCase):
 
     def test_auto_refuse(self):
         # агенту — стандартная ошибка переполнения (сожмёт историю сам), не «СТОП» (01.10 вечер)
-        r = self.chat(model="auto", messages=[{"role": "user", "content": "я" * 600000}])
+        r = self.chat(model="auto", messages=[{"role": "user", "content": "я" * 900000}])
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["error"]["code"], "context_length_exceeded")
 

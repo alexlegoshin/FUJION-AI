@@ -26,6 +26,10 @@ class Assessment(unittest.IsolatedAsyncioTestCase):
                     raise httpx.ReadTimeout("test timeout", request=request)
                 if self.failure == "invalid":
                     return httpx.Response(200, json={"choices": [{"message": {"content": "not JSON"}}]})
+            elif self.failure == "truncated":
+                return httpx.Response(200, json={"choices": [{"message": {"content": '{"types":["feature"],'}}]})
+            elif self.failure == "invalid_note":
+                return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(dict(VALID, note=7))}}]})
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(VALID)}}]})
 
         self.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -65,6 +69,21 @@ class Assessment(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(j)
         self.assertIsNone(err)
         self.assertEqual(len(self.calls), 2)
+
+    async def test_truncated_working_model_assessment_is_recorded_without_retry(self):
+        self.failure = "truncated"
+        j, source, _, err = await self.rate()
+        self.assertIsNone(j)
+        self.assertEqual(source, "omni-q4")
+        self.assertEqual(err, "некорректный JSON оценки")
+        self.assertEqual(self.calls, [(8080, "omni-q4")])
+
+    async def test_invalid_optional_note_does_not_discard_assessment(self):
+        self.failure = "invalid_note"
+        j, _, _, err = await self.rate()
+        self.assertEqual(j["complexity"], 4)
+        self.assertEqual(j["note"], "")
+        self.assertIsNone(err)
 
     async def test_disabled_fallback_is_an_explicit_skip(self):
         self.failure = "timeout"

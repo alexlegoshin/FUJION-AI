@@ -89,16 +89,21 @@ async def triage(client, up, model, user, prev_user=None, project=None, timeout=
     t0 = time.monotonic()
     try:
         r = await client.post(up + "/v1/chat/completions", json=body, timeout=timeout)
+        r.raise_for_status()
         j = json.loads(r.json()["choices"][0]["message"]["content"])
-        types = [x for x in (j.get("types") or []) if x in TYPES]
-        ok = types and isinstance(j.get("complexity"), int) and 1 <= j["complexity"] <= 10
-        if not ok:
-            return None, round((time.monotonic() - t0) * 1000), "мусор"
+        types = j.get("types") if isinstance(j, dict) else None
+        types = [x for x in types if isinstance(x, str) and x in TYPES] if isinstance(types, list) else []
+        if not types or type(j.get("complexity")) is not int or not 1 <= j["complexity"] <= 10:
+            return None, round((time.monotonic() - t0) * 1000), "некорректные поля оценки"
         j["types"] = list(dict.fromkeys(types))
+        if not isinstance(j.get("note"), str):
+            j["note"] = ""
         for a in AXES:
-            if not (isinstance(j.get(a), int) and 1 <= j[a] <= 10):
+            if not (type(j.get(a)) is int and 1 <= j[a] <= 10):
                 j[a] = None
         return j, round((time.monotonic() - t0) * 1000), None
+    except json.JSONDecodeError:
+        return None, round((time.monotonic() - t0) * 1000), "некорректный JSON оценки"
     except Exception as e:
         # 07.10: у таймаута httpx str(e) пустой — в шаг писалось triage_err="", и ЦУП вечно показывал «оценивает…»
         msg = f"таймаут {timeout} с" if "Timeout" in type(e).__name__ else (str(e) or type(e).__name__)

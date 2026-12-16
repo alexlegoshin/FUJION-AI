@@ -71,21 +71,48 @@ class Manual(unittest.TestCase):
         finally:
             set_defaults()
 
-    def test_inkling_manual_thinking_reaches_its_template(self):
-        for enabled, effort in ((False, "none"), (True, "medium")):
+    def test_inkling_always_uses_reasoning(self):
+        for enabled in (False, True):
             with self.subTest(enabled=enabled):
                 sid = f"inkling-effort-{enabled}"
                 url = U + "/admin/pin"
                 pin = {"session": f"opencode:{sid}", "model": "inkling-mini", "think": enabled}
                 self.assertEqual(httpx.post(url, json=pin).status_code, 200)
                 try:
+                    events_url = f"http://127.0.0.1:{T1.FP}/_events"
+                    before = len(httpx.get(events_url).json())
                     response = post(sid)
                     self.assertEqual(response.status_code, 200, response.text)
+                    events = httpx.get(events_url).json()[before:]
+                    self.assertIn("start", [event[0] for event in events])
+                    self.assertNotIn("triage", [event[0] for event in events])
                     body = last_body()
                     self.assertEqual(body["model"], "inkling-mini")
-                    self.assertEqual(body["chat_template_kwargs"]["reasoning_effort"], effort)
+                    self.assertTrue(body["chat_template_kwargs"]["enable_thinking"])
+                    self.assertEqual(body["chat_template_kwargs"]["reasoning_effort"], "medium")
                 finally:
                     httpx.post(url, json={"session": pin["session"], "clear": True})
+
+    def test_auto_chat_uses_the_checkbox_and_reports_the_global_model(self):
+        url = f"{U}/a/cup/test-default-chat/v1/chat/completions"
+        body = {"model": "auto", "messages": [{"role": "user", "content": "проверка чата"}],
+                "chat_template_kwargs": {"enable_thinking": True}}
+        r = httpx.post(url, json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(last_body()["chat_template_kwargs"]["enable_thinking"])
+        try:
+            self.assertEqual(httpx.post(U + "/admin/pin", json={"session": "global", "model": "inkling-mini"}).status_code, 200)
+            settings = httpx.get(U + "/admin/settings").json()
+            self.assertEqual(settings["defaults"]["model"], "omni-q4")
+            self.assertEqual(settings["chat_model"], "inkling-mini")
+            body["chat_template_kwargs"]["enable_thinking"] = False
+            r = httpx.post(url, json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            forwarded = last_body()
+            self.assertEqual(forwarded["model"], "inkling-mini")
+            self.assertTrue(forwarded["chat_template_kwargs"]["enable_thinking"])
+        finally:
+            httpx.post(U + "/admin/pin", json={"session": "global", "clear": True})
 
     def test_retired_models_are_absent_and_old_ids_resume_on_q4(self):
         models = httpx.get(U + "/v1/models").json()["data"]
@@ -101,6 +128,17 @@ class Manual(unittest.TestCase):
                 self.assertEqual(result.json()["pin"]["model"], new)
             finally:
                 httpx.post(U + "/admin/pin", json={"session": "opencode:retired", "clear": True})
+
+    def test_auto_uses_q4_beyond_the_old_input_limit(self):
+        body = {"model": "auto", "messages": [{"role": "user", "content": "inventory entry\n" * 36_000}]}
+        url = U + "/a/opencode/long-window/v1/chat/completions"
+        ready = httpx.post(url, json=body)
+        self.assertEqual(ready.status_code, 200, ready.text[:500])
+        self.assertEqual(last_body()["model"], "omni-q4")
+        body["messages"][0]["content"] = "inventory entry\n" * 54_000
+        overflow = httpx.post(url, json=body)
+        self.assertEqual(overflow.status_code, 400, overflow.text[:500])
+        self.assertEqual(overflow.json()["error"]["code"], "context_length_exceeded")
 
     def test_session_choice_beats_default(self):
         self.assertEqual(set_defaults(model="gen").status_code, 200)

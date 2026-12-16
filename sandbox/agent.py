@@ -18,7 +18,8 @@ HOME = "/home/phoenix"
 import paths  # noqa: E402  folder layout — config/paths.env (the only place where Windows folders are named)
 RW_ALWAYS = paths.RW_ROOTS      # the user's Documents (with Agents, the shared folder of all agents), Pictures, Videos
 HIDDEN = paths.HIDDEN           # Agents_Utilities — not for agents: an empty folder inside the sandbox
-MODELS = {"auto": 131072, "omni-q6": 131072, "omni-q6x2": 65536, "omni-q4": 163840, "omni-q4x2": 81920, "gen": 65536}   # auto — выбирает Диспетчер
+MODELS = {"auto": 262144, "omni-q4": 262144, "omni-q4x2": 131072, "gen": 131072, "inkling-mini": 65536}
+VISION_MODELS = {"auto", "gen", "inkling-mini"}
 STATE = {"opencode": [f"{HOME}/.local/share/opencode", f"{HOME}/.cache/opencode", f"{HOME}/.local/state/opencode", f"{HOME}/.config/opencode"],
          "hermes": [f"{HOME}/.hermes"], "kimi": [f"{HOME}/.kimi-code"], "prime": [f"{HOME}/.prime"], "claude": [f"{HOME}/.claude", f"{HOME}/.claude.json"]}
 CMD = {"opencode": ["opencode"], "hermes": [f"{HOME}/fujion/agents/hermes-agent/.venv/bin/hermes", "chat"], "kimi": [f"{HOME}/.kimi-code/bin/kimi"],
@@ -74,7 +75,7 @@ def snapshot_project(project):
 
 
 def estimate(agent, rid, project):
-    """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает базу (Q6/Q4/двойные) и грузит её
+    """оценка до загрузки: Диспетчер считает файлы проекта + промпт агента, выбирает профиль и грузит его
     (если на запуск поставлена фиксация модели — грузит её)"""
     try:
         req = urllib.request.Request(f"{DISP}/admin/estimate", json.dumps({"agent": agent, "rid": rid, "project": project, "preload": True}).encode(),
@@ -89,14 +90,14 @@ def configs(cfgdir, url, default="omni-q4"):
     json.dump({"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "model": f"fujion/{default}", "small_model": f"fujion/{default}",
                "compaction": {"auto": True, "tail_turns": 3, "preserve_recent_tokens": 12000},
                "provider": {"fujion": {"npm": "@ai-sdk/openai-compatible", "name": "FUJION", "options": {"baseURL": f"{url}/v1"},
-                                       "models": {m: {"name": m, "attachment": m in ("gen", "auto"), "modalities": {"input": ["text", "image"] if m in ("gen", "auto") else ["text"], "output": ["text"]},
+                                       "models": {m: {"name": m, "attachment": m in VISION_MODELS, "modalities": {"input": ["text", "image"] if m in VISION_MODELS else ["text"], "output": ["text"]},
                                                       "limit": {"context": c, "output": 8192}} for m, c in MODELS.items()}}}},
               open(f"{cfgdir}/opencode.json", "w"))
     # context_length: hermes сжимает историю по нему (порог % окна); у нашего /v1/models окна нет — без него угадывал (01.10 вечер)
     # background_review: после хода hermes сам гонял «обзор навыков» (до 16 запросов к модели от имени пользователя) —
     # на локальных моделях это минуты впустую и мусорные «шаги» в таблице (01.10 вечер) — выключен
     open(f"{cfgdir}/hermes.yaml", "w").write(f'model:\n  provider: "custom"\n  base_url: "{url}/v1"\n  default: "{default}"\n  api_key: "local"\n'
-                                             f'  context_length: {MODELS.get(default, 131072)}\n'
+                                             f'  context_length: {MODELS[default]}\n'
                                              'auxiliary:\n  background_review:\n    enabled: false\n'
                                              # 07.10: «tool search» hermes прятал MCP-инструменты (мост к Windows) за tool_search/tool_call:
                                              # формы core/slim Диспетчера их вырезали, а в full локальная модель не справлялась с двухшаговым
@@ -252,10 +253,8 @@ def bwrap(agent, project, cfgdir, url, inner, extra_over=(), extra_env=None):
             pass
         env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_AUTH_TOKEN="local", ANTHROPIC_MODEL=m, ANTHROPIC_SMALL_FAST_MODEL=m,
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=m, ANTHROPIC_DEFAULT_SONNET_MODEL=m, ANTHROPIC_DEFAULT_OPUS_MODEL=m,
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1", CLAUDE_CODE_MAX_CONTEXT_TOKENS="131072",
-                   # 01.10 вечер: автосжатие claude-code считает от окна модели; имя не Anthropic -> он думал 200K и не сжимал вовремя.
-                   # 131072 = окно Q6 (самая узкая модель лестницы, кроме генералиста — его ступени Диспетчер пропускает сам)
-                   CLAUDE_CODE_AUTO_COMPACT_WINDOW="131072",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1",
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(MODELS[m]), CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(MODELS[m]),
                    # 07.10 (живой прогон): запрос ждал слот модели (другой агент читал 70K) — ~90 с без событий потока, и claude-code
                    # решал, что сеть умерла: «Waiting for API response · will retry in 3m 46s». Локально первый байт может идти минуты
                    # (загрузка gen ~2.5 мин + очередь + чтение контекста) — таймауты потока 15 мин, запроса 30 мин

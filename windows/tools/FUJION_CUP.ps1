@@ -46,7 +46,13 @@ Set-Stage $(if ($ok) { 'пульт готов — открываю окно ЦУ
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 if (-not (Test-Path $chrome)) { $chrome = "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe" }
 New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
-Start-Process -FilePath $chrome -ArgumentList '--app=http://localhost:7000', "--user-data-dir=`"$ProfileDir`"", '--start-maximized', '--no-first-run', '--no-default-browser-check'
+$chromeArgs = @('--app=http://localhost:7000', "--user-data-dir=$ProfileDir", '--start-maximized', '--no-first-run', '--no-default-browser-check')
+$gpuLauncher = 'C:\ProgramData\FUJION\gpu960.ps1'
+if (Test-Path -LiteralPath $gpuLauncher -PathType Leaf) {
+    & $gpuLauncher $chrome @chromeArgs
+} else {
+    Start-Process -FilePath $chrome -ArgumentList (($chromeArgs | ForEach-Object { '"{0}"' -f $_ }) -join ' ')
+}
 # заставка уходит, когда окно ЦУП уже на экране (не раньше 10 с ожидания)
 for ($i = 0; $i -lt 40; $i++) {
   if (Get-Process -Name chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*ЦУП*' }) { break }

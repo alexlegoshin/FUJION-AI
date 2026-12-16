@@ -9,10 +9,10 @@ max_tokens_cap_think: 12288
 
 # Профили llama-swap (ТЗ §6). ctx — окно одного слота; agents — можно ли агентам (free-* — только через /offline)
 profiles:
-  omni-q4:    {ctx: 163840, slots: 1, agents: true}
-  omni-q4x2:  {ctx: 81920,  slots: 2, agents: true}
-  gen:        {ctx: 65536,  slots: 1, agents: true, vision: true}
-  inkling-mini: {ctx: 24576, slots: 1, agents: true, vision: true, thinking_effort: medium}
+  omni-q4:    {ctx: 262144, slots: 1, agents: true}
+  omni-q4x2:  {ctx: 131072, slots: 2, agents: true}
+  gen:        {ctx: 131072, slots: 1, agents: true, vision: true}
+  inkling-mini: {ctx: 65536, slots: 1, agents: true, vision: true, thinking_effort: medium}
   monster:    {ctx: 16384,  slots: 1, agents: true, night: true}
   free-qwen:  {ctx: 65536,  slots: 1, agents: false, uncensored: true}
   free-gemma: {ctx: 65536,  slots: 1, agents: false, uncensored: true}
@@ -37,10 +37,10 @@ guard:
   drop_cache_cmd: sudo -n /usr/local/sbin/fujion-dropcache
   drop_cache_settle_s: 8
   vram_total_mib: 12288
-  vram_mib:                   # VRAM профиля целиком (замер sanity 30.09, МиБ, с рабочим столом ~0.5 ГБ сверху)
-    omni-q4: 10450
-    omni-q4x2: 10420
-    gen: 10300
+  vram_mib:                   # VRAM модели без рабочего стола, МиБ, с запасом.
+    omni-q4: 11100
+    omni-q4x2: 11100
+    gen: 11100
     inkling-mini: 11200
     monster: 9550
     free-qwen: 9800
@@ -227,11 +227,9 @@ adapters:
 # Маршрут «auto» по правилам (ТЗ §5: модельной оценки пока нет; §6 поправки)
 route:
   default: omni-q4
-  long_context_tokens: 120000     # запрос длиннее -> omni-q4 (1×160K)
   # переход вбок, когда контекст перерос слот (не ступень лестницы): двойные -> одинарные -> Q4
   wider: {omni-q4x2: [omni-q4]}
   parallel_window_s: 300          # «работают параллельно»: другая сессия агента слала запросы за последние N с
-  refuse_tokens: 150000           # длиннее -> честный отказ «разбей задачу»
   keep_loaded: [omni-q4, omni-q4x2]   # инерция: уже загружена и влезает -> она (01.10 вечер: только Q4 — новый шаг всегда с Q4)
   start_order: [omni-q4]              # база по контексту (по порядку, первая вмещающая); параллельно — сначала двойные
   start_order_parallel: [omni-q4x2, omni-q4]

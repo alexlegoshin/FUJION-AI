@@ -13,19 +13,19 @@ macros:
   fast: --chat-template-kwargs '{"enable_thinking":false}' --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5
 models:
   omni-q4:
-    name: OmniCoder 9B Q4_K_M (монстр контекста, 160K)
-    cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q4_k_m.gguf -c 163840 -np 1 ${fast}
+    name: OmniCoder 9B Q4_K_M (256K)
+    cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q4_k_m.gguf -c 262144 -np 1 -ctk q8_0 -ctv q8_0 ${fast}
     ttl: 1800
   omni-q4x2:
-    name: OmniCoder 9B Q4_K_M (2 слота по 80K — два агента параллельно)
-    cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q4_k_m.gguf -c 163840 -np 2 ${fast}
+    name: OmniCoder 9B Q4_K_M (2 слота по 128K)
+    cmd: ${srv} -m /mnt/models/llm/omnicoder-9b-q4_k_m.gguf -c 262144 -np 2 -ctk q8_0 -ctv q8_0 ${fast}
     ttl: 1800
   gen:
-    name: Генералист Qwen3.6-35B-A3B UD-Q4_K_M (64K, эксперты 27 слоёв в RAM, зрение на CPU)
-    cmd: ${srv} -m /mnt/models/llm/qwen3.6-35b-a3b-ud-q4_k_m.gguf --mmproj /mnt/models/llm/qwen3.6-35b-a3b-mmproj-f16.gguf --no-mmproj-offload -c 65536 -np 1 --n-cpu-moe 27 -t 6 -b 2048 -ub 2048 ${fast}
+    name: Генералист Qwen3.6-35B-A3B UD-Q4_K_M (128K)
+    cmd: ${srv} -m /mnt/models/llm/qwen3.6-35b-a3b-ud-q4_k_m.gguf --mmproj /mnt/models/llm/qwen3.6-35b-a3b-mmproj-f16.gguf --no-mmproj-offload -c 131072 -np 1 -ctk q8_0 -ctv q8_0 --n-cpu-moe 27 -t 6 -b 2048 -ub 2048 ${fast}
     ttl: 1800
   inkling-mini:
-    name: Inkling 2 Mini UD-IQ4_XS
+    name: Inkling 2 Mini UD-IQ4_XS (64K)
     cmd: >-
       /usr/bin/env CUDA_VISIBLE_DEVICES=0 LD_LIBRARY_PATH=/usr/local/cuda-12.9/lib64:/usr/lib/wsl/lib
       CUDA_CACHE_PATH=/mnt/models/engines/llama-inkling-b12701-cuda12/cuda-cache
@@ -33,9 +33,9 @@ models:
       --host 127.0.0.1 --port ${PORT} --jinja --alias inkling-mini
       -m /mnt/models/llm/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf
       --mmproj /mnt/models/llm/inkling-2-mini/mmproj-F16.gguf --no-mmproj-offload
-      -c 24576 -np 1 -ngl 99 -fa on --fit off -t 6 -b 256 -ub 128
+      -c 65536 -np 1 -ctk q8_0 -ctv q8_0 -ngl 99 -fa on --fit off -t 6 -b 256 -ub 128
       -ot 'blk\.([0-5]|1[89]|2[0-3])\.ffn_.*_exps\.weight=CPU'
-      --chat-template-kwargs '{"reasoning_effort":"none"}' --reasoning-budget 4096
+      --chat-template-kwargs '{"reasoning_effort":"medium"}' --reasoning-budget 4096
       --temp 1 --top-p 1 --top-k 0 --min-p 0
     ttl: 1800
   # --- N2: ночной монстр. 76.5 ГБ на NVMe, в RAM+VRAM не влезает — эксперты читаются с диска: 0.1–0.2 ток/с (5–10 с на токен),

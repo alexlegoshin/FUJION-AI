@@ -73,8 +73,12 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         self.repeat_tool = False
         self.same_query = False
         self.tool_query_index = 0
+        self.default_model = "omni-q4"
+        self.effective_model = None
 
         def upstream(request):
+            if request.url.path == "/admin/settings":
+                return httpx.Response(200, json={"defaults": {"model": self.default_model}, "chat_model": self.effective_model})
             b = json.loads(request.content or '{}')
             self.calls.append((request.url.path, b))
             if self.upstream_fail:
@@ -104,6 +108,32 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
         await self.up.aclose()
         self.p.stop()
+
+    async def test_auto_chat_window_follows_the_configured_model(self):
+        for selected, size in (("omni-q4", 262144), ("omni-q4x2", 131072), ("gen", 131072), ("inkling-mini", 65536)):
+            self.default_model = selected
+            response = await self.client.get("/api/chat/models")
+            models = {entry["id"]: entry for entry in response.json()}
+            self.assertEqual(models["auto"]["ctx"], size)
+            self.assertEqual(models[selected]["ctx"], size)
+            self.assertIn("128K на слот", models["omni-q4x2"]["name"])
+            self.assertTrue(models["inkling-mini"]["reasoning_required"])
+            self.assertEqual(models["auto"]["reasoning_required"], selected == "inkling-mini")
+
+    async def test_global_inkling_pin_sets_auto_chat_window_and_reasoning(self):
+        self.effective_model = "inkling-mini"
+        response = await self.client.get("/api/chat/models")
+        auto = next(model for model in response.json() if model["id"] == "auto")
+        self.assertEqual(auto["ctx"], 65536)
+        self.assertTrue(auto["reasoning_required"])
+        self.assertIn("Inkling", auto["name"])
+        response = await self.client.post(f"/api/chat/{self.cid}", json={
+            "model": "auto", "think": False, "files": False, "messages": [{"role": "user", "content": "проверка"}],
+        })
+        self.assertEqual(response.status_code, 200)
+        route, payload = self.calls[-1]
+        self.assertEqual(route, f"/a/cup/{self.cid}/v1/chat/completions")
+        self.assertTrue(payload["chat_template_kwargs"]["enable_thinking"])
 
     async def test_compaction_preserves_and_keeps_three_turns(self):
         r = await self.client.post(f'/api/chats/{self.cid}/compact', json={'model': 'omni-q6'})
@@ -202,7 +232,7 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         msgs[0] = {'role': 'user', 'content': 'EARLY ' + 'x' * 30000}
         msgs.append({'role': 'user', 'content': 'Now read saved file.'})
         web.registry.save_chat(self.cid, msgs)
-        with patch.dict(web.CHAT_CTX, {'auto': 12000}):
+        with patch.dict(web.CHAT_CTX, {'omni-q4': 12000}):
             r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'auto', 'messages': [{'role': 'system', 'content': 'KEEP CUSTOM CONSTRAINT'}] + msgs, 'files': False})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn('fujion_compacted', r.text)

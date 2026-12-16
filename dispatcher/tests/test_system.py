@@ -647,7 +647,7 @@ class Live(unittest.TestCase):
         e = httpx.post(f"{T1.U}/admin/estimate", json={"agent": "opencode", "rid": "es1", "project": d, "message": "сделай"}).json()
         self.assertEqual(e["project"]["files"], 1)
         self.assertEqual(e["model"], "omni-q4")                                            # 01.10 вечер: старт всегда Q4 (Q6 — эскалация)
-        self.assertFalse(e["gen_reachable"])
+        self.assertTrue(e["gen_reachable"])
         n0 = n_events()
         httpx.post(f"{T1.U}/a/opencode/es1/v1/chat/completions", json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "x"}]}, timeout=30)
         self.assertEqual(events_since(n0)[0][1], "omni-q4")
@@ -655,7 +655,7 @@ class Live(unittest.TestCase):
         self.assertEqual(e["model"], "omni-q4x2")                                          # параллельно и влезает в слот 80K
 
     def test_overflow_is_standard_error_and_compaction_is_service(self):
-        big = "слово " * int(155000 * 3.3 / 6)
+        big = "слово " * int(260000 * 3.3 / 6)
         r = httpx.post(f"{T1.U}/a/opencode/ov1/v1/chat/completions", timeout=30,
                        json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": big}]})
         self.assertEqual(r.status_code, 400); self.assertEqual(r.json()["error"]["code"], "context_length_exceeded")   # opencode сожмёт
@@ -1146,7 +1146,8 @@ class NoEvictParallel(unittest.TestCase):
         self.assertEqual(app.no_evict_choice("omni-q4x2", "omni-q4", 20000, B), ("omni-q4x2", None))  # брат — решает sibling_choice
         self.assertEqual(app.no_evict_choice("omni-q6", "omni-q4", 20000, B)[0], "omni-q4")           # другая модель — не выгоняем
         app.LAST_MODEL[A] = "omni-q4x2"
-        self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 79000, B)[0], "omni-q6x2")     # не влезает — без подмены
+        over_slot = app.PROFILES["omni-q4x2"]["ctx"] - app.CFG["max_tokens_cap_think"] + 1
+        self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", over_slot, B)[0], "omni-q6x2")
         app.SEEN[A] = time.time() - 600
         app.LIVE[A] = {"model": "omni-q4x2", "since": time.time() - 300}
         self.assertEqual(app.no_evict_choice("omni-q6x2", "omni-q4x2", 20000, B)[0], "omni-q4x2")     # долгий запрос идёт — не выгоняем
