@@ -15,7 +15,7 @@ function context(extra = {}){
     'c-think': {checked: false, parentElement: {}}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400}, 'm-gallery': {children: [], innerHTML: ''}};
   const ctx = vm.createContext({$: id => elements[id], elements, C: {id: 'own', msgs: []}, GSIG: '',
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
-    ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, ...extra});
+    ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, URL, ...extra});
   return ctx;
 }
 test('offline model disables and clears the opt-in Internet switch', () => {
