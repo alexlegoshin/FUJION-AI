@@ -364,6 +364,9 @@ def main():
     if win:
         a2, o2, e2 = add_bridge(agent, cfgdir, rid)
         args, over, xenv = args + a2, list(over) + o2, dict(xenv, **e2)
+        if agent == "hermes" and "-t" in args:
+            # Hermes uses explicit toolsets as its MCP server allowlist as well.
+            args[args.index("-t") + 1] += ",bridge"
     elif agent == "prime":
         # 08.10: у prime мост записан в общий ~/.prime/agent/settings.json — без моста убираем, чтобы не висел с прошлого запуска
         sp = f"{HOME}/.prime/agent/settings.json"
