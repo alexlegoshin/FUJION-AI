@@ -227,6 +227,26 @@ class Chat(unittest.IsolatedAsyncioTestCase):
             r = await self.client.get('/api/offline/stats')
         self.assertEqual(r.json(), {'available': True, 'files': 2, 'folders': 1, 'truncated': False})
 
+    async def test_open_offline_launches_explorer_for_the_configured_folder(self):
+        folder = Path(tempfile.mkdtemp(dir=ROOT))
+        target = r"F:\Documents\Offline Files"
+        url = 'http://localhost:7000/api/offline/open'
+        with patch.object(web, 'OFFLINE_WIN', str(folder)), patch.object(web.paths, 'win', return_value=target), \
+                patch.object(web.subprocess, 'Popen') as launch:
+            rejected = await self.client.post(url, headers={'Origin': 'http://other.example'}, json={})
+            self.assertEqual(rejected.status_code, 403)
+            rejected = await self.client.post('http://other.example/api/offline/open',
+                                              headers={'Origin': 'http://other.example'}, json={})
+            self.assertEqual(rejected.status_code, 403)
+            launch.assert_not_called()
+            headers = {'Origin': 'http://localhost:7000'}
+            result = await self.client.post(url, headers=headers, json={'path': r'C:\Windows'})
+            self.assertEqual(result.json(), {'ok': True})
+            self.assertEqual(launch.call_args.args[0], ['/mnt/c/Windows/explorer.exe', target])
+            launch.side_effect = OSError('fixture')
+            result = await self.client.post(url, headers=headers, json={})
+            self.assertEqual(result.status_code, 503)
+
     async def test_server_compacts_without_browser_trigger(self):
         msgs = list(self.messages)
         msgs[0] = {'role': 'user', 'content': 'EARLY ' + 'x' * 30000}

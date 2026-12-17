@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const markdownit = require('./static/vendor/markdown-it-15.1.0.min.js');
 const html = fs.readFileSync(path.join(__dirname, 'static/index.html'), 'utf8');
 function between(start, end){
   const a = html.indexOf(start), b = html.indexOf(end, a);
@@ -15,7 +16,7 @@ function context(extra = {}){
     'c-think': {checked: false, parentElement: {}}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400}, 'm-gallery': {children: [], innerHTML: ''}};
   const ctx = vm.createContext({$: id => elements[id], elements, C: {id: 'own', msgs: []}, GSIG: '',
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
-    ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, URL, ...extra});
+    ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, URL, markdownit, ...extra});
   return ctx;
 }
 test('offline model disables and clears the opt-in Internet switch', () => {
@@ -74,7 +75,15 @@ test('stopping an answer aborts its request and saves the received text', async 
       signal = req.signal;
       let first = true;
       return {ok: true, body: {getReader: () => ({read: async () => {
-        if(first){ first = false; return {value: Buffer.from('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')}; }
+        if(first){
+          first = false;
+          const events = [
+            {choices: [{delta: {content: 'before', reasoning_content: 'thought'}}]},
+            {fujion_tool: {name: 'web_search', args: '{}', sources: [{url: 'https://example.com/'}]}},
+            {choices: [{delta: {content: ' after'}}]}
+          ];
+          return {value: Buffer.from(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''))};
+        }
         waiting();
         return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
       }})}};
@@ -89,7 +98,8 @@ test('stopping an answer aborts its request and saves the received text', async 
   await sending;
   assert.equal(signal.aborted, true);
   assert.equal(c.elements['c-stop'].hidden, true);
-  assert.equal(saved.at(-1)[1].content, 'partial');
+  assert.equal(saved.at(-1)[1].content, 'before after');
+  assert.deepEqual(saved.at(-1)[1].tools, [{name: 'web_search', args: '{}', sources: [{url: 'https://example.com/'}], at: 6, reasoningAt: 7}]);
   assert.match(saved.at(-1)[1].meta, /остановлено/);
   assert.equal(posts.some(url => url.endsWith('/autotitle')), false);
 });
@@ -114,7 +124,7 @@ test('payload uses the latest checkpoint and the originating conversation', () =
 });
 test('sources are clickable HTTP(S) links with escaped URL/title and reply text', () => {
   const c = context();
-  vm.runInContext(between('function sourceLinks(', 'function renderConv('), c);
+  vm.runInContext(between('function webUrl(', 'function renderConv('), c);
   vm.runInContext(between('function renderConv(', 'let estT, OFFN'), c);
   c.C.msgs = [{role:'assistant',model:'omni-q4',content:'<script>bad</script>',done:true,tools:[{name:'web_search',args:'test',sources:[{url:'javascript:alert(1)',title:'BAD'}, {url:'https://example.com/?q="x"',title:'<img src=x>'}]}]}];
   c.renderConv(true);
@@ -124,14 +134,42 @@ test('sources are clickable HTTP(S) links with escaped URL/title and reply text'
   assert.ok(output.includes('&lt;script&gt;bad&lt;/script&gt;'));
   assert.ok(!output.includes('href="javascript:'));
 });
-test('source footer deduplicates repeated searches and prioritizes read pages', () => {
+test('old chats without event positions keep their links before the answer', () => {
   const c = context();
-  vm.runInContext(between('function sourceLinks(', 'function renderConv('), c);
-  const output = c.sourceLinks([
+  vm.runInContext(between('function webUrl(', 'function renderConv('), c);
+  const output = c.chatParts({content: 'Old answer', tools: [
     ...Array.from({length:22}, () => ({name:'web_search',sources:[{url:'https://example.com/',title:'Repeated'}]})),
-    {name:'read_page',sources:[{url:'https://example.com/#verified',title:'Read page'}]}]);
+    {name:'read_page',sources:[{url:'https://example.com/#verified',title:'Read page'}]}]}).join('');
   assert.equal((output.match(/<a /g) || []).length, 1);
-  assert.ok(output.includes('Read page'));
+  assert.ok(output.indexOf('Read page') < output.indexOf('Old answer'));
+});
+test('search blocks retain their positions as further reasoning and answer text stream in', () => {
+  const c = context();
+  vm.runInContext(between('function webUrl(', 'function renderConv('), c);
+  const message = {content: 'Before.\n\nBetween.\n\n', reasoning: 'Thought A.Thought B.', tools: [
+    {name: 'web_search', at: 9, reasoningAt: 10, args: '{"query":"first"}', sources: [{url:'https://first.example/'}]},
+    {name: 'read_page', at: 19, reasoningAt: 20, args: '{"url":"https://second.example/a"}', sources: [{url:'https://second.example/a'}]}
+  ]};
+  const initial = [...c.chatParts(message)];
+  message.content += 'After **both**.';
+  message.reasoning += 'Final thought.';
+  const next = [...c.chatParts(message)];
+  assert.deepEqual(next.slice(0, initial.length), initial);
+  const html = next.join('');
+  const positions = ['Thought A.', 'Before.', 'first.example', 'Thought B.', 'Between.', 'second.example', 'Final thought.', 'After <strong>both</strong>'].map(s => html.indexOf(s));
+  assert.ok(positions.every((p, i) => p > (positions[i - 1] ?? -1)), html);
+});
+test('Markdown supports common chat blocks and renders HTML and unsafe destinations as text', () => {
+  const c = context();
+  vm.runInContext(between('function webUrl(', 'function renderConv('), c);
+  const html = c.chatTextHtml('# Heading\n\n- **bold** and *italic*\n\n```js\nx < 3\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n[good](https://example.com/) [bad](java&#x73;cript:alert(1))\n\n<img onerror=alert(1)> ![alternate](https://example.com/pixel)');
+  assert.match(html, /<h1>Heading<\/h1>/);
+  assert.match(html, /<li><strong>bold<\/strong> and <em>italic<\/em><\/li>/);
+  assert.match(html, /<pre><code class="language-js">x &lt; 3/);
+  assert.match(html, /<table>/);
+  assert.match(html, /href="https:\/\/example\.com\/" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /&lt;img onerror=alert\(1\)&gt; alternate/);
+  assert.doesNotMatch(html, /<img|href="javascript:|https:\/\/example\.com\/pixel/);
 });
 test('gallery renders selection, individual recycling and video playback', async () => {
   const c = context({mediaTrash: () => {}, j: async () => [

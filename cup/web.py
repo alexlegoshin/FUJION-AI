@@ -23,6 +23,12 @@ async def favicon():
     return FileResponse(os.path.join(HERE, "static", "favicon.png"))
 
 
+@app.get("/assets/markdown-it-15.1.0.min.js")
+async def markdown_asset():
+    return FileResponse(os.path.join(HERE, "static", "vendor", "markdown-it-15.1.0.min.js"),
+                        media_type="text/javascript", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 @app.get("/work")
 async def work():
     """01.10: пульт снова одностраничный — старый адрес ведёт на главную"""
@@ -1210,6 +1216,22 @@ async def offline_list():
                        if os.path.isfile(os.path.join(OFFLINE_WIN, f))), key=lambda x: x["name"].lower())
     except OSError:
         return []
+
+
+@app.post("/api/offline/open")
+async def offline_open(request: Request):
+    origin = f"{request.url.scheme}://{request.url.netloc}"
+    if request.url.hostname not in ("localhost", "127.0.0.1", "::1") or request.headers.get("origin") != origin:
+        return JSONResponse({"error": "Открой папку из локального ЦУПа"}, status_code=403)
+    folder = paths.win(OFFLINE_WIN)
+    if folder == OFFLINE_WIN or not os.path.isdir(OFFLINE_WIN):
+        return JSONResponse({"error": "Папка Offline недоступна"}, status_code=404)
+    try:
+        subprocess.Popen(["/mnt/c/Windows/explorer.exe", folder], cwd="/mnt/c/Windows",
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return JSONResponse({"error": "Проводник не открылся"}, status_code=503)
+    return {"ok": True}
 
 
 @app.get('/api/offline/stats')
