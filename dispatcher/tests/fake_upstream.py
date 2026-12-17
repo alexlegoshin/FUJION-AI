@@ -145,7 +145,9 @@ async def chat(request: Request):
         else:
             for w in ("раз", "два", "три"):
                 yield f'data: {json.dumps({"choices": [{"delta": {"content": w}}]}, ensure_ascii=False)}\n\n'.encode()
+        await asyncio.sleep(float(request.headers.get("x-fake-final-delay", 0)))
         yield f'data: {json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": TIMINGS})}\n\n'.encode()
+        await asyncio.sleep(float(request.headers.get("x-fake-tail-delay", 0)))
         yield b"data: [DONE]\n\n"
         ev("end", body.get("model"))
     return StreamingResponse(gen(), media_type="text/event-stream")

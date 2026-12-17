@@ -1793,18 +1793,19 @@ async def admin_pin(request: Request):
     # текущий ход потянул бы обратно свою модель, и они бы гоняли друг друга
     loading = False
     if m and (POL.get("manual") or (p["once"] and time.time() - LAST_AGENT[0] > 30)):
-        loading = await start_preload(m, owner=ADDR.get(key, key) if key != "global" else None)
+        loading = await start_preload(m, owner=ADDR.get(key, key) if key != "global" else None,
+                                      exact=m in SIBLING and PROFILES[m].get("slots", 1) > 1)
     return {"ok": True, "pin": p, "preloading": loading}
 
 
-async def start_preload(model, owner=None):
+async def start_preload(model, owner=None, *, exact=False):
     """Prepare a model without generating tokens or evicting another live agent's model."""
     if model not in PROFILES or not PROFILES[model].get("agents", True) or warmup_blocked():
         return False
     if model in PRELOAD_TASKS and not PRELOAD_TASKS[model].done():
         return True
     cur = await running_model()
-    if family(model) == family(cur) or await running_model("starting"):
+    if cur == model or (not exact and family(model) == family(cur)) or await running_model("starting"):
         return False
     if cur and (LIVE or sum(GUARD.active.values()) or ACTIVITY.owns(cur, except_addr=owner)):
         return False
@@ -1822,7 +1823,8 @@ async def start_preload(model, owner=None):
             acquired = True
             current = await running_model()
             fits, _ = GUARD.fits(m, current)
-            if warmup_blocked() or GUARD.unloads != epoch or not fits or (current and family(current) != family(m) and ACTIVITY.owns(current, except_addr=owner)):
+            replacing = current and current != m and (exact or family(current) != family(m))
+            if warmup_blocked() or GUARD.unloads != epoch or not fits or (replacing and ACTIVITY.owns(current, except_addr=owner)):
                 PRELOAD_STATE[m] = {"state": "deferred", "owner": owner}
                 return
             PRELOAD_STATE[m] = {"state": "loading", "owner": owner}
@@ -2531,20 +2533,20 @@ async def proxy(full: str, request: Request):
     if GUARD.yielding and POL["guard"]:
         return stop("СТОП: уступил Windows — ей нужна память. Продолжим, когда освободится.", f"уступил Windows: свободно {GUARD.mem.get('win_free_gb')} ГБ")
     running = await running_model()
-    upgrade = False                  # 07.10: маршрут сознательно перешёл одинарная → двойная ради параллельной работы
-    # только «auto»: модель, заданную клиентом (стенд) или фиксацией человека, не подменяем
-    # 12.11: пара ×2 — автоматика (те же веса, два слота), выбор человека её не отменяет; выключатель — настройка pair_x2
-    if (client == "agent" and not rec.get("service") and rec.get("model_req") in (None, "", "auto") and SETTINGS.get("pair_x2", True)
+    pinned_pair = (pin or {}).get("model") == model and model in SIBLING and PROFILES[model].get("slots", 1) > 1
+    wait_for_pair = pinned_pair
+    # An explicit two-slot selection takes precedence over automatic sibling reuse.
+    if (client == "agent" and not rec.get("service") and rec.get("model_req") in (None, "", "auto")
+            and SETTINGS.get("pair_x2", True) and not pinned_pair
             and (not (pin and pin.get("model")) or (POL.get("manual") and model in SIBLING))):
-        # 07.10: брат, который ещё ГРУЗИТСЯ, — тоже «загружен»: иначе запрос во время загрузки omni-q4x2 просил omni-q4, и llama-swap
-        # перезагружал одинарную обратно (живой прогон opencode + hermes)
-        m2, why2 = sibling_choice(model, running or await running_model("starting"), est, rec.get("session"))
+        warm = running or await running_model("starting")
+        model, why2 = sibling_choice(model, warm, est, rec.get("session"))
         if why2:
-            model, rule = m2, rule + " · " + why2
-            upgrade = "двойной" in why2
+            rule += " · " + why2
+        wait_for_pair = model == SIBLING.get(warm) and PROFILES[model].get("slots", 1) > 1
         # чат ЦУП — кнопки человека; грузящаяся модель — тоже «загружена» (иначе в момент загрузки проверка пропускалась и модели чередовались)
         # ручной режим: выбор человека не подменяется «не выгоняю чужую модель» — спор за видеокарту решает очередь (дождаться и сменить)
-        m3, why3 = (no_evict_choice(model, running or await running_model("starting"), est, rec.get("session"))
+        m3, why3 = (no_evict_choice(model, warm, est, rec.get("session"))
                     if agent != "cup" and not POL.get("manual") else (model, None))
         if why3:
             model, rule = m3, rule + " · " + why3
@@ -2587,7 +2589,7 @@ async def proxy(full: str, request: Request):
         # чередовались на одинарной, и каждый запрос видел её занятой); ждём, пока одинарная освободится, и переключаем
         if (client == "agent" and agent != "cup" and rec.get("model_req") in (None, "", "auto") and alt
                 and SETTINGS.get("pair_x2", True) and (not (pin and pin.get("model")) or POL.get("manual"))
-                and not upgrade and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
+                and not wait_for_pair and PROFILES.get(alt, {}).get("ctx", 0) - CFG.get("max_tokens_cap", 8192) >= est):
             return await GUARD.acquire_any([want, alt], _gcfg.get("queue_timeout_s", 600))      # 07.10: брат, занятый другими, — без перезагрузки
         await GUARD.acquire(want, _gcfg.get("queue_timeout_s", 600))
         return want
@@ -2963,12 +2965,15 @@ async def proxy(full: str, request: Request):
                 await qu.put(("end", None))
 
         task, tail, buf, status = None, b"\n\n", b"", None
-        sent, endw = False, b""       # 09.10: ушло ли клиенту что-то от модели; хвост потока — был ли конец ([DONE] / message_stop)
+        sent = stream_complete = frame_complete = False
+        finished_choices = set()
+        n_choices = body.get("n", 1)
+        n_choices = max(1, n_choices) if isinstance(n_choices, int) else 1
 
         def cut():
             """модель выгрузил сторож, а конца ответа не было -> «уступил» (ничего не ушло) или честная ошибка (обрывок ушёл)"""
             nonlocal status
-            if finished(endw) or not cut_by_guard():
+            if stream_complete or not cut_by_guard():
                 return None
             status = 503 if sent else 200
             return cut_event() if sent else (stream_failure(Y_TXT) if rec.get("service") else E.sse_stop(Y_TXT, anthropic, model))
@@ -3000,17 +3005,31 @@ async def proxy(full: str, request: Request):
                     if status and status >= 400:
                         buf += val; continue
                     tail = (tail + val)[-2:]
-                    endw = (endw + val)[-64:]
-                    yield val
                     sent = sent or b"data:" in val
                     buf += val
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
-                        if line.startswith(b"data:") and line[5:].strip() not in (b"", b"[DONE]"):
+                        if not line.rstrip(b"\r"):
+                            stream_complete |= frame_complete
+                            frame_complete = False
+                        elif line.startswith(b"data:"):
+                            payload = line[5:].strip()
+                            if payload == b"[DONE]":
+                                frame_complete = True
+                                continue
                             try:
-                                absorb(json.loads(line[5:]), rec)
+                                obj = json.loads(payload)
+                                absorb(obj, rec)
+                                if anthropic:
+                                    frame_complete |= obj.get("type") == "message_stop"
+                                else:
+                                    finished_choices.update(c.get("index", 0) for c in obj.get("choices") or ()
+                                                            if c.get("finish_reason") is not None)
+                                    frame_complete |= len(finished_choices) >= n_choices
                             except Exception:
                                 pass
+                    # Consumers can close immediately on the final event, before the next iteration.
+                    yield val
                 elif kind == "upstream_error":
                     status, rec["note"] = val
                     yield stream_failure(rec["note"], status)
@@ -3028,8 +3047,9 @@ async def proxy(full: str, request: Request):
                         yield ("data: " + json.dumps({"error": {"message": rec["note"], "code": status}}, ensure_ascii=False) + "\n\n").encode()
                     break
         except asyncio.CancelledError:
-            status = 499
-            rec["note"] = "клиент закрыл поток"
+            if not stream_complete and status in (None, 200):
+                status = 499
+                rec["note"] = "клиент закрыл поток"
             raise
         finally:
             with anyio.CancelScope(shield=True):

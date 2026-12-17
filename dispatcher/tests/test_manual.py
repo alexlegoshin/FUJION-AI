@@ -1,6 +1,8 @@
 """Ручной режим (правки 05.11, п. 5; 12.11): лестницы нет, модель / «думает» / форма / skills — выбор человека, иначе «по умолчанию»
 из настроек. Фальшивый upstream. Запуск: .venv/bin/python -m unittest tests.test_manual -v (из dispatcher/)"""
 import json, os, unittest
+from concurrent.futures import ThreadPoolExecutor
+import time
 
 import httpx
 
@@ -31,6 +33,38 @@ def set_defaults(**kw):
 
 
 class Manual(unittest.TestCase):
+    def test_pinned_pair_waits_for_a_busy_single(self):
+        events_url = f"http://127.0.0.1:{T1.FP}/_events"
+        before = len(httpx.get(events_url).json())
+        pin_url = U + "/admin/pin"
+        sessions = ("opencode:x2-open", "claude:x2-claude")
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            busy = pool.submit(httpx.post, U + "/v1/chat/completions", timeout=15,
+                               headers={"x-fake-delay": "3"},
+                               json={"model": "omni-q4", "messages": [{"role": "user", "content": "warm single"}]})
+            try:
+                deadline = time.monotonic() + 2
+                while len(httpx.get(events_url).json()) == before and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertGreater(len(httpx.get(events_url).json()), before)
+                for session in sessions:
+                    reply = httpx.post(pin_url, json={"session": session, "model": "omni-q4x2"})
+                    self.assertFalse(reply.json()["preloading"])
+                body = {"model": "auto", "tools": TOOLS, "messages": [{"role": "user", "content": "use the pinned profile"}]}
+                calls = [pool.submit(httpx.post, f"{U}/a/{scope.replace(':', '/')}/v1/chat/completions", json=body, timeout=15)
+                         for scope in sessions]
+                self.assertEqual([call.result().json()["model"] for call in calls], ["omni-q4x2", "omni-q4x2"])
+                self.assertEqual(busy.result().status_code, 200)
+                log = httpx.get(U + "/admin/log?n=10").json()
+                rows = [row for row in log if row["sid"] in {"x2-open", "x2-claude"}]
+                self.assertEqual(len(rows), 2)
+                self.assertTrue(all("фиксация в ЦУП" in row["rule"] for row in rows), rows)
+                events = [entry[:2] for entry in httpx.get(events_url).json()[before:] if entry[0] in ("start", "end")]
+                self.assertEqual(events[:2], [["start", "omni-q4"], ["end", "omni-q4"]])
+            finally:
+                for session in sessions:
+                    httpx.post(pin_url, json={"session": session, "clear": True})
+
     def test_wrong_scope_field_cannot_change_global_pin(self):
         before = httpx.get(U + "/admin/state").json()["pins"].get("global")
         r = httpx.post(U + "/admin/pin", json={"scope": "opencode:wrong_field", "model": "omni-q6", "think": True})

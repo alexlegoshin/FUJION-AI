@@ -89,6 +89,29 @@ class B1(unittest.TestCase):
         self.assertTrue(txt.rstrip().endswith("data: [DONE]"))
         self.assertEqual(self.journal()[-1]["gen_n"], 3)
 
+    def test_disconnect_before_and_after_final_event(self):
+        for marker, delay, status in (("раз", "x-fake-final-delay", 499),
+                                      ('"finish_reason": "stop"', "x-fake-tail-delay", 200)):
+            with self.subTest(status=status):
+                sid = f"stream-close-{status}"
+                with httpx.stream("POST", f"{U}/a/hermes/{sid}/v1/chat/completions", timeout=10,
+                                  headers={delay: "5"}, json={"model": "omni-q4", "stream": True,
+                                                              "messages": [{"role": "user", "content": "fixture"}]}) as r:
+                    lines = r.iter_lines()
+                    self.assertTrue(any(marker in line for line in lines))
+                    self.assertEqual(next(lines), "")
+                deadline = time.monotonic() + 3
+                row = None
+                while time.monotonic() < deadline:
+                    row = next((entry for entry in self.journal() if entry["sid"] == sid), None)
+                    if row:
+                        break
+                    time.sleep(0.05)
+                self.assertIsNotNone(row)
+                self.assertEqual(row["status"], status, row)
+                if status == 200:
+                    self.assertEqual(row["gen_n"], 3)
+
     def test_keepalive_while_upstream_silent(self):
         with httpx.stream("POST", U + "/a/kimi/r3/v1/chat/completions", json={"model": "omni-q6", "stream": True, "messages": [{"role": "user", "content": "x"}]},
                           headers={"x-fake-delay": "2.2"}, timeout=30) as r:

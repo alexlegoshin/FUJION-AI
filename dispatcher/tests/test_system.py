@@ -537,10 +537,10 @@ class Live(unittest.TestCase):
         slow.join()
         self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4x2")
 
-    def test_queue_takes_busy_sibling(self):
-        """07.10 (живой прогон kimi + opencode): запрос, выбравший omni-q4x2, пока ждал очередь, а модель уже переключили на omni-q4
-        для другого агента, — встаёт на omni-q4 (контекст влезает), а не гоняет перезагрузку туда-обратно"""
+    def test_pair_estimate_does_not_fall_back_to_busy_single(self):
+        """A preselected pair still waits for the switch when both agents fit in its slots."""
         import threading, time
+        httpx.post(f"{T1.U}/admin/_forget_seen")
         httpx.post(f"{T1.U}/v1/chat/completions", json={"model": "omni-q4", "messages": [{"role": "user", "content": "x"}]}, timeout=30)
         slow = threading.Thread(target=lambda: httpx.post(f"{T1.U}/a/opencode/qs1/v1/chat/completions", headers={"x-fake-delay": "3"}, timeout=30,
                                 json={"model": "omni-q4", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "долго"}]}))
@@ -549,7 +549,7 @@ class Live(unittest.TestCase):
         n0 = n_events()
         httpx.post(f"{T1.U}/a/kimi/qs2/v1/chat/completions", timeout=30, json={"model": "auto", "tools": TOOLS_OC, "messages": [{"role": "user", "content": "мой ход"}]})
         slow.join()
-        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4")
+        self.assertEqual([e for e in events_since(n0) if e[0] == "start"][0][1], "omni-q4x2")
 
     def test_service_goes_to_model_being_loaded(self):
         """07.10: служебный запрос (заголовок), пришедший, пока модель грузится / занята Диспетчером, идёт в неё, а не рвёт загрузку"""

@@ -110,6 +110,16 @@ class Warmup(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.app.start_preload("omni-q4", owner="opencode:r1"))
         self.assertFalse(self.calls("/props"))
 
+    async def test_explicit_pair_pin_preloads_an_idle_single(self):
+        self.running = "omni-q4"
+        self.leases.touch("opencode:r1", "omni-q4", "omni-q4")
+        self.assertFalse(await self.app.start_preload("omni-q4x2", owner="opencode:r1"))
+        r = await self.api.post("/admin/pin", json={"session": "opencode:r1", "model": "omni-q4x2"})
+        self.assertTrue(r.json()["preloading"])
+        await self.drain()
+        self.assertEqual(self.running, "omni-q4x2")
+        self.assertEqual(self.calls("/props"), [("GET", "/upstream/omni-q4x2/props")])
+
     async def test_human_choice_can_replace_own_idle_model(self):
         self.running = "gen"
         self.leases.touch("opencode:r1", "omni-q4", "gen")
