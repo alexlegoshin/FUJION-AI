@@ -100,7 +100,7 @@ def profile(agent, cfgdir, level="slim"):
         return dict(args=[], over=[], opencode=oc)
     if agent == "claude":
         sp = ["--system-prompt", full] if full else ["--append-system-prompt", r]
-        return dict(args=["--tools", BASE["claude"], "--disable-slash-commands"] + sp, over=[], opencode={})
+        return dict(args=["--tools", BASE["claude"]] + sp, over=[], opencode={})
     if agent == "kimi":
         af = os.path.join(cfgdir, "fujion-agent.md")
         body = full if full else "${base_prompt}\n\n" + r      # без ${base_prompt} файл агента — это ВЕСЬ промпт

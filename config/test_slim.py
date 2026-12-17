@@ -32,6 +32,13 @@ class Profiles(unittest.TestCase):
         self.assertIn("--append-system-prompt", s)
         self.assertNotIn("--system-prompt", s)
 
+    def test_claude_profiles_keep_native_commands(self):
+        for level in ("core", "slim"):
+            with self.subTest(level=level):
+                args = slim.profile("claude", self.d, level)["args"]
+                self.assertNotIn("--disable-slash-commands", args)
+                self.assertNotIn("Skill", args[args.index("--tools") + 1].split(","))
+
     def test_prime_core_has_repl_notes(self):
         a = slim.profile("prime", self.d, "core")["args"]
         self.assertIn("-ns", a)
