@@ -116,9 +116,21 @@ class Chat(unittest.IsolatedAsyncioTestCase):
             models = {entry["id"]: entry for entry in response.json()}
             self.assertEqual(models["auto"]["ctx"], size)
             self.assertEqual(models[selected]["ctx"], size)
-            self.assertIn("128K на слот", models["omni-q4x2"]["name"])
+            self.assertEqual(models["omni-q4x2"]["slots"], 2)
             self.assertTrue(models["inkling-mini"]["reasoning_required"])
             self.assertEqual(models["auto"]["reasoning_required"], selected == "inkling-mini")
+
+    async def test_model_picker_has_technical_names_and_station_specs(self):
+        self.effective_model = "free-qwen"
+        response = await self.client.get("/api/chat/models")
+        models = {entry["id"]: entry for entry in response.json()}
+        self.assertIn("Qwen3.6-35B-A3B", models["gen"]["name"])
+        self.assertIn("Qwen3.5-122B-A10B", models["monster"]["name"])
+        self.assertIn("uncensored", models["free-gemma"]["name"])
+        self.assertTrue(models["auto"]["offline"])
+        for item in models.values():
+            self.assertGreater(item["weights_gib"], 0)
+            self.assertTrue(item["speed"])
 
     async def test_global_inkling_pin_sets_auto_chat_window_and_reasoning(self):
         self.effective_model = "inkling-mini"

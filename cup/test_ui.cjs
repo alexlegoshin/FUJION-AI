@@ -13,16 +13,20 @@ function between(start, end){
 }
 function context(extra = {}){
   const elements = {'c-mdl': {value: 'omni-q4'}, 'c-web': {checked: true, parentElement: {}},
-    'c-think': {checked: false, parentElement: {}}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400}, 'm-gallery': {children: [], innerHTML: ''}};
+    'c-think': {checked: false, parentElement: {}}, 'c-think-label': {}, 'c-model-info': {}, 'c-compaction': {},
+    'c-compaction-label': {}, 'c-summary-jump': {}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400},
+    'm-gallery': {children: [], innerHTML: ''}};
   const ctx = vm.createContext({$: id => elements[id], elements, C: {id: 'own', msgs: []}, GSIG: '',
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
     ago: () => 'now', rateBox: () => '', updateChatActions: () => {}, URL, markdownit, ...extra});
   return ctx;
 }
 test('offline model disables and clears the opt-in Internet switch', () => {
-  const c = context({reasoningRequired: model => model === 'inkling-mini', store: {get: () => null}});
+  const c = context({MODEL_CATALOG: new Map([['auto', {offline: true, ctx: 65536}]]),
+    reasoningRequired: model => model === 'inkling-mini', store: {get: () => null}});
+  vm.runInContext(between('function modelOptionLabel(', 'async function refreshChatModels('), c);
   vm.runInContext(between('function chatModelMode(){', '$("c-mdl").addEventListener("change", chatModelMode);'), c);
-  for(const model of ['free-qwen', 'free-gemma']){
+  for(const model of ['free-qwen', 'free-gemma', 'auto']){
     c.elements['c-mdl'].value = model; c.elements['c-web'].checked = true;
     c.chatModelMode();
     assert.equal(c.elements['c-web'].disabled, true);
@@ -31,6 +35,19 @@ test('offline model disables and clears the opt-in Internet switch', () => {
   c.elements['c-mdl'].value = 'omni-q4'; c.chatModelMode();
   assert.equal(c.elements['c-web'].disabled, false);
   assert.equal(c.elements['c-web'].checked, false);
+});
+test('model picker presents measured specs and always-on Inkling reasoning', () => {
+  const inkling = {name: 'Inkling 2 Mini · UD-IQ4_XS', ctx: 65536, weights_gib: 14.7, speed: '≈5–7', reasoning_required: true};
+  const c = context({MODEL_CATALOG: new Map([['inkling-mini', inkling]]),
+    reasoningRequired: model => model === 'inkling-mini', store: {get: () => null}});
+  vm.runInContext(between('function modelOptionLabel(', 'async function refreshChatModels('), c);
+  vm.runInContext(between('function chatModelMode(){', '$("c-mdl").addEventListener("change", chatModelMode);'), c);
+  c.elements['c-mdl'].value = 'inkling-mini';
+  c.chatModelMode();
+  assert.match(c.modelOptionLabel(inkling), /≈5–7 ток\/с · всегда думает/);
+  assert.match(c.elements['c-model-info'].textContent, /64K.*14,7 ГиБ.*medium/);
+  assert.equal(c.elements['c-think-label'].textContent, 'Всегда думает');
+  assert.equal(c.elements['c-think'].disabled, true);
 });
 test('switching away from Inkling restores the previous reasoning preference', () => {
   const c = context({reasoningRequired: model => model === 'inkling-mini', AGENT_DEFAULTS: {model: 'omni-q4'}});
@@ -121,6 +138,22 @@ test('payload uses the latest checkpoint and the originating conversation', () =
   assert.equal(payload.messages[1].content, 'NEW CORRECTION');
   assert.equal(payload.messages.length, 2);
   assert.equal(JSON.stringify(own), before);
+});
+test('the compaction notice follows the current conversation and its saved summary', () => {
+  const c = context();
+  vm.runInContext(between('function renderCompactionStatus(', 'function renderConv('), c);
+  c.renderCompactionStatus();
+  assert.equal(c.elements['c-compaction'].hidden, true);
+  c.C.compacting = true;
+  c.renderCompactionStatus();
+  assert.equal(c.elements['c-compaction-label'].textContent, 'Сжимаю историю…');
+  c.C = {id: 'restored', msgs: [{role: 'summary', covers: 4}, {role: 'summary', covers: 18}, {role: 'user', content: 'next'}]};
+  c.renderCompactionStatus();
+  assert.equal(c.elements['c-compaction-label'].textContent, 'История сжата · 18 сообщ. в сводке');
+  assert.equal(c.elements['c-summary-jump'].hidden, false);
+  c.C = {id: 'different', msgs: []};
+  c.renderCompactionStatus();
+  assert.equal(c.elements['c-compaction'].hidden, true);
 });
 test('sources are clickable HTTP(S) links with escaped URL/title and reply text', () => {
   const c = context();

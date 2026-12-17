@@ -203,11 +203,20 @@ CHAT_SYS = ("У тебя есть папка пользователя с фай�
 FREE = ("free-qwen", "free-gemma")
 CHAT_CTX = {"omni-q4": 262144, "omni-q4x2": 131072,
             "gen": 131072, "inkling-mini": 65536, "monster": 16384, "free-qwen": 65536, "free-gemma": 65536}
-CHAT_MODELS = {"auto": "По умолчанию", "omni-q4": "OmniCoder 9B · Q4 (256K)",
-               "omni-q4x2": f"OmniCoder 9B · Q4 ×2 ({CHAT_CTX['omni-q4x2'] // 1024}K на слот)",
-               "gen": "Генералист Qwen3.6-35B (128K)", "inkling-mini": "Inkling 2 Mini · IQ4 (64K)",
-               "monster": "Монстр 122B (очень медленно, ~0.15 ток/с)",
-               "free-qwen": "без цензуры · Qwen3.6-35B", "free-gemma": "без цензуры · Gemma-4-26B"}
+CHAT_MODELS = {"auto": "По умолчанию", "omni-q4": "OmniCoder 9B · Q4_K_M",
+               "omni-q4x2": "OmniCoder 9B · Q4_K_M ×2", "gen": "Qwen3.6-35B-A3B · UD-Q4_K_M",
+               "inkling-mini": "Inkling 2 Mini · UD-IQ4_XS", "monster": "Qwen3.5-122B-A10B · Q4_K_M",
+               "free-qwen": "Qwen3.6-35B-A3B · uncensored", "free-gemma": "Gemma 4 26B-A4B · uncensored"}
+# Installed GGUF weights, excluding vision projectors. Generation rates are indicative station measurements.
+CHAT_MODEL_INFO = {
+    "omni-q4": {"weights_gib": 5.3, "speed": "≈29"},
+    "omni-q4x2": {"weights_gib": 5.3, "speed": "≈20–30", "slots": 2},
+    "gen": {"weights_gib": 20.6, "speed": "≈8–13"},
+    "inkling-mini": {"weights_gib": 14.7, "speed": "≈5–7"},
+    "monster": {"weights_gib": 71.3, "speed": "≈0,1–0,2", "note": "часть весов читается с SSD"},
+    "free-qwen": {"weights_gib": 19.7, "speed": "≈8–13", "quant": "Q4_K_M"},
+    "free-gemma": {"weights_gib": 15.6, "speed": "≈9", "quant": "Q4_K_M"},
+}
 
 
 # 07.10: «навык транскрипта» — после сжатия модель видит сводку, а полный разговор (пока его не удалили) ищет и читает инструментами
@@ -329,9 +338,15 @@ async def chat_default_model():
 @app.get("/api/chat/models")
 async def chat_models():
     default = await chat_default_model()
-    return [{"id": k, "name": f"{v} · {CHAT_MODELS[default]}" if k == "auto" else v, "ctx": CHAT_CTX.get(k, CHAT_CTX[default]),
-             "reasoning_required": k == "inkling-mini" or (k == "auto" and default == "inkling-mini")}
-            for k, v in CHAT_MODELS.items()]
+    result = []
+    for model, name in CHAT_MODELS.items():
+        effective = default if model == "auto" else model
+        if model == "auto":
+            name = f"{name} · {CHAT_MODELS[effective]}"
+        result.append({"id": model, "name": name, "ctx": CHAT_CTX[effective],
+                       "offline": effective in FREE, "reasoning_required": effective == "inkling-mini",
+                       **CHAT_MODEL_INFO[effective]})
+    return result
 
 
 def fit_chat_request(body, budget):

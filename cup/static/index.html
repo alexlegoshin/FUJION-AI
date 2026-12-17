@@ -94,7 +94,10 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 .convs li{padding:8px 10px;border-radius:5px;cursor:pointer;font-size:.86rem}
 .convs li:hover{background:var(--soft)} .convs li.on{background:var(--hover)}
 .convs li small{display:block;color:var(--faint);font-size:.72rem}
-.chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
+.chat-compaction{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:6px 26px;background:var(--soft);border-bottom:1px solid var(--line);font-size:.82rem;color:var(--muted)}
+.chat-compaction[hidden]{display:none}
+.chat-compaction button{padding:3px 8px}
 .msgs{flex:1;overflow-y:auto;padding:20px 26px;display:flex;flex-direction:column;gap:16px}
 .msg{max-width:min(860px,92%);display:flex;flex-direction:column;gap:6px}
 .msg.u{align-self:flex-end;background:var(--card);border:1px solid var(--line);padding:10px 14px;border-radius:9px}
@@ -118,6 +121,31 @@ section{display:flex;flex-direction:column;gap:10px;margin-bottom:26px}
 .rate.done button{opacity:.4} .rate.done button.sel{opacity:1}
 .composer{border-top:1px solid var(--line);padding:12px 26px 16px;display:flex;flex-direction:column;gap:8px;flex:none}
 .composer textarea{min-height:64px;max-height:40vh}
+.chat-settings{display:grid;grid-template-columns:minmax(0,390px) minmax(0,1fr);align-items:start;gap:6px 16px}
+.chat-model{min-width:0;display:grid;gap:4px}
+#c-mdl{width:100%;text-overflow:ellipsis}
+.chat-options,.chat-voice,.chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;min-width:0}
+.chat-options{min-height:34px}
+.chat-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px}
+.chat-actions{margin-left:auto}
+.chat-voice select{max-width:100%}
+#c-open-offline{padding:6px 8px;white-space:nowrap}
+#c-send{font-weight:500;border-color:var(--accent)}
+#c-send,#c-stop{min-inline-size:6.5rem}
+.est:empty{display:none}
+@container (max-width:680px){
+  .msgs,.composer,.chat-compaction{padding-inline:14px}
+  .chat-settings{grid-template-columns:minmax(0,1fr)}
+  .chat-options{min-height:0}
+  .chat-voice button{padding-inline:8px}
+  #c-tts{width:154px}
+  #c-voice{width:82px}
+}
+@container (max-width:420px){
+  .chat-toolbar{flex-direction:column;align-items:stretch}
+  .chat-voice,.chat-actions{gap:4px 6px}
+  .chat-voice select{padding-inline:5px}
+}
 .composer.drag,.drag{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--soft)}
 .chk{display:inline-flex;gap:5px;align-items:center;font-size:.84rem;color:var(--muted);cursor:pointer;white-space:nowrap}
 .chk input{margin:0}
@@ -221,6 +249,11 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
 .tm pre{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font);font-size:.86rem}
 .tm .tool{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
 .toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:6px;font-size:.84rem;z-index:30}
+@media (min-width:901px) and (max-width:1180px){
+  aside{width:205px} .convs{width:170px}
+  .convs .head{padding-inline:8px;gap:6px}
+  .convs .head button{padding-inline:8px}
+}
 @media (max-width:900px){aside{position:fixed;z-index:10;height:calc(100% - 52px);top:52px} .convs{display:none}}
 </style>
 </head>
@@ -250,23 +283,37 @@ table.sx input,table.sx select{font:inherit;padding:2px 4px}
         <ul id="c-list"></ul>
       </div>
       <div class="chat">
+        <div class="chat-compaction" id="c-compaction" hidden>
+          <span id="c-compaction-label" role="status"></span>
+          <button type="button" class="ghost" id="c-summary-jump">К сводке</button>
+        </div>
         <div class="msgs" id="c-msgs"></div>
         <div class="composer" id="c-drop">
           <textarea id="c-text" placeholder="Сообщение… · Ctrl+Enter" title="Файлы можно перетащить в Offline"></textarea>
-          <div class="row">
-            <select id="c-mdl" title="Модель: по умолчанию — из настроек, либо твой явный выбор"><option value="auto">по умолчанию</option></select>
-            <label class="chk" title="Модель рассуждает перед ответом (дольше)"><input type="checkbox" id="c-think"> думает</label>
-            <label class="chk" title="Только чтение: текст, PDF, DOCX. Изображения — OCR, возможны ошибки распознавания."><input type="checkbox" id="c-files" checked> Offline</label>
-            <button type="button" class="ghost" id="c-open-offline">Открыть папку Offline</button>
-            <label class="chk" title="Поиск и чтение страниц"><input type="checkbox" id="c-web"> интернет</label>
-            <span class="grow"></span>
-            <button class="ghost" id="c-mic" title="Начать / остановить запись">Голос</button>
-            <select id="c-tts" title="Озвучка ответов"><option value="off">озвучка: выкл</option><option value="after">озвучка: после ответа</option><option value="live">озвучка: по ходу</option></select>
-            <select id="c-voice" title="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
-            <button class="ghost" id="c-saystop" hidden title="Остановить озвучку (до конца этого ответа)">■ стоп</button>
-            <button class="ghost" id="c-compact" title="Сжать контекст. Полная история сохранится.">Сжать</button>
-            <button id="c-stop" hidden>Остановить</button>
-            <button id="c-send">Отправить</button>
+          <div class="chat-settings">
+            <div class="chat-model">
+              <select id="c-mdl" aria-label="Модель чата" aria-describedby="c-model-info"><option value="auto">По умолчанию</option></select>
+              <div class="est" id="c-model-info"></div>
+            </div>
+            <div class="chat-options">
+              <label class="chk" title="Модель рассуждает перед ответом (дольше)"><input type="checkbox" id="c-think"> <span id="c-think-label">Думает</span></label>
+              <label class="chk" title="Только чтение: текст, PDF, DOCX. Изображения — OCR, возможны ошибки распознавания."><input type="checkbox" id="c-files" checked> Offline</label>
+              <label class="chk" title="Поиск и чтение страниц"><input type="checkbox" id="c-web"> Интернет</label>
+              <button type="button" class="ghost" id="c-open-offline">Открыть папку Offline</button>
+            </div>
+          </div>
+          <div class="chat-toolbar">
+            <div class="chat-voice" role="group" aria-label="Диктовка и озвучка">
+              <button class="ghost" id="c-mic" title="Начать / остановить запись">Диктовка</button>
+              <select id="c-tts" aria-label="Озвучка ответов"><option value="off">Озвучка выкл.</option><option value="after">Озвучка после ответа</option><option value="live">Озвучка по ходу</option></select>
+              <select id="c-voice" aria-label="Голос озвучки"><option value="irina">Ирина</option><option value="denis">Денис</option><option value="dmitri">Дмитрий</option><option value="ruslan">Руслан</option></select>
+              <button class="ghost" id="c-saystop" hidden title="Остановить озвучку до конца этого ответа">Стоп озвучки</button>
+            </div>
+            <div class="chat-actions" role="group" aria-label="Действия чата">
+              <button class="ghost" id="c-compact" title="Сжать контекст. Полная история сохранится.">Сжать</button>
+              <button id="c-stop" hidden>Остановить</button>
+              <button id="c-send">Отправить</button>
+            </div>
           </div>
           <div class="est" id="c-est"></div>
         </div>
@@ -534,6 +581,7 @@ function updateChatActions(){
   const run = chatRuns.get(C.id);
   $("c-stop").hidden = !run;
   $("c-stop").disabled = !!run?.run.signal.aborted;
+  $("c-send").hidden = !!run;
   $("c-send").disabled = !!run;
   $("c-compact").disabled = !!run;
 }
@@ -545,16 +593,29 @@ function beginChatRun(cv){
 }
 const newConv = () => ({id: "c" + Math.random().toString(16).slice(2, 10), msgs: [], estimated: false, busy: false});
 let chatModelsRequest = 0;
+function modelOptionLabel(model){
+  if(!model) return "";
+  return [model.name, model.weights_gib && `${model.weights_gib.toLocaleString("ru-RU")} ГиБ`,
+    model.speed && `${model.speed} ток/с`, model.reasoning_required && "всегда думает"].filter(Boolean).join(" · ");
+}
+function modelSpecs(model){
+  if(!model) return "";
+  const context = `${Math.round(model.ctx / 1024)}K`;
+  return [model.slots > 1 ? `${model.slots} слота по ${context}` : `Контекст ${context}`,
+    model.weights_gib && `${model.weights_gib.toLocaleString("ru-RU")} ГиБ веса`, model.quant,
+    model.reasoning_required && "режим medium", model.offline && "без сети", model.note].filter(Boolean).join(" · ");
+}
 async function refreshChatModels(){
   const request = ++chatModelsRequest;
   const models = await j("/api/chat/models");
   if(request !== chatModelsRequest || !Array.isArray(models)) return;
   const first = !MODEL_CATALOG.size;
-  const optionsChanged = models.length !== MODEL_CATALOG.size || models.some(m => MODEL_CATALOG.get(m.id)?.name !== m.name);
+  const optionsChanged = models.length !== MODEL_CATALOG.size || models.some(m =>
+    modelOptionLabel(MODEL_CATALOG.get(m.id)) !== modelOptionLabel(m) || modelSpecs(MODEL_CATALOG.get(m.id)) !== modelSpecs(m));
   if(optionsChanged){
     const picker = $("c-mdl"), saved = first ? store.get("c-mdl") : picker.value;
     const keep = ({"omni-q6":"omni-q4","omni-q6x2":"omni-q4x2"})[saved] || saved || "auto";
-    picker.innerHTML = models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    picker.innerHTML = models.map(m => `<option value="${esc(m.id)}" title="${esc(modelSpecs(m))}">${esc(modelOptionLabel(m))}</option>`).join("");
     picker.value = models.some(m => m.id === keep) ? keep : "auto";
   }
   MODEL_CATALOG.clear();
@@ -565,15 +626,19 @@ async function refreshChatModels(){
 ["c-mdl", "c-tts", "c-voice"].forEach(id => { const v = store.get(id); if(v) $(id).value = v; $(id).addEventListener("change", () => store.set(id, $(id).value)); });
 ["c-think", "c-files", "c-web"].forEach(id => { const v = store.get(id); if(v) $(id).checked = v === "1"; $(id).addEventListener("change", () => store.set(id, $(id).checked ? "1" : "0")); });
 function chatModelMode(){
-  const model = $("c-mdl").value;
-  const offline = ["free-qwen", "free-gemma"].includes(model);
+  const picker = $("c-mdl"), model = picker.value, profile = MODEL_CATALOG.get(model);
+  const info = modelSpecs(profile);
+  $("c-model-info").textContent = info;
+  picker.title = [modelOptionLabel(profile), info].filter(Boolean).join(" · ");
+  const offline = profile?.offline ?? ["free-qwen", "free-gemma"].includes(model);
   $("c-web").disabled = offline;
   $("c-web").parentElement.title = offline ? "Для этой модели интернет недоступен" : "Поиск и чтение страниц";
   if(offline) $("c-web").checked = false;
   const think = $("c-think"), required = reasoningRequired(model);
   if(required || think.disabled) think.checked = required || store.get("c-think") === "1";
   think.disabled = required;
-  think.parentElement.title = required ? "Для Inkling рассуждение всегда включено" : "Модель рассуждает перед ответом (дольше)";
+  $("c-think-label").textContent = required ? "Всегда думает" : "Думает";
+  think.parentElement.title = required ? "Рассуждение Inkling нельзя отключить" : "Модель рассуждает перед ответом";
 }
 $("c-mdl").addEventListener("change", chatModelMode);
 async function chatsList(){
@@ -707,8 +772,19 @@ function updateLiveChatMessage(node, message){
   liveParts.set(flow, next);
   node.querySelector(".chat-meta").textContent = message.meta || "";
 }
+function renderCompactionStatus(){
+  const summary = C.msgs.findLast(m => m.role === "summary");
+  const count = Number(summary?.covers);
+  const text = C.compacting ? "Сжимаю историю…" : summary ?
+    `История сжата${count > 0 ? ` · ${count} сообщ. в сводке` : ""}` : "";
+  const label = $("c-compaction-label");
+  if(label.textContent !== text) label.textContent = text;
+  $("c-compaction").hidden = !text;
+  $("c-summary-jump").hidden = !summary;
+}
 function renderConv(force, live){
   updateChatActions();
+  renderCompactionStatus();
   const el = $("c-msgs");
   const atBottom = force || el.scrollHeight - el.scrollTop - el.clientHeight < 90;   // читаешь выше — не дёргаем вниз
   if(live && C.msgs.at(-1) === live && el.lastElementChild?.classList.contains("a")){
@@ -719,21 +795,28 @@ function renderConv(force, live){
   if(!C.msgs.length){ el.innerHTML = '<div class="empty" style="margin:auto;text-align:center">Новый разговор</div>'; return; }
   const last = C.msgs.length - 1;
   el.innerHTML = C.msgs.map((m, i) => m.role === "user" ? `<div class="msg u">${chatTextHtml(m.content || "")}</div>` :
-    m.role === "summary" ? `<div class="msg sum"><details><summary title="Полная история сохранена">Сводка · ${m.covers || "?"} сообщ. · ${esc(m.model || "")}</summary><pre>${esc(m.content)}</pre></details></div>` :
+    m.role === "summary" ? `<div class="msg sum"><details><summary title="Полная история сохранена">Сводка сжатия${Number(m.covers) > 0 ? ` · ${Number(m.covers)} сообщ.` : ""}</summary><pre>${esc(m.content)}</pre></details></div>` :
     `<div class="msg a"><div class="chat-flow">${chatParts(m).map(html => `<div>${html}</div>`).join("")}</div>
      <div class="row" style="gap:6px"><span class="meta chat-meta">${esc(m.meta || "")}</span>${m.done && m.content ? `<button class="ghost say" data-say="${i}" title="Озвучить / остановить">▶</button>` : ""}</div>
      ${m.done && i === last && (m.model || "auto") === "auto" ? rateBox("cup:" + C.id) : ""}</div>`).join("");
   if(atBottom) el.scrollTop = el.scrollHeight;
 }
+$("c-summary-jump").onclick = () => {
+  const details = [...$("c-msgs").querySelectorAll(".msg.sum details")].at(-1);
+  if(!details) return;
+  details.open = true;
+  details.scrollIntoView({block: "start"});
+  details.querySelector("summary").focus({preventScroll: true});
+};
 let estT, OFFN = null;
 async function offCount(){ const s = await j("/api/offline/stats"); OFFN = s && s.available ? `${s.truncated ? "≥" : ""}${s.files}` : null; estimate(false); }
 async function estimate(preload){
-  const text = $("c-text").value, off = $("c-files").checked ? (OFFN != null ? ` · Offline: ${OFFN}` : " · Offline недоступна") : "";
+  const text = $("c-text").value, off = $("c-files").checked ? (OFFN != null ? `Offline: ${OFFN}` : "Offline недоступна") : "";
   const md = $("c-mdl").value;
-  if(md !== "auto" || !text){ $("c-est").textContent = ((md.startsWith("free-") ? "без цензуры, без сети" : md !== "auto" ? md : "") + off).replace(/^ · /, ""); return; }
+  if(md !== "auto" || !text){ $("c-est").textContent = off; return; }
   const e = await post("/api/d/estimate", {agent: "cup", rid: C.id, message: text, preload});
   if(!e || e.error){ $("c-est").textContent = e ? e.error : "Диспетчер недоступен"; return; }
-  $("c-est").textContent = `~${Math.round(e.need_tokens/1000)}K токенов → ${e.model}${e.preloading ? " · загружается" : ""}` + off;
+  $("c-est").textContent = [`~${Math.round(e.need_tokens/1000)}K токенов → ${modelLabel(e.model)}${e.preloading ? " · загружается" : ""}`, off].filter(Boolean).join(" · ");
 }
 $("c-text").addEventListener("input", () => { clearTimeout(estT); estT = setTimeout(() => { estimate(!C.estimated); C.estimated = true; }, 700); });
 ["c-mdl", "c-files"].forEach(id => $(id).addEventListener("change", () => estimate(false)));
@@ -754,13 +837,24 @@ function payload(exclude, cv = C){
 async function compactNow(auto, cv, model, signal){
   const n = cv.msgs.filter(m => m.role === "user" || m.role === "assistant").length;
   if(n < 4){ if(!auto) toast("Сжимать нечего — разговор короткий"); return false; }
-  $("c-est").textContent = "Сжимаю историю…";
-  const r = await j(`/api/chats/${cv.id}/compact`, {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({model, keep: 6}), signal});
-  if(signal.aborted){ if(C === cv) $("c-est").textContent = "Сжатие остановлено"; return false; }
-  if(r && r.ok && r.messages && !r.skipped){ cv.msgs = r.messages.map(m => Object.assign({done: true}, m)); if(C === cv) renderConv(true); chatsList();
-    if(C === cv) $("c-est").textContent = `история сжата (${r.covers} сообщ.) · ${r.model}`; return true; }
-  if(C === cv){ $("c-est").textContent = ""; toast(r ? (r.error || r.skipped || "не вышло") : "пульт недоступен"); } return false;
+  cv.compacting = true;
+  if(C === cv) renderCompactionStatus();
+  try{
+    const r = await j(`/api/chats/${cv.id}/compact`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({model, keep: 6}), signal});
+    if(signal.aborted){ if(C === cv && !auto) toast("Сжатие остановлено"); return false; }
+    if(r?.ok && r.messages && !r.skipped){
+      cv.msgs = r.messages.map(m => Object.assign({done: true}, m));
+      if(C === cv) renderConv(true);
+      chatsList();
+      return true;
+    }
+    if(C === cv && (!auto || !r?.skipped)) toast(r?.error || r?.skipped || "Сжатие не удалось");
+    return false;
+  }finally{
+    cv.compacting = false;
+    if(C === cv) renderCompactionStatus();
+  }
 }
 $("c-compact").onclick = async () => {
   const cv = C; if(chatRuns.has(cv.id)) return;
@@ -890,10 +984,10 @@ $("c-mic").onclick = async () => {
     MIC.proc = MIC.ctx.createScriptProcessor(4096, 1, 1); MIC.bufs = [];
     MIC.proc.onaudioprocess = e => MIC.bufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
     MIC.src.connect(MIC.proc); MIC.proc.connect(MIC.ctx.destination);
-    MIC.rec = true; $("c-mic").classList.add("rec"); $("c-mic").textContent = "● запись — нажми ещё раз";
+    MIC.rec = true; $("c-mic").classList.add("rec"); $("c-mic").textContent = "● Запись";
     return;
   }
-  MIC.rec = false; $("c-mic").classList.remove("rec"); $("c-mic").textContent = "Голос";
+  MIC.rec = false; $("c-mic").classList.remove("rec"); $("c-mic").textContent = "Диктовка";
   MIC.proc.disconnect(); MIC.src.disconnect(); MIC.stream.getTracks().forEach(t => t.stop());
   const rate = MIC.ctx.sampleRate; await MIC.ctx.close();
   $("c-est").textContent = "распознаю речь…"; $("c-mic").disabled = true;
@@ -1267,7 +1361,7 @@ document.addEventListener("click", async e => {
     $("d-body").innerHTML = (c && c.step ? `<div class="row" style="gap:18px;align-items:flex-end"><span class="muted" style="font-size:.84rem">оценка отчёта</span>${scoreBox(c.step.id, c.step.user_score)}</div>` : "")
       + (c && c.mirror ? `<div class="faint mono">копия: ${esc(c.mirror.replace("/mnt/e/", "E:\\").replace(/\//g, "\\"))}</div>` : "")
       + `<div class="tm"><pre>${esc((c && c.text) || "нет отчёта")}</pre></div>`; }
-  if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Монстр займёт машину на часы"; return; }
+  if(n){ if(!n.dataset.sure){ n.dataset.sure = 1; n.textContent = "Точно? Qwen3.5-122B займёт машину на часы"; return; }
     const x = await post("/api/d/consult/run", {id: +n.dataset.run}); toast(x && x.ok ? "Консультант запущен" : (x && x.error) || "не вышло"); consults(); }
   if(cn){ const x = await post("/api/d/consult/cancel", {id: +cn.dataset.cancel}); toast(x && x.ok ? "Убрано из очереди (запись сохранена)" : (x && x.error) || "не вышло"); consults(); }
   const cs = e.target.closest("[data-cstop]");
@@ -1439,7 +1533,7 @@ async function manage(){
   $("g-sok").textContent = so.length ? `без вопроса (на сессию): ${so.map(x => x.agent + " · " + x.session).join(", ")}` : "разрешений «на сессию» нет";
   $("g-sok-clear").disabled = !so.length;
   const busy = m && m.find(x => x.loading);      // пока одна грузится — остальные кнопки заблокированы (иначе перебьют друг друга)
-  if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(x.name)}</span>
+  if(m) $("g-models").innerHTML = m.map(x => `<div class="card model ${x.loaded ? "on" : ""}"><span class="id">${esc(x.id)}</span><span class="muted" style="font-size:.8rem">${esc(MODEL_CATALOG.get(x.id)?.name || x.name)}</span>
     ${x.loaded ? '<span class="pill p-ok">загружена</span>' : x.loading ? '<span class="pill p-warn">загружается…</span>'
       : `<button data-load="${esc(x.id)}" ${busy ? `disabled title="Ждём ${esc(busy.id)}"` : ""}>Загрузить</button>`}</div>`).join("");
   clearTimeout(manage.t); if(busy && store.get("tab") === "manage") manage.t = setTimeout(() => { manage(); status(); }, 3000);
