@@ -153,6 +153,8 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         out = r.json()['messages']
         summary = next(i for i, m in enumerate(out) if m['role'] == 'summary')
         self.assertEqual(out[summary+1:], self.messages[-6:])
+        self.assertEqual(out[summary]['display_after'], len(self.messages))
+        self.assertEqual(web.registry.chat(self.cid)['messages'][summary]['display_after'], len(self.messages))
         self.assertEqual([m for m in out if m['role'] != 'summary'], self.messages)
         self.assertEqual(self.calls[0][1]['model'], 'omni-q4')
         self.assertIn('supersede', self.calls[0][1]['messages'][0]['content'])
@@ -273,6 +275,33 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         self.assertIn('KEEP CUSTOM CONSTRAINT', self.calls[-1][1]['messages'][0]['content'])
         self.assertIn('EARLY', web.history_call(self.cid, 'search_history', '{"pattern":"EARLY"}'))
 
+    async def test_browser_stream_reports_compaction_before_the_answer(self):
+        msgs = [{'role': 'user', 'content': 'Old ' + 'x' * 16000}, *self.messages[1:],
+                {'role': 'user', 'content': 'Continue here.'}]
+        web.registry.save_chat(self.cid, msgs)
+        with patch.dict(web.CHAT_CTX, {'omni-q4': 12000}):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={
+                'model': 'omni-q4', 'messages': msgs, 'files': False, 'compaction_events': True})
+        events = [json.loads(line[6:]) for line in r.text.splitlines()
+                  if line.startswith('data: {')]
+        self.assertEqual(events[0], {'fujion_compaction': 'started'})
+        summary = next(m for m in events[1]['fujion_compacted']['messages'] if m['role'] == 'summary')
+        self.assertEqual(summary['display_after'], len(msgs))
+        self.assertEqual(events[2]['choices'][0]['delta']['content'], 'continued')
+
+    async def test_browser_stream_ends_failed_compaction_without_saving_it(self):
+        self.upstream_fail = True
+        msgs = [{'role': 'user', 'content': 'Old ' + 'x' * 16000}, *self.messages[1:]]
+        web.registry.save_chat(self.cid, msgs)
+        with patch.dict(web.CHAT_CTX, {'omni-q4': 12000}):
+            r = await self.client.post(f'/api/chat/{self.cid}', json={
+                'model': 'omni-q4', 'messages': msgs, 'files': False, 'compaction_events': True})
+        events = [json.loads(line[6:]) for line in r.text.splitlines()
+                  if line.startswith('data: {')]
+        self.assertEqual(events[:2], [{'fujion_compaction': 'started'}, {'fujion_compaction': 'ended'}])
+        self.assertIn('сжатие не получилось', events[2]['error']['message'])
+        self.assertEqual(web.registry.chat(self.cid)['messages'], msgs)
+
     async def test_archive_read_paging_and_isolation(self):
         secret = 'x' * 17000 + 'ONLY_THIS_CHAT'
         web.registry.archive_chat(self.cid, [{'role': 'tool', 'content': secret, 'tool_call_id': 'private'}])
@@ -366,7 +395,7 @@ class ContextBudget(unittest.TestCase):
 class Console(unittest.TestCase):
     def test_compaction_events_and_web_option_survive_console_save(self):
         messages = [{'role': 'user', 'content': 'old question'}, {'role': 'assistant', 'content': 'old answer'}]
-        summary = messages + [{'role': 'summary', 'content': 'saved state', 'covers': 2}, {'role': 'user', 'content': 'current'}]
+        summary = messages + [{'role': 'summary', 'content': 'saved state', 'covers': 2, 'display_after': 3}, {'role': 'user', 'content': 'current'}]
         events = [{'fujion_compacted': {'messages': summary}}, {'choices': [{'delta': {'content': 'continued'}}]}]
         raw = ''.join('data: ' + json.dumps(e) + '\n\n' for e in events).encode()
         posts = []
@@ -379,7 +408,7 @@ class Console(unittest.TestCase):
         body = json.loads(opened.call_args.args[0].data)
         self.assertTrue(body['web'])
         saved = [d for u, d in posts if u == '/api/chats/c12345678'][-1]['messages']
-        self.assertTrue(any(m['role'] == 'summary' for m in saved))
+        self.assertEqual(next(m for m in saved if m['role'] == 'summary')['display_after'], 3)
         self.assertEqual(saved[-1]['content'], 'continued')
 
     def test_media_delete_requires_explicit_flag(self):

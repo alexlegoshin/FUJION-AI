@@ -13,8 +13,8 @@ function between(start, end){
 }
 function context(extra = {}){
   const elements = {'c-mdl': {value: 'omni-q4'}, 'c-web': {checked: true, parentElement: {}},
-    'c-think': {checked: false, parentElement: {}}, 'c-think-label': {}, 'c-model-info': {}, 'c-compaction': {},
-    'c-compaction-label': {}, 'c-summary-jump': {}, 'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400},
+    'c-think': {checked: false, parentElement: {}}, 'c-model-info': {},
+    'c-msgs': {scrollHeight: 200, scrollTop: 0, clientHeight: 400, dataset: {}, addEventListener() {}, querySelectorAll: () => []},
     'm-gallery': {children: [], innerHTML: ''}};
   const ctx = vm.createContext({$: id => elements[id], elements, C: {id: 'own', msgs: []}, GSIG: '',
     esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
@@ -46,8 +46,13 @@ test('model picker presents measured specs and always-on Inkling reasoning', () 
   c.chatModelMode();
   assert.match(c.modelOptionLabel(inkling), /≈5–7 ток\/с · всегда думает/);
   assert.match(c.elements['c-model-info'].textContent, /64K.*14,7 ГиБ.*medium/);
-  assert.equal(c.elements['c-think-label'].textContent, 'Всегда думает');
+  assert.match(html, /id="c-think"> Думает<\/label>/);
+  assert.equal(c.elements['c-think'].checked, true);
   assert.equal(c.elements['c-think'].disabled, true);
+  c.elements['c-mdl'].value = 'omni-q4';
+  c.chatModelMode();
+  assert.equal(c.elements['c-think'].checked, false);
+  assert.equal(c.elements['c-think'].disabled, false);
 });
 test('switching away from Inkling restores the previous reasoning preference', () => {
   const c = context({reasoningRequired: model => model === 'inkling-mini', AGENT_DEFAULTS: {model: 'omni-q4'}});
@@ -139,21 +144,33 @@ test('payload uses the latest checkpoint and the originating conversation', () =
   assert.equal(payload.messages.length, 2);
   assert.equal(JSON.stringify(own), before);
 });
-test('the compaction notice follows the current conversation and its saved summary', () => {
+test('compaction markers stay at the action, with originals taken from each context boundary', () => {
   const c = context();
-  vm.runInContext(between('function renderCompactionStatus(', 'function renderConv('), c);
-  c.renderCompactionStatus();
-  assert.equal(c.elements['c-compaction'].hidden, true);
-  c.C.compacting = true;
-  c.renderCompactionStatus();
-  assert.equal(c.elements['c-compaction-label'].textContent, 'Сжимаю историю…');
-  c.C = {id: 'restored', msgs: [{role: 'summary', covers: 4}, {role: 'summary', covers: 18}, {role: 'user', content: 'next'}]};
-  c.renderCompactionStatus();
-  assert.equal(c.elements['c-compaction-label'].textContent, 'История сжата · 18 сообщ. в сводке');
-  assert.equal(c.elements['c-summary-jump'].hidden, false);
-  c.C = {id: 'different', msgs: []};
-  c.renderCompactionStatus();
-  assert.equal(c.elements['c-compaction'].hidden, true);
+  vm.runInContext(between('function webUrl(', 'function renderConv('), c);
+  vm.runInContext(between('function renderConv(', 'let estT, OFFN'), c);
+  const messages = Array.from({length: 12}, (_, i) =>
+    ({role: i % 2 ? 'assistant' : 'user', content: `Message ${i + 1}`, done: true}));
+  const first = {role: 'summary', content: 'First summary', covers: 2};
+  const second = {role: 'summary', content: 'Second summary', covers: 4, display_after: 11};
+  const prior = [...messages.slice(0, 2), first, ...messages.slice(2, 4), second, ...messages.slice(4)];
+  c.C.msgs = [...prior, {role: 'assistant', content: '', done: false}];
+  c.C.compactionAfter = 12;
+  assert.deepEqual(Array.from(c.chatTimeline(c.C).filter(e => e.pending || e.message.role === 'summary'),
+    e => e.pending ? [12] : [e.after, e.originalStart, e.index]), [[8, 0, 2], [11, 3, 5], [12]]);
+  c.renderConv();
+  const pending = c.elements['c-msgs'].innerHTML;
+  const positions = ['Message 8', 'First summary', 'Message 9', 'Message 11', 'Second summary', 'Message 12', '>Compaction<']
+    .map(text => pending.indexOf(text));
+  assert.ok(positions.every((p, i) => p > (positions[i - 1] ?? -1)), pending);
+  assert.match(pending, /data-original-start="3" data-original-end="5"/);
+  c.C.compactionAfter = null;
+  c.C.msgs = [...prior.slice(0, 8), {role: 'summary', content: 'Newest summary', display_after: 12},
+    ...prior.slice(8), {role: 'user', content: 'Next message', done: true}];
+  c.renderConv();
+  const saved = c.elements['c-msgs'].innerHTML;
+  assert.doesNotMatch(saved, />Compaction</);
+  assert.ok(saved.indexOf('Message 12') < saved.indexOf('Newest summary'));
+  assert.ok(saved.indexOf('Newest summary') < saved.indexOf('Next message'));
 });
 test('sources are clickable HTTP(S) links with escaped URL/title and reply text', () => {
   const c = context();

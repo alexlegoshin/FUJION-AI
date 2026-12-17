@@ -232,7 +232,7 @@ def c_chat_send(a):
         asst["content"] += f"\n[ошибка связи: {e}]"; print(f"\n[ошибка связи: {e}]")
     asst["meta"] = f"{mname or '…'} · {round(time.time() - t0)} с"; asst["done"] = True
     print(f"\n  [{asst['meta']}]")
-    keep = ("role", "content", "reasoning", "meta", "tools", "model", "covers", "ts")
+    keep = ("role", "content", "reasoning", "meta", "tools", "model", "covers", "ts", "display_after")
     post(f"/api/chats/{cid}", {"messages": [{k: m.get(k) for k in keep} for m in msgs]})
     if new or sum(1 for m in msgs if m["role"] == "user") == 1:          # автоназвание после первого ответа
         r = post(f"/api/chats/{cid}/autotitle", {"model": model})
@@ -906,7 +906,7 @@ FIELDS = [
     ("lamps + overall — «Состояние» и пилюля «всё в порядке / внимание»", "status"),
     ("bridge — плашка подтверждений Windows (на всех вкладках) + число в заголовке окна", "bridge"),
     ("c-list — список разговоров", "chat list"), ("c-msgs — переписка (ответы, рассуждение, инструменты, meta, сводка сжатия)", "chat open <id>"),
-    ("c-est — строка под полем ввода (оценка, «сжимаю…», «история сжата»)", "chat estimate … / печатается в chat send и chat compact"),
+    ("c-est — оценка под полем ввода", "chat estimate …"),
     ("поток ответа модели (печатается по мере генерации)", "chat send … [--show-reasoning]"),
     ("a-list — карточки запусков (ступень, фиксация, шаг, оценки, консультант)", "agents list"),
     ("drawer «Транскрипт»", "agents transcript <rid>"), ("drawer «Шаги сессии»", "agents steps <rid>"),

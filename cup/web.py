@@ -384,15 +384,22 @@ async def chat(sid: str, request: Request):
     msgs = list(body.get("messages") or [])
     constraints = [m for m in msgs if m.get('role') in ('system', 'developer') and not str(m.get('content', '')).startswith('Краткое содержание более ранней части разговора:')]
     registry.archive_chat(sid, msgs)
-    compact_event = None
-    if len(json.dumps(msgs, ensure_ascii=False)) / 2 > context * .55:
-        compact_event = await CP.while_connected(request.receive, lambda: compact_chat_data(sid, {'model': model, 'keep': 6}))
-        if compact_event is None:
-            return Response(status_code=499)
-        if isinstance(compact_event, JSONResponse):
-            return compact_event
-        if compact_event.get('messages'):
-            stored = compact_event['messages']
+    needs_compaction = len(json.dumps(msgs, ensure_ascii=False)) / 2 > context * .55
+    stream_compaction = needs_compaction and body.get('compaction_events') is True
+
+    async def compact_context(receive=None):
+        nonlocal msgs
+
+        async def compact():
+            return await compact_chat_data(sid, {'model': model, 'keep': 6})
+
+        event = await CP.while_connected(receive, compact) if receive else await compact()
+        if event is None:
+            return None, Response(status_code=499)
+        if isinstance(event, JSONResponse):
+            return None, event
+        if event.get('messages'):
+            stored = event['messages']
             k = max((i for i, m in enumerate(stored) if m.get('role') == 'summary'), default=-1)
             tail = [{'role': m['role'], 'content': m['content']} for m in stored[k+1:] if m.get('role') in ('user', 'assistant')]
             # An API caller may not have saved its newest question yet.
@@ -402,13 +409,16 @@ async def chat(sid: str, request: Request):
             msgs = constraints + ([{'role': 'assistant', 'content': '[Сводка предыдущего состояния]\n' + stored[k]['content']}] if k >= 0 else []) + tail
             body['compacted'] = k >= 0
         if len(json.dumps(msgs, ensure_ascii=False)) / 2 > context * .8:
-            return JSONResponse({'error': 'Последние сообщения не помещаются в окно. История сохранена; сократи новое сообщение или выбери большее окно.'}, status_code=413)
+            return event, JSONResponse({'error': 'Последние сообщения не помещаются в окно. История сохранена; сократи новое сообщение или выбери большее окно.'}, status_code=413)
+        return event, None
+
+    compact_event = None
+    if needs_compaction and not stream_compaction:
+        compact_event, error = await compact_context(request.receive)
+        if error is not None:
+            return error
     use_files = body.get("files", True)
     use_web = bool(body.get('web')) and model not in FREE
-    compacted = bool(body.get("compacted"))           # 07.10: история сжата — страница прислала сводку system-сообщением
-    sys_parts = ([CHAT_SYS] if use_files else []) + [m.get("content") or "" for m in msgs if m.get("role") == "system"] + ([HIST_SYS] if compacted else []) + ([web_search.SYSTEM] if use_web else ['Интернет выключен. Сетевых инструментов нет; не утверждай, что проверил информацию в сети.'])
-    if sys_parts:
-        msgs = [{"role": "system", "content": "\n\n".join(p for p in sys_parts if p)}] + [m for m in msgs if m.get("role") != "system"]
     tools = (CHAT_TOOLS if use_files else []) + HIST_TOOLS + (web_search.TOOLS if use_web else [])
     allowed = {t['function']['name'] for t in tools}
     hist_names = {t["function"]["name"] for t in HIST_TOOLS}
@@ -416,11 +426,27 @@ async def chat(sid: str, request: Request):
     ev = lambda o: ("data: " + json.dumps(o, ensure_ascii=False) + "\n\n").encode()
 
     async def gen():
+        nonlocal msgs
         search_count, search_failures, search_stalled = 0, 0, False
         search_cache = {}
         try:
-            if compact_event and not compact_event.get('skipped'):
-                yield ev({'fujion_compacted': compact_event})
+            event, error = compact_event, None
+            if stream_compaction:
+                yield ev({'fujion_compaction': 'started'})
+                event, error = await compact_context()
+            if event and not event.get('skipped'):
+                yield ev({'fujion_compacted': event})
+            elif stream_compaction:
+                yield ev({'fujion_compaction': 'ended'})
+            if error is not None:
+                yield ev({'error': {'message': json.loads(error.body)['error']}})
+                return
+            compacted = bool(body.get('compacted'))
+            sys_parts = ([CHAT_SYS] if use_files else []) + [m.get('content') or '' for m in msgs if m.get('role') == 'system']
+            if compacted:
+                sys_parts.append(HIST_SYS)
+            sys_parts.append(web_search.SYSTEM if use_web else 'Интернет выключен. Сетевых инструментов нет; не утверждай, что проверил информацию в сети.')
+            msgs = [{'role': 'system', 'content': '\n\n'.join(p for p in sys_parts if p)}] + [m for m in msgs if m.get('role') != 'system']
             for _ in range(8):                                # до 8 кругов инструментов
                 registry.archive_chat(sid, msgs)
                 req = {"model": model, "messages": msgs, "stream": True, "chat_template_kwargs": {"enable_thinking": think}}
@@ -1199,7 +1225,11 @@ async def compact_chat_data(cid, j):
     if not s:
         return JSONResponse({"error": "модель вернула пустую сводку"}, status_code=502)
     covered = sum(1 for m in msgs[:pos] if m.get("role") in ("user", "assistant"))
-    new = msgs[:pos] + [{"role": "summary", "content": s, "model": model, "ts": time.time(), "covers": covered}] + msgs[pos:]
+    # Keep the summary at the model's context boundary and record its separate position in the chat timeline.
+    display_after = sum(1 for m in msgs if m.get('role') in ('user', 'assistant'))
+    checkpoint = {'role': 'summary', 'content': s, 'model': model, 'ts': time.time(),
+                  'covers': covered, 'display_after': display_after}
+    new = msgs[:pos] + [checkpoint] + msgs[pos:]
     if not registry.compare_messages(cid, msgs, new):
         return JSONResponse({'error': 'разговор изменился во время сжатия; исходная история сохранена, повтори'}, status_code=409)
     return {"ok": True, "messages": new, "model": model, "covers": covered}
