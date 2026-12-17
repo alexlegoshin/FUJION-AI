@@ -49,10 +49,11 @@ class Profiles(unittest.TestCase):
         af = p["args"][p["args"].index("--agent-file") + 1]
         t = open(af).read()
         self.assertIn("${base_prompt}", t)
-        self.assertIn("tools: Read, Write, Edit, Bash, Grep, Glob, FetchURL", t)
+        self.assertIn("tools: Read, Write, Edit, Bash, Grep, Glob, FetchURL, mcp__bridge__*\n", t)
         self.assertIn("builtin_product_skills = false", p["kimi_toml"])
         t = open(slim.profile("kimi", self.d, "core")["args"][1]).read()
         self.assertNotIn("${base_prompt}", t)          # core: файл агента — весь промпт
+        self.assertIn("tools: Read, Write, Edit, Bash, Grep, Glob, FetchURL, mcp__bridge__*\n", t)
 
     def test_opencode(self):
         s = slim.profile("opencode", self.d, "slim")["opencode"]
@@ -60,6 +61,13 @@ class Profiles(unittest.TestCase):
         self.assertTrue(s["instructions"])
         c = slim.profile("opencode", self.d, "core")["opencode"]
         self.assertTrue(c["agent"]["build"]["prompt"].startswith("{file:"))
+
+    def test_kimi_resume_restores_bound_profile(self):
+        for level in ("core", "slim"):
+            with self.subTest(level=level):
+                profile = slim.profile("kimi", self.d, level, resume=True)
+                self.assertEqual(profile["args"], [])
+                self.assertIn("builtin_product_skills = false", profile["kimi_toml"])
 
     def test_hermes_core_env_and_soul(self):
         p = slim.profile("hermes", self.d, "core")

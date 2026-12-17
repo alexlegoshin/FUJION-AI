@@ -178,9 +178,9 @@ def add_bridge(agent, cfgdir, rid):
     return [], [], {}
 
 
-def apply_slim(agent, cfgdir, level="slim"):
+def apply_slim(agent, cfgdir, level="slim", *, resume=False):
     """профиль slim/core поверх конфигов -> (доп. аргументы, доп. накрытия)"""
-    p = slim.profile(agent, cfgdir, level)
+    p = slim.profile(agent, cfgdir, level, resume=resume)
     if p.get("opencode"):
         f = f"{cfgdir}/opencode.json"; c = json.load(open(f)); c.update(p["opencode"]); json.dump(c, open(f, "w"))
     if p.get("kimi_toml"):
@@ -343,7 +343,8 @@ def main():
         if sp:
             print(f"снимок проекта перед запуском: {paths.win(sp)}")
     rid = rid or secrets.token_hex(3)
-    if "--resume" in argv:
+    resume = "--resume" in argv
+    if resume:
         CMD[agent] = CMD[agent] + CONTINUE[agent]
     url, how, shapes = base_url(agent, rid)
     cfgdir = f"{HOME}/workspaces/agent-cfg/{agent}-{rid}"
@@ -359,7 +360,7 @@ def main():
                   + (" · загружается" if e.get("preloading") else ""))
             if e.get("pin_note"):
                 print("фиксация не влезает: " + e["pin_note"])
-    args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level)
+    args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level, resume=resume)
     win = bridge_up() and "--no-bridge" not in sys.argv
     if win:
         a2, o2, e2 = add_bridge(agent, cfgdir, rid)
@@ -395,7 +396,7 @@ def main():
         print(f"агент {agent}: {' '.join(CMD[agent])} · модели: {how}")
         return
     print(f"FUJION · {agent} в песочнице · папка {paths.win(project)} · модели: {how} · профиль: {level} · запуск {rid}"
-          + (" · ПРОДОЛЖЕНИЕ последней сессии" if "--resume" in argv else "")
+          + (" · ПРОДОЛЖЕНИЕ последней сессии" if resume else "")
           + (" (форму задаёт Диспетчер: core → slim → full)" if shapes and level == "stock" else "")
           + (" · мост к Windows: " + win_mode_text() if win and agent != "prime" else "")
           + (" · агент не спрашивает разрешений" if bypass else "")

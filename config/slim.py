@@ -83,7 +83,7 @@ def core(agent):
     return "\n\n".join(parts) + "\n"
 
 
-def profile(agent, cfgdir, level="slim"):
+def profile(agent, cfgdir, level="slim", *, resume=False):
     assert level in ("slim", "core"), level
     os.makedirs(cfgdir, exist_ok=True)
     r = rule(agent)
@@ -106,9 +106,10 @@ def profile(agent, cfgdir, level="slim"):
         body = full if full else "${base_prompt}\n\n" + r      # без ${base_prompt} файл агента — это ВЕСЬ промпт
         open(af, "w", encoding="utf-8").write(
             "---\nname: fujion\ndescription: FUJION main agent (slim tool set, skills on demand)\n"
-            f"tools: {BASE['kimi']}\nsubagents: []\n---\n{body}")
+            f"tools: {BASE['kimi']}, mcp__bridge__*\nsubagents: []\n---\n{body}")
         # builtin_product_skills = false — убирает из промпта встроенные skills «про сам kimi» (вынесены файлами в skills/kimi)
-        return dict(args=["--agent-file", af], over=[], opencode={}, kimi_toml="builtin_product_skills = false\n")
+        # Kimi restores the bound profile on resume and rejects a new --agent-file.
+        return dict(args=[] if resume else ["--agent-file", af], over=[], opencode={}, kimi_toml="builtin_product_skills = false\n")
     if agent == "hermes":
         # SOUL.md — личность hermes («You are Hermes Agent…») в начале промпта; в core заменяется ядром целиком
         soul = os.path.join(HOME, ".hermes", "SOUL.md")
