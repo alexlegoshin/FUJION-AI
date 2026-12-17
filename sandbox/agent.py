@@ -9,7 +9,7 @@ agent.py <opencode|hermes|kimi|prime|claude> [folder] [--check] [--stock|--slim|
   --rid — launch id (set by the control panel); --resume — continue the agent's last session in this folder
   --check — test the sandbox without starting the agent; profile (config/slim.py): slim by default, --stock — as is, --core — core prompt
   --bypass — the agent does not ask for permissions itself; rm/unlink in the sandbox move files to the folder's trash (.fujion-trash)"""
-import json, os, secrets, subprocess, sys, time, urllib.request
+import json, os, secrets, shlex, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, "/home/phoenix/fujion/config")
 import slim   # noqa: E402  урезанный профиль: базовые инструменты + skills по требованию (01.10); --stock — агент «как есть»
@@ -361,6 +361,12 @@ def main():
             if e.get("pin_note"):
                 print("фиксация не влезает: " + e["pin_note"])
     args, over, xenv = ([], [], {}) if level == "stock" else apply_slim(agent, cfgdir, level, resume=resume)
+    if agent == "claude":
+        hook_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_read.py")
+        read_hook = {"matcher": "Read", "hooks": [
+            {"type": "command", "command": f"python3 {shlex.quote(hook_path)}"}
+        ]}
+        args += ["--settings", json.dumps({"hooks": {"PreToolUse": [read_hook]}})]
     win = bridge_up() and "--no-bridge" not in sys.argv
     if win:
         a2, o2, e2 = add_bridge(agent, cfgdir, rid)

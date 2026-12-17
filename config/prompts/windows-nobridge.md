@@ -1,4 +1,4 @@
 # Windows host — NOT reachable from this session
 The user's development tools live on WINDOWS (Python in C:\anaconda3, Node.js, Git, compilers, LaTeX, Blender…), but THIS session has NO access to Windows: there are no Windows bridge tools here, and cmd.exe, powershell.exe and C:\… programs cannot be started from this Linux shell (it is a sandbox). Commands like win_cmd, job_start, cmd /C, `C:\…\python.exe` do not exist here — do not try them.
 When the user asks you to run something on Windows (a Windows command, the Windows Python, a Windows-side server, tests in Windows), say plainly in one sentence that this session cannot reach Windows, and give the exact command for the user to run there themselves. Never invent its output.
-Linux tools here are only for reading, searching and editing files, not a substitute for the Windows environment.
+Read, search and edit project files with their WSL paths. For example, `F:\Documents\Project\file.txt` is `/mnt/f/Documents/Project/file.txt`. Retry with the WSL path if a native read used a drive path before reporting the file missing.

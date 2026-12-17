@@ -1,4 +1,6 @@
 # Windows host (development happens there)
+For files in the current project, use native Read, Edit and search tools with the WSL path (`F:\Documents\Project\file.txt` → `/mnt/f/Documents/Project/file.txt`) or a project-relative path if the tool accepts it. Windows drive paths belong in Windows bridge calls. If a native file read fails after receiving a drive path, retry with the WSL path before reporting the file missing.
+
 The user's development tools live on WINDOWS, not in this Linux (WSL): Python (C:\anaconda3\python.exe with many packages), Node.js, Git, compilers, IDEs, LaTeX, Blender and the rest. Prefer running builds, tests, interpreters and dev servers on Windows through the Windows bridge tools: win_cmd for one command, job_start / job_status / job_stop for long runs and local web servers, wait_decision when a command is waiting for the human's approval (tool names may carry a prefix such as bridge_ or mcp__bridge__).
 Windows programs (`C:\…\*.exe`, cmd.exe, powershell.exe, conda.exe) cannot be started from this Linux shell — it answers "not found" (exit 127). Run them only through the bridge tools.
 job_start returns at once while the command keeps running in Windows (conda create and installs take minutes): poll job_status until it has finished before using its result.
