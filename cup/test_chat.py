@@ -45,6 +45,45 @@ class Documents(unittest.TestCase):
         (self.root / 'binary.bin').write_bytes(b'\x00\xff')
         self.assertIn('ОШИБКА', self.folder.call('read_file', {'path': 'binary.bin'}))
 
+    def test_legacy_word_is_read_and_searchable(self):
+        doc = self.root / 'лекция.doc'
+        doc.write_bytes(bytes.fromhex('d0cf11e0a1b11ae1'))
+        with patch.object(documents, 'read_legacy_word', return_value='Первый абзац\nВторой абзац') as convert:
+            self.assertIn('2: Второй абзац', self.folder.call('read_file', {'path': doc.name, 'images': True}))
+            self.assertIn('лекция.doc:2: Второй абзац', self.folder.call('grep', {'path': doc.name, 'pattern': 'второй'}))
+            self.assertEqual(convert.call_count, 2)
+
+    def test_office_text_readers_use_the_actual_format(self):
+        with patch.object(documents, 'read_with_pandoc', return_value='Read text') as convert:
+            for name, fmt in [('notes.doc', 'rtf'), ('slides.pptx', 'pptx')]:
+                path = self.root / name
+                path.write_bytes(b'{\\rtf1 Sample}' if fmt == 'rtf' else b'fixture')
+                self.assertIn('Read text', self.folder.call('read_file', {'path': name}))
+                convert.assert_called_with(path, fmt)
+
+    def test_xlsx_reads_inline_strings_shared_strings_and_numbers(self):
+        path = self.root / 'sheet.xlsx'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('xl/workbook.xml', '<workbook xmlns:r="test"><sheets><sheet name="Данные" r:id="r1"/></sheets></workbook>')
+            archive.writestr('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="r1" Target="/xl/worksheets/sheet1.xml"/></Relationships>')
+            archive.writestr('xl/sharedStrings.xml', '<sst><si><r><t>Общая</t></r><r><t> строка</t></r></si></sst>')
+            archive.writestr('xl/worksheets/sheet1.xml',
+                             '<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>Текст</t></is></c>'
+                             '<c r="B1" t="s"><v>0</v></c><c r="D1"><v>42</v></c>'
+                             '<c r="F1"><f>D1*2</f><v>84</v></c></row></sheetData></worksheet>')
+        out = self.folder.call('read_file', {'path': path.name})
+        self.assertIn('[Лист: Данные]', out)
+        self.assertIn('A1: Текст\tB1: Общая строка\tD1: 42\tF1: 84', out)
+        self.assertIn('sheet.xlsx:2:', self.folder.call('grep', {'path': path.name, 'pattern': 'Общая строка'}))
+
+    def test_document_page_cursor_does_not_skip_lines_at_the_character_limit(self):
+        (self.root / 'lecture.txt').write_text(('x' * 1000 + '\n') * 30 + 'last line')
+        first = self.folder.call('read_file', {'path': 'lecture.txt'})
+        self.assertIn('следующая: start=16', first)
+        rest = self.folder.call('read_file', {'path': 'lecture.txt', 'start': 16})
+        self.assertIn('31: last line', rest)
+        self.assertIn('; конец', rest)
+
     def test_docx_embedded_image_requires_explicit_ocr(self):
         with zipfile.ZipFile(self.root / 'drawing.docx', 'w') as z:
             z.writestr('word/document.xml', '<document/>')
@@ -84,10 +123,13 @@ class Chat(unittest.IsolatedAsyncioTestCase):
             if self.upstream_fail:
                 return httpx.Response(503, json={'error': {'message': 'unavailable'}})
             if b.get('stream'):
-                if self.tool and (not self.tool_sent or self.repeat_tool):
+                if self.tool and b.get('tools') and (not self.tool_sent or self.repeat_tool):
                     self.tool_sent = True
                     self.tool_query_index += 1
-                    args = json.dumps({'query': 'x' + str(self.tool_query_index)}) if self.repeat_tool and not self.same_query else '{"query":"x"}'
+                    if self.tool == 'read_file':
+                        args = json.dumps({'path': 'note.doc'})
+                    else:
+                        args = json.dumps({'query': 'x' + str(self.tool_query_index)}) if self.repeat_tool and not self.same_query else '{"query":"x"}'
                     delta = {'tool_calls': [{'index': 0, 'id': 't1', 'function': {'name': self.tool, 'arguments': args}}]}
                 else:
                     delta = {'content': 'continued'}
@@ -228,6 +270,20 @@ class Chat(unittest.IsolatedAsyncioTestCase):
         self.upstream_fail = True
         r = await self.client.post(f'/api/chat/{self.cid}', json={'model': 'omni-q4', 'messages': []})
         self.assertIn('503', r.text)
+
+    async def test_repeated_offline_tool_runs_once_and_turn_ends_with_an_answer(self):
+        self.tool, self.repeat_tool = 'read_file', True
+        with patch.object(documents.Folder, 'call', return_value='ОШИБКА чтения: формат недоступен') as read:
+            r = await self.client.post(f'/api/chat/{self.cid}', json={
+                'model': 'omni-q4', 'messages': [{'role': 'user', 'content': 'Прочитай материал.'}]})
+        read.assert_called_once_with('read_file', '{"path": "note.doc"}')
+        self.assertEqual(r.text.count('fujion_tool'), 1)
+        self.assertIn('continued', r.text)
+        self.assertNotIn('"error"', r.text)
+        final = self.calls[-1][1]
+        self.assertNotIn('tools', final)
+        self.assertIn('Лимит инструментов', final['messages'][0]['content'])
+        self.assertTrue(any('формат недоступен' in m['content'] for m in final['messages'] if m['role'] == 'tool'))
 
     async def test_offline_count_includes_subfolders_without_symlinks(self):
         folder = Path(tempfile.mkdtemp(dir=ROOT))

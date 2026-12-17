@@ -114,4 +114,4 @@ A working prototype in daily use. The history of decisions and of all live runs 
 
 ## Stage 4 chat verification
 
-Chat now preserves full tool history through compaction, offers opt-in local SearXNG search and converts Offline PDF/DOCX/images into text with local CPU OCR. Media supports Windows Recycle Bin deletion/restoration and reversible handling of ComfyUI copies. See [the stage-4 verification and limitations](docs/stage4-acceptance.md).
+Chat preserves full tool history through compaction, offers opt-in local SearXNG search and reads text from Offline Word documents, PPTX slides, XLSX cells, PDFs, TXT and CSV. Scans and images use local CPU OCR. Legacy DOC uses Antiword at `D:\FUJION\Antiword` (or on the WSL PATH). PPTX, RTF and ODT use Pandoc. Media supports Windows Recycle Bin deletion/restoration and reversible handling of ComfyUI copies. See [the stage-4 verification and limitations](docs/stage4-acceptance.md).
